@@ -62,9 +62,9 @@ void boilerplate()
   if(!KONA_QUIET){
     O("K Console " KBUILD_DATE "\n");
     O(KBUILD_OS " " KBUILD_ARCH);
-    int ncpu;I mem;S hostnm;
+    int ncpu;int64_t mem;S hostnm;
     if(!SysInfo(&ncpu,&mem,&hostnm)){
-      O(" %lubit %dcore %lld%cB %s",8*sizeof(size_t),ncpu,mem>1024?mem>>10:mem,mem>1024?'G':'M',hostnm);
+      O(" %lubit %dcore %lld%cB %s",8*sizeof(size_t),ncpu,(long long)(mem>1024?mem>>10:mem),mem>1024?'G':'M',hostnm);
       free(hostnm);
     }
     O("\nEnter \\ for help\n\n");
