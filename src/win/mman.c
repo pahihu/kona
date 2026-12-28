@@ -81,11 +81,14 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, off_t off)
     DWORD desiredAccess = map_mmap_prot_file(prot);
     /* MAP_PRIVATE file views must not write K reference counts or values
        back to the file. The mapping can be created from a read-only fd. */
-    if ((flags & MAP_TYPE) == MAP_PRIVATE && !(flags & MAP_ANONYMOUS)
-        && (prot & PROT_WRITE))
+    const int copyOnWrite = (flags & MAP_TYPE) == MAP_PRIVATE
+        && !(flags & MAP_ANONYMOUS) && (prot & PROT_WRITE);
+    if (copyOnWrite)
     {
         protect = (prot & PROT_EXEC) ? PAGE_EXECUTE_WRITECOPY : PAGE_WRITECOPY;
-        desiredAccess = (desiredAccess & ~FILE_MAP_WRITE) | FILE_MAP_COPY;
+        /* FILE_MAP_COPY already allows reads. Combining it with FILE_MAP_READ
+           can select PAGE_READONLY instead of PAGE_WRITECOPY. */
+        desiredAccess = FILE_MAP_COPY | ((prot & PROT_EXEC) ? FILE_MAP_EXECUTE : 0);
     }
 
     const off_t maxSize = off + (off_t)len;
@@ -136,6 +139,21 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, off_t off)
     {
         errno = map_mman_error(GetLastError(), EPERM);
         return MAP_FAILED;
+    }
+
+    /* Refuse an incorrectly protected view before the K allocator writes
+       its private reference-count header into the mapped bytes. */
+    if (copyOnWrite)
+    {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery(map, &info, sizeof(info))
+            || ((info.Protect & 0xff) != PAGE_WRITECOPY
+                && (info.Protect & 0xff) != PAGE_EXECUTE_WRITECOPY))
+        {
+            UnmapViewOfFile(map);
+            errno = EACCES;
+            return MAP_FAILED;
+        }
     }
 
     return map;
