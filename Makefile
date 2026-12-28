@@ -177,7 +177,7 @@ src/kn.c: src/kn.h
 src/ko.c: src/km.h src/ko.h
 src/ks.c: src/ks.h
 src/p.c: src/km.h src/p.h src/v.h src/vf.h
-src/r.c: src/r.h src/va.h src/vf.h src/vg.h
+src/r.c: src/r.h src/kx.h src/va.h src/vf.h src/vg.h
 src/tests.c: src/tests.h
 src/v.c: src/scalar.h src/km.h src/0.h src/v.h
 src/va.c: src/scalar.h src/r.h src/vc.h

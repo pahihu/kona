@@ -21,6 +21,23 @@
 //  This will be significantly slower.
 //
 
+// These fixed functions are initialized lazily by the permutation test.
+extern K dv_KVAR, dvl_KVAR;
+
+Z I localCacheOnly(K f)
+{
+  if(!f || f->t!=7 || f->n!=3) R 0;
+  K params=kK(f)[PARAMS], locals=kK(f)[LOCALS], tree=kK(f)[CACHE_TREE];
+  if(!tree || tree->n!=params->n+locals->n) R 0;
+  DO(tree->n,
+    K e=kK(tree)[i];
+    K expected=i<params->n?kK(params)[i]:kK(locals)[i-params->n];
+    if(!matchI(kK(e)[0],kK(expected)[0])) R 0;
+    if(i<params->n && kK(e)[1]) R 0;
+  )
+  R 1;
+}
+
 Z I testsIO();
 Z I tests02();
 Z I tests01();
@@ -1380,7 +1397,10 @@ Z I testsBook()
   // TC(5 3, {m:{x,y}; m[5;3]}[]) weird segfault
 
   TC(1, d:`a`b!1 2; e:.:.:d; d~e)
-  TC_("(\"ab\";\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; ,/p[\"ab\"]") // pahihu variations of issue #377: leaks
+  TC_("(\"ab\";\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; ,/p[\"ab\"]") // pahihu issue #377: first use of cached _dv/_dvl inside a closure
+  if(!tp(localCacheOnly(dv_KVAR) && localCacheOnly(dvl_KVAR)))
+    O("\nFailed: scripted built-in cache captured caller locals\n");
+  TC_("(\"cd\";\"dc\")", "p:{[n]:[1=#n;,n;{x,',/p[n _dv x]}'n]}; ,/p[\"cd\"]") // warm cache, different caller data
   TC_("(\"ab\";\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; ,/p\"ab\"") // pahihu variations of issue #377: NO leaks
   TC_("(,\"ab\";,\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; p[\"ab\"]") // pahihu variations of issue #377: NO leaks
   TC_("(\"ab\";\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; ,/p@\"ab\"") // pahihu variations of issue #377: NO leaks

@@ -739,6 +739,22 @@ Z V ex_(V a, I r)//Expand wd()->7-0 types, expand and evaluate brackets
   R z;
 }
 
+K builtin_script(S s)
+{
+  // A lazily cached built-in is not a lexical child of its first caller.
+  // Transfer ownership of the caller's closure state to local variables
+  // while X() evaluates the function literal, then restore it on all paths.
+  K parent=prnt, grandparent=grnt, enclosing=encf;
+  I enclosingParam=encp, subfunction=fsf;
+  prnt=grnt=encf=0;
+  encp=fsf=0;
+  K z=X(s);
+  cd(prnt); cd(grnt); cd(encf);
+  prnt=parent; grnt=grandparent; encf=enclosing;
+  encp=enclosingParam; fsf=subfunction;
+  R z;
+}
+
 K ex(K a) {   //Input is (usually, but not always) 7-0 type from wd()
   I ofam=fam;nfam++;
   VCHK(a);

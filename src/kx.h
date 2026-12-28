@@ -46,3 +46,4 @@ I adverbClass(V p);
 K kerr(cS s);
 K last(K a);
 I kdefClass(I n);
+K builtin_script(S s);
