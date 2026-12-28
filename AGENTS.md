@@ -51,3 +51,24 @@
   allocator correctness. For cache bugs also inspect cache contents and
   trace `ci`/`cd` pairs. Keep diagnostics enabled and do not weaken the
   checks to hide retained objects.
+
+## Binary files and mapped vectors
+
+- Preserve the native packed binary file format used by `1:`, `2:`, and
+  `5:`. Record headers can be unaligned after strings/symbols; access
+  serialized headers via byte copies and copy unaligned vector records
+  rather than casting them to in-memory K objects.
+- File-backed K vectors have a reserved allocator lane. They own a reference
+  to a private view, not a pool block. One view may back several vectors;
+  unmap it only after the last mapped object is released. Growing a mapped
+  vector must detach to heap storage, preserving other owners and the
+  original file. Never infer mapping ownership from a page offset.
+- Native character vectors contain exactly one trailing NUL outside their
+  logical length. Preserve embedded NULs and append only the supplied bytes
+  plus the terminator. Keep the Windows `MAP_PRIVATE` shim copy-on-write.
+- Files must remain valid while mapped; do not truncate or overwrite files
+  that still have live mappings. Filesystem changes made concurrently by
+  other processes are not synchronized by the interpreter.
+- The debug suite creates and removes an exclusively named test file and
+  checks mapping ownership, file lengths, malformed input, and evaluation
+  of mapped values. Preserve this coverage.

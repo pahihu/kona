@@ -5,6 +5,7 @@
 #endif
 
 #include "incs.h"
+#include <stdint.h>
 
 #include "k.h"
 #include "kc.h"
@@ -26,6 +27,7 @@
 //OSX: sysctl -a | grep cache
 //Simple tests on Kona confirmed 6 is an improvement over 5
 // KP_MIN  //2^x, must be at least ceil(lg(sizeof(V)))
+#define KP_MAPPED 255 // reserved lane: file-backed object, never pooled
 #define KP_MAX 26 //2^x, 26->64MB  //TODO: base on available memory at startup (fixed percent? is 64M/2G a good percent?)
 Z V KP[KP_MAX+1]; //KPOOL
 I PG; //pagesize:  size_t page_size = (size_t) sysconf (_SC_PAGESIZE);
@@ -107,6 +109,7 @@ K CheckK(K x)
   if(FreeP==(size_t)x)R x;
   if(x->_c<256)TRAPP; // refcnt mismatch
   if(rc(x)<0)TRAPP; // negative refcnt
+  if(isMappedK(x))R x; // file-backed objects have no allocator trailer
   if(glsz(x)>mMaxL)TRAPP; // lane size greater than max lane size
   size_t m;I k=sz(xt,xn);memcpy(&m,(V)x+k,sizeof(size_t));
   if(m!=MagicP)TRAPP; // MagicP mismatch
@@ -141,7 +144,48 @@ Z K ic(K x){x->_c+=256;R x;}
 Z K dc(K x){x->_c-=256;R x;}
 I glsz(K x){R 255&(x->_c);}
 Z K slsz(K x,I r){x->_c&=~(uI)255;x->_c|=r;MEMDBG(if(r>mMaxL)mMaxL=r;)R x;}
-K mrc(K x,I c){I k=sz(xt,xn);I r=lsz(k);x->_c=(c<<8)|r;R x;}
+// One private view can back several vectors. Hold one reference for
+// the reader and one for each mapped K object, independently of ci()/cd().
+struct KMapping { V base; I length,refs; KMapping *next; };
+Z KMapping *mappings;
+I isMappedK(K x){R x && KP_MAPPED==glsz(x);}
+KMapping *newKMapping(V base,I length)
+{
+  KMapping *m=malloc(sizeof(*m)); if(!m){ME;R 0;}
+  m->base=base; m->length=length; m->refs=1;
+  m->next=mappings; mappings=m;
+  mMap+=length; mUsed+=length; if(mUsed>mMax)mMax=mUsed;
+  R m;
+}
+I releaseKMapping(KMapping *m)
+{
+  if(--m->refs)R 0;
+  KMapping **p=&mappings; while(*p!=m)p=&(*p)->next;
+  *p=m->next;
+  I r=munmap(m->base,m->length);
+  mMap-=m->length; mUsed-=m->length;
+  free(m);
+  R r;
+}
+K mappedK(KMapping *m,K x)
+{
+  x->_c=256|KP_MAPPED; m->refs++;
+  // String appends overwrite the on-disk terminator. Keep this view's
+  // terminator private too (it may be on a different page than the header).
+  if(-3==xt)((volatile C*)kC(x))[xn]=0;
+#ifdef DEBUG
+  if(kreci<NKREC){krec[kreci]=x;krecLN[kreci]=__LINE__;krecF[kreci++]=__FILE__;}
+#endif
+  R x;
+}
+Z I releaseMappedK(K x)
+{
+  uintptr_t a=(uintptr_t)x;
+  for(KMapping *m=mappings;m;m=m->next)
+    if(a>=(uintptr_t)m->base && a-(uintptr_t)m->base<(uI)m->length)
+      R releaseKMapping(m);
+  R -1;
+}
 Z I mCDL=0;
 Z void H(I n){O("\n");DO(2*n,O(" "))}
 #define STAT(x)
@@ -199,18 +243,12 @@ K cd(K x){
   #ifdef DEBUG
   if(0)R 0; //for viewing K that have been over-freed
   #endif
-  //assumes seven_type x->k is < PG
-  I o=((size_t)x)&(PG-1);//file-mapped? 1:
   I r=glsz(x);
-  //assert file-maps have sizeof(V)==o and unpooled blocks never do (reasonable)
-  //in 32-bit Linux: sizeof(V)==4 but file-maps have o==8
-  //in 64-bit Linux: sizeof(V)==8 and file-maps have o==8
-  if(o==8 || r>KP_MAX){    //(file-mapped or really big) do not go back into pool.
-    I k=sz(xt,xn),s=k+o;
-    I res=munmap(((V)x)-o,s); if(res)R UE;
-    if(o==8)mMap-=s;
-    else if(r>KP_MAX)mAlloc-=s;
-    mUsed-=s;
+  if(KP_MAPPED==r){if(releaseMappedK(x))R UE;}
+  else if(r>KP_MAX){
+    I k=sz(xt,xn);
+    I res=munmap(x,k); if(res)R UE;
+    mAlloc-=k; mUsed-=k;
     CKP();
   }
   else repool(x,r);
@@ -389,8 +427,21 @@ I repool(V v,I r)//assert r < KP_MAX
   R 0;
 #endif
 }
-Z I kexpander(K*p,I n) //expand only. 
+Z I kexpander(K*p,I n) //expand only.
 {
+  // File views have no spare pool capacity. Copy to a private heap object;
+  // the caller releases its old reference after consuming the append data.
+  if(isMappedK(*p)){
+    K a=*p; I r;
+    P(n<a->n||n>(II-3*(I)sizeof(I)-1)/bp(a->t),0)
+    I d=sz(a->t,n);
+    MEMDBG(d+=sizeof(size_t);)
+    P((uI)d>SIZE_MAX,0)
+    K x=kalloc(d,&r); U(x)
+    memcpy(x,a,sz(a->t,a->n)); x->_c=256; slsz(x,r);
+    MEMDBG(MarkK(x);)
+    *p=x; R 1;
+  }
 #ifdef GMALLOC
   K a=*p;
   I c=sz(a->t,a->n),d=sz(a->t,n);
@@ -448,14 +499,14 @@ Z I kexpander(K*p,I n) //expand only.
 
 Z K kap1_(K *a,V v)//at<=0
 {
-  K k=*a;
+  K k=*a,old=isMappedK(k)?k:0;
   I t=k->t,m=k->n,p=m+1;
   MEMDBG(CheckK(k);)
   if(!kexpander(&k,p))R 0;
   if(k!=*a)
   {
     #ifdef DEBUG
-    DO(kreci, if(*a==krec[i]){krec[i]=0; break; })
+    if(!old)DO(kreci, if(*a==krec[i]){krec[i]=0; break; })
     if(kreci<NKREC){krec[kreci]=k;krecLN[kreci]=__LINE__;krecF[kreci++]=__FILE__;}
     #endif
     *a=k;
@@ -472,6 +523,7 @@ Z K kap1_(K *a,V v)//at<=0
     CS(4, kS(k)[m]=*(S*)v)
     CD:   R 0;
   }
+  if(old)cd(old);
   CKP();
   R k;
 }
@@ -479,7 +531,7 @@ Z K kap1_(K *a,V v)//at<=0
 Z K kapn_(K *a,V v,I n)
 {
   if(!a||!n)R 0;
-  K k=*a;
+  K k=*a,old=isMappedK(k)?k:0;
   MEMDBG(CheckK(k);)
   I t=k->t,m=k->n,p=m+n;
   if(6==t)
@@ -496,7 +548,7 @@ Z K kapn_(K *a,V v,I n)
   if(k!=*a)
   {
     #ifdef DEBUG
-    DO(kreci, if(*a==krec[i]){krec[i]=0; break; })
+    if(!old)DO(kreci, if(*a==krec[i]){krec[i]=0; break; })
     if(kreci<NKREC){krec[kreci]=k;krecLN[kreci]=__LINE__;krecF[kreci++]=__FILE__;}
     #endif
     *a=k;
@@ -510,12 +562,13 @@ Z K kapn_(K *a,V v,I n)
     CSR(0,) CS(5, DO(n, kK(k)[i+m]=ci(((K*)v)[i])));
     CS(1, memcpy(kI(k)+m,v,n*sizeof(I)));
     CS(2, memcpy(kF(k)+m,v,n*sizeof(F)));
-    CS(3, strncpy(kC(k)+m,(S)v,n); kC(k)[p]=0);
+    CS(3, memcpy(kC(k)+m,v,n); kC(k)[p]=0);
     CS(4, memcpy(kS(k)+m,v,n*sizeof(S)))
     CD:   R 0;
   }
   CKP();
   if(t>0&&t<5&&p>1)k->t*=-1;
+  if(old)cd(old);
   R *a;
 }
 

@@ -5,6 +5,7 @@
 #include "km.h"
 #include "ks.h"
 #include "p.h"
+#include "0.h"
 
 #ifdef DEBUG
 #define SHOW(x)	showp(x,0)
@@ -110,11 +111,134 @@ I test()
   R r;
 }
 
+Z void ioCheck(S name,I ok)
+{
+  if(!tp(ok))O("\nFailed: binary I/O %s\n",name);
+}
+
 Z I testsIO()
 {
-  return 0;
-  //binary - 1: 2:
-  TC(1,t:`testfile00; a:(1;1.0;"c";`d;1 2;3.0 4.0;"ef";`g`h;();(1;`z)); t 1: a;  &/ a ~/: (1:t;2:t)) //leaves a file
+  // Use a private, exclusively created temporary pathname in the current
+  // directory. The explicit suffix is the native binary filename suffix.
+  C path[128];
+#if defined(WIN32)||defined(__APPLE__)
+  S suffix="l";
+#else
+  S suffix="K";
+#endif
+  I f=-1;
+  DO(100, snprintf(path,sizeof(path),"kona-io-%ld-%lld.%s",(long)getpid(),i,suffix);
+          f=open(path,O_WRONLY|O_CREAT|O_EXCL,0600); if(f>=0)break;)
+  if(f<0){ioCheck("create test file",0);R 0;}
+  close(f);
+  kreci=0;
+  F maps=mMap;
+  K file=Ks(sp(path));
+  K ints=newK(-1,8193);
+  DO(ints->n,kI(ints)[i]=i*3-7)
+  K wr=_1d(file,ints), a=_1m(file), b=_2m(file);
+  ioCheck("integer vector mapped/copy round trip",wr&&a&&b&&isMappedK(a)&&!isMappedK(b)&&matchI(ints,a)&&matchI(ints,b));
+  cd(wr); cd(b);
+  if(a){
+    K alias=ci(a);
+    // Expand a mapped vector while another reference still needs its view.
+    // Append source itself is in that view.
+    I oldn=a->n;
+    K r=kapn(&a,kI(a),2);
+    b=_2m(file);
+    ioCheck("mapped growth detaches and preserves alias",r&&!isMappedK(a)&&isMappedK(alias)&&a->n==oldn+2
+      &&kI(a)[oldn]==kI(ints)[0]&&kI(a)[oldn+1]==kI(ints)[1]&&matchI(alias,ints)&&b&&matchI(b,ints));
+    cd(b);
+    // Private writes must not change the stored bytes or reference counts.
+    kI(alias)[0]=1234;
+    b=_1m(file);
+    ioCheck("independent private mappings",b&&isMappedK(b)&&matchI(b,ints)&&kI(alias)[0]==1234);
+    cd(b);cd(alias);
+  }
+  cd(a);cd(ints);
+  I stored[4];
+  f=open(path,O_RDONLY);
+  I unchanged=f>=0&&read(f,stored,sizeof(stored))==sizeof(stored)&&stored[1]==1;
+  if(f>=0)close(f);
+  ioCheck("reference count header unchanged on disk",unchanged);
+  ioCheck("mapping accounting after release",mMap==maps);
+
+  // The second vector header crosses a page boundary with 4K pages.
+  // An embedded 2-byte string makes the last vector deliberately unaligned.
+  K list=newK(0,4);
+  kK(list)[0]=newK(-1,501); DO(501,kI(kK(list)[0])[i]=i)
+  kK(list)[1]=newK(-2,3); DO(3,kF(kK(list)[1])[i]=i+.25)
+  kK(list)[2]=newK(-3,2); memcpy(kC(kK(list)[2]),"a\0",2);
+  kK(list)[3]=newK(-1,2); kI(kK(list)[3])[0]=7;kI(kK(list)[3])[1]=8;
+  wr=_1d(file,list);a=_1m(file);b=_2m(file);
+  ioCheck("nested packed vectors",wr&&a&&b&&matchI(a,list)&&matchI(b,list)
+    &&isMappedK(kK(a)[0])&&isMappedK(kK(a)[1])&&isMappedK(kK(a)[2])&&!isMappedK(kK(a)[3]));
+  cd(wr);cd(b);
+  if(a){
+    K child=ci(kK(a)[1]); cd(a);a=0;
+    ioCheck("mapped child outlives parent",mMap>maps&&isMappedK(child)&&kF(child)[2]==2.25);
+    cd(child);
+  }
+  cd(list);
+  ioCheck("nested mapping fully released",mMap==maps);
+
+  // Binary strings include exactly one terminator, even when appended
+  // data itself contains NUL bytes or the new file spans multiple pages.
+  K str=newK(-3,200000+13); memset(kC(str),'x',str->n);kC(str)[3]=0;
+  K tail=newK(-3,4);memcpy(kC(tail),"a\0bc",4);
+  K empty=newK(-3,0);
+  wr=_1d(file,str);cd(wr);
+  wr=_5d(file,tail);
+  a=_1m(file);b=_2m(file);
+  I length=str->n+tail->n;
+  struct stat st;
+  ioCheck("string append/terminator/exact file length",wr&&*kI(wr)==length&&a&&b
+    &&isMappedK(a)&&a->n==length&&b->n==length
+    &&!memcmp(kC(a),kC(str),str->n)&&!memcmp(kC(a)+str->n,kC(tail),tail->n)
+    &&!memcmp(kC(a),kC(b),length)&&!kC(a)[length]&&!kC(b)[length]
+    &&!stat(path,&st)&&st.st_size==4*sizeof(I)+length+1);
+  cd(wr);cd(b);
+  if(a){
+    K r=kapn(&a,kC(tail),tail->n);
+    ioCheck("mapped string growth preserves embedded NUL",r&&!isMappedK(a)
+      &&a->n==length+tail->n&&!memcmp(kC(a)+length,kC(tail),tail->n)&&!kC(a)[a->n]);
+  }
+  cd(a);
+  wr=_5d(file,empty); a=_1m(file);
+  ioCheck("empty string append",wr&&*kI(wr)==length&&a&&a->n==length);
+  cd(wr);cd(a);
+  wr=_1d(file,empty);a=_1m(file);b=_2m(file);
+  ioCheck("empty binary string",wr&&a&&b&&isMappedK(a)&&matchI(a,empty)&&matchI(b,empty));
+  cd(wr);cd(a);cd(b);
+  wr=_6d(file,empty);a=_6m(file);
+  ioCheck("empty raw string",wr&&a&&matchI(a,empty));
+  cd(wr);cd(a);
+  wr=_0d(file,empty);a=_0m(file);
+  ioCheck("empty text file",wr&&a&&!a->t&&!a->n);
+  cd(wr);cd(a);cd(str);cd(tail);cd(empty);
+
+  // Bad lengths must be rejected before mapping/allocating a vector.
+  I header[]={-3,1,-1,II};
+  f=open(path,O_WRONLY|O_TRUNC);
+  I bad=f>=0&&write(f,header,sizeof(header))==sizeof(header);
+  if(f>=0)close(f);
+  a=_1m(file);b=_2m(file);
+  ioCheck("overflowing/truncated length rejected",bad&&!a&&!b&&mMap==maps);
+  cd(a);cd(b);
+  cd(file);
+  I live=0;DO(kreci,if(krec[i])live++)
+  ioCheck("file tests leave no tracked K objects",!live&&mMap==maps);
+
+  // Exercise the language evaluator as well as the C entry points.
+  C expr[512];
+  snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:1 2 3;a:1:f;b:a;a[1]:9;(+/a;b[1];+/2:f)",path);
+  TC_("13 2 6",expr)
+  snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:(\"abc\";`foo`bar;1 2;.+(`a`b;1 2));(1:f)~2:f",path);
+  TC_("1",expr)
+  snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:1 2 3;f 5:4 5;(+/1:f;+/2:f)",path);
+  TC_("15 15",expr)
+  unlink(path);
+  R 1;
 }
 
 Z I tests02()

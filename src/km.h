@@ -83,7 +83,11 @@ K cd(K a);
 I OOM_CD(I g, ...);
 I cl2(I v);
 #define rc(x)	((x)?(x)->_c>>8:0)
-K mrc(K x,I c);
+typedef struct KMapping KMapping;
+KMapping *newKMapping(V base,I length);
+I releaseKMapping(KMapping *m);
+K mappedK(KMapping *m,K x);
+I isMappedK(K x);
 K mstat(void);
 void trst();
 void elapsed(S m);

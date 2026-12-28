@@ -1,4 +1,5 @@
 #include "incs.h"
+#include <stdint.h>
 #include "getline.h"
 
 #ifndef WIN32
@@ -48,7 +49,7 @@ Z K _0d_write(K a,K b);
 Z K _0d_read(K a,K b);
 Z K _0d_rdDsv(K c,K b);
 Z K _0d_rdDsvWc(K a,K b);
-Z K _1m_r(I f,V fixed, V v,V aft,I*b);
+Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping);
 Z K _1d_char(K x,K y);
 Z K _1d_read(K a,K b);
 Z K _1d_write(K x,K y,I dosync);
@@ -100,8 +101,9 @@ K _0m(K a) {
   else {                                                                //read mapped file
     I f=open(CSK(a),0);
     P(f<0,DOE)
-    P(stat_sz(CSK(a),&s),SE)
-    if(MAP_FAILED==(v=mmap(0,s,PROT_READ,MAP_SHARED,f,0)))R SE; //Should this be PRIVATE+NO_RESERVE ?
+    if(stat_sz(CSK(a),&s)){close(f);R SE;}
+    if(!s){close(f);R newK(0,0);}
+    if(MAP_FAILED==(v=mmap(0,s,PROT_READ,MAP_SHARED,f,0))){close(f);R SE;} //Should this be PRIVATE+NO_RESERVE ?
     I r=close(f); if(r)R FE;}
 
   I c=s?1:0,d=0,e;
@@ -112,7 +114,7 @@ K _0m(K a) {
   DO(s, if('\n'!=v[i]&&'\r'!=v[i])kI(zi)[d]=1+kI(zi)[d]; else if('\n'==v[i])d++) //2nd run: count lengths
   DO(c,e=kI(zi)[i]; k=newK(-3,e); if(!k){cd(zi);cd(z);z=0;GC;}  kK(z)[i]=k)
   e=0;
-  DO(c, k=kK(z)[i]; memcpy(kC(k),v+e,k->n); e+=k->n; if('\r'==v[e])e++;if('\n'==v[e])e++) //3rd run: populate
+  DO(c, k=kK(z)[i]; memcpy(kC(k),v+e,k->n); e+=k->n; if(e<s&&'\r'==v[e])e++;if(e<s&&'\n'==v[e])e++) //3rd run: populate
   cd(zi);
 
 cleanup:
@@ -160,7 +162,8 @@ Z K _0d_write(K a,K b) {     //assumes a->t in {3,-3,4}
   else {                                                              //write to mmap'd file
     if(m[0])f=open(m,O_RDWR|O_CREAT|O_TRUNC,07777);
     P(f<0,DOE)
-    P(ftruncate(f,s),SE)
+    if(ftruncate(f,s)){close(f);R SE;}
+    if(!s)R close(f)?FE:_n();
     //below is from Advanced Programming in the Unix Environment ... kept because windows might need them
     //if (lseek(f,s-1,SEEK_SET) == -1) R 0; //lseek error
     //if (write(f,"",1) != 1) R 0; //write error
@@ -407,82 +410,40 @@ cleanup:
 //If you mmap the same file twice you get different resulting addresses
 //TODO: Should these write functions require file locks?
 
-K _1m(K x) {    //Keeps binary files mapped
-  //See 'scratch.txt' for an Arthur implementation of this
+// Open the native binary file, preserving the historical extension/fallback.
+Z I binaryOpen(K x,int flags)
+{
+  S m=CSK(x); I sm=strlen(m);
+  S e=sm>1 && '.'==m[sm-2] && *KFX==m[sm-1]?strdupn(m,sm):glueSS(m,KFX);
+  if(!e)R -1;
+  I f=open(e,flags); free(e);
+  if(f<0)f=open(m,flags);
+  R f;
+}
 
-  //Largely Copy/pasted from various I/O functions
+Z K binaryRead(K x,I mapped)
+{
   P(4!=xt && 3!=ABS(xt),TE)
-
-  S m=CSK(x); //looks for .K or .L extensions first
-  I sm = strlen(m);
-  S e= sm > 1 && '.'==m[sm-2] && *KFX==m[sm-1] ? strdupn(m,sm) : glueSS(m,KFX);
-     //lfop (lower-case l on Windows -- differs from 'L' in manual)
-  U(e)
-
-  struct stat c; //lfop windows: GetFileSizeEx
-
-  I f=open(e,O_RDWR); //Try the extended version of the filename first
-  if(f>=0) stat(e,&c);
-  else {f=open(m,O_RDWR); stat(m,&c);} //Then try the plain version
-  free(e);
-
-  P(f<0,DOE)
-
-  I s=c.st_size, r;
-  if(s < 4*sizeof(I)){r=close(f); if(r)R NE; R NE;} //malformed file
-
-  S v;
-  //These mmap arguments are present in Arthur's code. WRITE+PRIVATE lets reference count be modified without affecting file
-  if(MAP_FAILED==(v=mmap(0,s,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_NORESERVE,f,0)))R SE;
-
-  //TODO: verify that the file is valid K data. For -1,-2,-3 types (at least) you can avoid scanning the whole thing and check size
+  I f=binaryOpen(x,O_RDONLY); P(f<0,DOE)
+  struct stat st;
+  if(fstat(f,&st)){close(f);R SE;}
+  if(st.st_size<4*(I)sizeof(I)||(uintmax_t)st.st_size>PTRDIFF_MAX){close(f);R NE;}
+  I s=st.st_size;
+  V v=mmap(0,s,PROT_READ|(mapped?PROT_WRITE:0),
+           mapped?MAP_PRIVATE|MAP_NORESERVE:MAP_SHARED,f,0);
+  I r=close(f);
+  P(MAP_FAILED==v,SE)
+  if(r){munmap(v,s);R FE;}
+  KMapping *mapping=0;
+  if(mapped && !(mapping=newKMapping(v,s))){munmap(v,s);R 0;}
   I b=0;
-  K z = _1m_r(f,v,v,v+s,&b);
-  r=close(f); if(r)R FE;
-  r=munmap(v,s); if(r)R UE;
+  K z=rrep_mapped(v,v+s,&b,1,0,mapping);
+  r=mapping?releaseKMapping(mapping):munmap(v,s);
+  if(r){cd(z);R UE;}
   R z;
 }
 
-Z K _1m_r(I f,V fixed, V v,V aft,I*b) {   //File descriptor, moving * into mmap, fixed * to last mmapped+1, bytes read
-  I s=aft-v; //subtle but signed not big enough to hold max difference here
-  if(s < 4*sizeof(I)) R NE; // file is malformed
-
-  I*w=(I*)v;
-  I t=w[2], n=w[3];
-  if(t<-4||t>7||n<0) R NE; //malformed
-
-  if(4==ABS(t) || 7==t || (1<=t && t<=3) || 6==t ) R _2m_r(v,aft,b); //These are read and not mapped
-
-  I r=4*sizeof(I); if(0!=t&&5!=t) r+=bp(t)*n+(-3==t)-(t>0)*sizeof(I);
-
-  //0!=t&&5!=t <=> ((-3<=t&&t<=3)||6==t)
-
-  if(s<r) R NE; //malformed
-
-  K z,x;
-  if(0==t||5==t){z=newK(t,n); DO(n,x=_1m_r(f,fixed,v+r,aft,&r); if(!x){cd(z);R 0;} kK(z)[i]=x; ) }
-  else {    //map lists to file. atoms are allocated not mapped
-    S u;
-    I length=r;
-    I offset=v-fixed+(t>0?3:4)*sizeof(I);
-    I mod = offset&(PG-1); //offset must be a multiple of the pagesize
-    length+=mod;
-    offset-=mod;
-
-    if(MAP_FAILED==(u=mmap(0,length,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_NORESERVE,f,offset))){R SE;}
-    mMap+=length;
-    mUsed+=length;if(mUsed>mMax)mMax=mUsed;
-
-    z=(K)(((V)u+mod)-3*sizeof(I)); //3*sizeof(I) for c,t,n
-
-    //ref count should be reset to 1 after mapping
-    mrc((K)z,1);
-    //if(1<=t || 3<=t){dd(z->n)} // ???
-  }
-
-  *b+= MAX(r,4*sizeof(I));
-  R z;
-}
+K _1m(K x){R binaryRead(x,1);}
 
 K _1d(K x,K y) {
   I t=x->t;
@@ -509,11 +470,11 @@ Z K _1d_write(K x,K y,I dosync) {
   free(e);
   P(f<0,SE)
 
-  P(ftruncate(f,n),SE)
-  //lfop: see 0: write for possible way to do ftruncate etc. on Windows
-  S v;
-  if(MAP_FAILED==(v=mmap(0,n,PROT_WRITE,MAP_SHARED,f,0)))R SE; // should this be MAP_PRIVATE|MAP_NORESERVE ?
-  I r=close(f); if(r)R FE;
+  if(ftruncate(f,n)){close(f);R SE;}
+  S v=mmap(0,n,PROT_WRITE,MAP_SHARED,f,0);
+  I r=close(f);
+  P(MAP_FAILED==v,SE)
+  if(r){munmap(v,n);R FE;}
 
   wrep(y,v,1);
 
@@ -525,14 +486,14 @@ Z K _1d_write(K x,K y,I dosync) {
 
 I wrep(K x,V v,I y) {   //write representation. see rep(). y in {0,1}->{net, disk}
   I t=xt, n=xn;
-  I* w=(I*)v;
-
+  I w[4];
   I m=y?2:0;
 
-  if(y){*w=-3; w[1]=1; w[2]=t; w[3]=n;}
-  else{memcpy(w,&(x->t),sizeof(x->t)+sizeof(x->n));}
+  if(y){w[0]=-3; w[1]=1;}
+  w[m]=t; w[m+1]=n;
+  memcpy(v,w,(2+m)*sizeof(I));
 
-  V d=w+2+m; //disk/destination for lists/vectors
+  V d=v+(2+m)*sizeof(I); //disk/destination for lists/vectors
 
   I e=(2+m)*sizeof(I); if(0!=t&&5!=t&&-4!=t) e=rep(x,y); //don't rep() on nested structures -- O(n^2)
 
@@ -542,7 +503,7 @@ I wrep(K x,V v,I y) {   //write representation. see rep(). y in {0,1}->{net, dis
   else if( '\007'==t || '\010'==t) {   //TODO: write seven_types to disk
                                        //TODO: calculate return length r optimally for seven_type since seven_type can nest
     if(1==xn && 1==kVC(x)->n-1 && offsetColon==(V)kS(kK(x)[CODE])[0]){
-      K k=*kW(x); I s=sva(k); w[m]=1==s?'\007':'\010';  w[1+m]=(L)offsetColon;}
+      K k=*kW(x); I s=sva(k); w[m]=1==s?'\007':'\010'; w[1+m]=(L)offsetColon; memcpy(v,w,(2+m)*sizeof(I));}
       //TODO: work for more than just unreserved monadic, dyadic verbs
     else R (L)SYE; }
   else {V s=ke(x); I b=n*bp(t)+(3==ABS(t)); if(t>0)d-=sizeof(I); if(4==t){s=*kS(x); b=1+strlen(*kS(x));} memcpy(d,s,b);}
@@ -571,69 +532,74 @@ I rep(K x,I y) {   //#bytes in certain net/disk representations
   R MAX(r,m);
 }
 
-K rrep(V v, V aft,I*b, I y, I x) { //why aft? maybe not the best? but invariant. size count changes. haven't closely compared elegance
-  //y: kind of a crutch to prevent fork. {0,1}-> {_db type, _2m_r type}
-  //x: bswap
-  I m = y?2:0;  //addend to offset
-
-  I s=aft-v;;//subtle error here but not really...filesize already assumed to fit in float in parent
-
-  I*w=(I*)v; //Note: sizeof(I) probably 8, meaning this won't read old 32-bit K files
-
-  I r=(2+m)*sizeof(I); //accumulates #bytes of the file required for this structure
-
-  P(s<r,NE)
+// The disk representation is packed (strings and symbols have variable
+// length records). Load headers without unaligned integer accesses and copy
+// vectors whose native K header would be unaligned.
+Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
+{
+  I m=y?2:0, header=(2+m)*sizeof(I), s=aft-v, r=header;
+  I w[4],t,n=1;
+  P(s<header,NE)
+  memcpy(w,v,header);
   if(y)P(-3!=w[0],NE)
+  membswpI(&t,w+m,sizeof(I),swap);
+  if(t<=0||5==t)membswpI(&n,w+1+m,sizeof(I),swap);
+  P(t<-4||t>8||n<0,NE)
+  V data=v+header;
+  if(-3<=t && t<=-1){
+    I extra=-3==t, width=bp(t);
+    P(s-r<extra || n>(s-r-extra)/width,NE)
+    r+=n*width+extra;
+    if(mapping && !swap && (uintptr_t)(v+sizeof(I))%__alignof__(struct k0)==0
+       && (!extra || !((S)data)[n])){
+      K z=mappedK(mapping,v+sizeof(I));
+      *b+=r;
+      R z;
+    }
+  } else if(0==t||5==t){
+    P(n>(s-r)/header,NE)
+  } else if(-4==t){
+    P(n>s-r,NE)
+  }
+  // Bound allocation arithmetic even when serialized element width differs
+  // from the native pointer width (symbol vectors and nested objects).
+  P((uI)n>(SIZE_MAX-3*sizeof(I)-1)/bp(t),NE)
 
-  //if(y)w[1]; //mmap reference count
-  I t;
-  membswpI(&t,w+m,sizeof(I),x); //type
-  I n;
-  if(t<=0 || 5==t)membswpI(&n,w+1+m,sizeof(I),x);
-  else if('\012'==t); //TODO: some verb/function types increase r or n size
-  else n=1;
-
-  if     (-1==t) r+=   n *sizeof(I);
-  else if(-2==t) r+=   n *sizeof(F);
-  else if(-3==t) r+=(1+n)*sizeof(C); //appears to need final '\0' or eval size limit ???
-  if(s < r) R NE;//(could instead have these errors occuring individually in the switch statement)
-
-  K f,z=(-4 <= t && t<= 6)? newK(t,n):Kv(); U(z)
-
-
-  I c=0; // k->n counter
-  switch(t) {   //most of this can be refactored into changing parameters to a single memcpy call
-    CSR( 0,)//fall through
-    CS ( 5,while(v+r < aft && c < n) { K k=rrep(v+r,aft,&r,y,x); M(z,k) memcpy(&(kK(z)[c++]),&k,sizeof(K)); } if(c!=n){cd(z);R NE;} )
-
-    CS(-4,while(v+r < aft && c < n) r+=rrep_4(kS(z)+c++,v+r,aft); P(c!=n,NE) ) //TODO: oom
-    CS(-3,memcpy(kC(z),w+2+m,n*sizeof(C)))//K3.2 does not verify final '\0' (does not read any extra bytes at all)
-    CS(-2,membswpF(kF(z),w+2+m,n*sizeof(F),x))//maybe could factor above and below (but sizeof C != sizeof I/F)
-    CS(-1,membswpI(kI(z),w+2+m,n*sizeof(I),x))
-    CS( 1,membswpI(kI(z),w+1+m,1*sizeof(I),x))
-    CS( 2,membswpF(kF(z),w+1+m,1*sizeof(F),x))
-    CS( 3,memcpy(kC(z),w+1+m,1*sizeof(C))) //K3.2 take first C but do not check remaining C values of full I at w[3]
-    CS( 4,r+=rrep_4(kS(z),(S)(w+1+m),aft)-sizeof(I))
-        //TODO: oom. K3.2 reads to the end of the file no problem even if null is missing. K3.2 has bug on `x or `xx (<3)
-    CS( 6,) //no-op
-        //TODO: verb cases:  +, {x}, 2:("f",2)  (third case probably not supported but see).
-        // Do projections get written? Note: _bd (-); _bd (+); _bd (:); etc are revealing
-        //using old K3 IO format, using outdated Kona internal verb representation:
-    CSR('\007',) CS('\010', f=newK(-4,2); M(z,f) kV(z)[CODE]=f; if(x)w[1+m]=bswapI(w[1+m]);*kK(f)=(V)(L)w[1+m]; r+=000000000000000;)
-    CD: R NE; }  //unsupported type. was:  if(t<-4 || t>7 || n<0) R NE; //verbs actually have some weird types though. 8==\010, etc
-
-  *b+= MAX(r,(2+m)*sizeof(I));
+  K z=6==t?_n():t<6?newK(t,n):Kv(); U(z)
+  switch(t){
+    CSR(0,)
+    CS(5, DO(n, K k=rrep_mapped(v+r,aft,&r,y,swap,mapping);
+               M(z,k) kK(z)[i]=k;))
+    CS(-4, DO(n,I bytes=rrep_4(kS(z)+i,v+r,aft);
+               if(!bytes){cd(z);R NE;} r+=bytes;))
+    CS(-3,memcpy(kC(z),data,n))
+    CS(-2,membswpF(kF(z),data,n*sizeof(F),swap))
+    CS(-1,membswpI(kI(z),data,n*sizeof(I),swap))
+    CS(1,membswpI(kI(z),w+1+m,sizeof(I),swap))
+    CS(2,membswpF(kF(z),w+1+m,sizeof(F),swap))
+    CS(3,memcpy(kC(z),w+1+m,1))
+    CS(4,I bytes=rrep_4(kS(z),data-sizeof(I),aft);
+         if(!bytes){cd(z);R NE;} r+=bytes-(I)sizeof(I))
+    CS(6,)
+    CSR(7,)
+    CS(8,K f=newK(-4,2); M(z,f) kV(z)[CODE]=f;
+         I verb; membswpI(&verb,w+1+m,sizeof(I),swap);
+         if(verb<0||verb>=DT_SIZE){cd(z);R NE;} *kK(f)=(V)(L)verb;)
+    CD: cd(z);R NE;
+  }
+  *b+=MAX(r,header);
   R z;
 }
 
-Z I rrep_4(S*z,S a,S t) {   //type4 reader for 2: monadic
-  S d=a;
-  while(a<t && *a)a++;
-  I c=a-d;
-  S e=strdupn(d,c); //oom
-  *z=sp(e); //TODO: oom
-  free(e);
-  R c + (a!=t); }
+K rrep(V v,V aft,I*b,I y,I x){R rrep_mapped(v,aft,b,y,x,0);}
+
+Z I rrep_4(S*z,S a,S t)
+{
+  S end=memchr(a,0,t-a); if(!end)R 0;
+  I c=end-a;
+  *z=sp(a); if(!*z)R 0;
+  R c+1;
+}
 
 
 //From http:/kx.com/q/c/c/readme.txt
@@ -752,34 +718,7 @@ Z K _1d_char(K x, K y) {
   R NE; }
 
 
-K _2m(K a) { //again, minor copy/paste here
-  I t=a->t;
-  P(4!=t && 3!=ABS(t),TE)
-
-  S m=CSK(a); //looks for .K or .L extensions first
-  I sm = strlen(m);
-  S e= sm > 1 && '.'==m[sm-2] && *KFX==m[sm-1] ? strdupn(m,sm) : glueSS(m,KFX);
-    //lfop (lower-case l on Windows -- differs from 'L' in manual)
-  U(e)
-
-  I s,f=open(e,0); //Try the extended version of the filename first
-  if(f>=0) P(stat_sz(e,&s),SE)
-  else {f=open(m,0); P(stat_sz(m,&s),SE)} //Then try the plain version
-  free(e);
-  P(f<0,DOE)
-
-  S v;
-  if(MAP_FAILED==(v=mmap(0,s,PROT_READ,MAP_SHARED,f,0)))R SE;
-  I r=close(f); if(r)R FE;
-
-  //K3.2 Bug: does not check boundary and will segfault on bad binary data (e.g., char vec with lying size of >> pagesize)
-  //reading past boundary will segfault. pass boundary?
-  I b=0;
-  K z=_2m_r(v,v+s,&b);
-  //if(!z); //continue to unmap
-  r=munmap(v,s); if(r)R UE;
-  R z;
-}
+K _2m(K a){R binaryRead(a,0);}
 
 K _2m_r(V v, V aft,I*b) {R rrep(v,aft,b,1,0);}
 
@@ -1023,48 +962,27 @@ K _5d_(K x,K y,I dosync) {
   //Largely Copy/pasted from 2:monadic
   if(4!=xt && 3!=ABS(xt)) R 0;//TODO: type error
 
-  S m=CSK(x); //looks for .K or .L extensions first
-  I sm = strlen(m);
-  S e= sm > 1 && '.'==m[sm-2] && *KFX==m[sm-1] ? strdupn(m,sm) : glueSS(m,KFX);
-    //TODO: lfop (lower-case l on Windows -- differs from 'L' in manual)
-  if(!e)R 0; //TODO: oom
-
-  struct stat c; //lfop windows: GetFileSizeEx
-
-  I f=open(e,O_RDWR,07777); //Try the extended version of the filename first
-  if(f>=0) stat(e,&c);
-  else {f=open(m,O_RDWR,07777); stat(m,&c);} //Then try the plain version
-  free(e);
-  //End copy/paste
-
-  //File doesn't exist so fall back to 1:
-  if(f<0) R _1d_write(x,y,1); //manual says return count but that is incorrect/bug.
-
-  I s = c.st_size;
-  if(s < 4*sizeof(I)) R 0; //TODO: err, file is malformed
-
-  //TODO: regular file read + rewind?
-  I ft,fn;
-
-  #ifdef WIN32
-  size_t pread(int __fd,void* __buf,size_t __nbyte,off_t __off);
-  #endif
-  I g;
-  g=pread(f,&ft,sizeof(ft),2*sizeof(I)); if(!g)show(kerr("pread"));
-  g=pread(f,&fn,sizeof(ft),2*sizeof(I)+sizeof(ft)); if(!g)show(kerr("pread"));
-
-  if( (yt>0&&yt!=5) || ft != yt) R 0; //TODO: type error
-
-  I b = disk(y) - 4*sizeof(I) - (-3==yt); //-3 type overwrites preexisting '\0' terminator
-  I n = s + b;
-
-  //Mostly copy-pasted from 6:dyadic and 1:dyadic
-  if(ftruncate(f,n))R 0; //TODO: error
-
-  //lfop: see 0: write for possible way to do ftruncate etc. on Windows
-  S v;
-  if(MAP_FAILED==(v=mmap(0,n,PROT_WRITE,MAP_SHARED,f,0)))R SE;
-  I res=close(f); if(res)R FE;
+  I f=binaryOpen(x,O_RDWR);
+  if(f<0)R _1d_write(x,y,1);
+  struct stat st;
+  I h[4];
+  if(fstat(f,&st)||st.st_size<(I)sizeof(h)||(uintmax_t)st.st_size>PTRDIFF_MAX
+     ||read(f,h,sizeof(h))!=sizeof(h)||h[0]!=-3||h[3]<0){close(f);R NE;}
+  I s=st.st_size,ft=h[2],fn=h[3];
+  if((yt>0&&yt!=5)||ft!=yt){close(f);R TE;}
+  if(-3<=ft&&ft<=-1){
+    I extra=-3==ft;
+    if(s-(I)sizeof(h)<extra||fn>(s-(I)sizeof(h)-extra)/bp(ft)
+       ||s!=(I)sizeof(h)+fn*bp(ft)+extra){close(f);R NE;}
+  }
+  I b=disk(y)-(I)sizeof(h)-(-3==yt);
+  if(b<0||b>II-s||yn>II-fn||(uI)(s+b)>SIZE_MAX){close(f);R NE;}
+  I n=s+b;
+  if(ftruncate(f,n)){close(f);R SE;}
+  S v=mmap(0,n,PROT_WRITE,MAP_SHARED,f,0);
+  I res=close(f);
+  P(MAP_FAILED==v,SE)
+  if(res){munmap(v,n);R FE;}
 
   I*w=(I*)v;
   w[3]=fn+yn;
@@ -1074,7 +992,7 @@ K _5d_(K x,K y,I dosync) {
   //This is copy/pasted from 1:dyadic, with subtle differences (x->y, -3 char '\0')
   if(0==yt||5==yt) DO(yn, r+= wrep(kK(y)[i],d+r,1) )
   else if(-4==yt) DO(yn, s=1+strlen(kS(y)[i]); memcpy(d+r,kS(y)[i],s); r+=s )
-  else if(-3==yt) {memcpy(d-1,ke(y),n*sizeof(C)); ((S)d)[yn]=0;} // ((S)d)[yn]=0 unnecessary?
+  else if(-3==yt) memcpy(d-1,kC(y),yn+1); // include the new terminator
   else if(-2==yt)  memcpy(d,ke(y),y->n*sizeof(F));
   else if(-1==yt)  memcpy(d,ke(y),y->n*sizeof(I));
 
@@ -1095,8 +1013,9 @@ Z K readVector(K x,I t) { //This is largely copy/pasted from 0:. Written only fo
   I f=open(CSK(x),0);
   P(f<0, DOE)
   S v;
+  if(!s){close(f);R newK(t,0);}
 
-  if(MAP_FAILED==(v=mmap(0,s,PROT_READ,MAP_SHARED,f,0)))R SE; //Should this be PRIVATE+NO_RESERVE ?
+  if(MAP_FAILED==(v=mmap(0,s,PROT_READ,MAP_SHARED,f,0))){close(f);R SE;}
   I r=close(f); if(r)R FE;
 
   K z=newK(t,ceil(s/(F)bp(t)));//TODO: oom (unmap, etc.)
@@ -1133,15 +1052,16 @@ K _6d(K a,K b) {  //A lot of this is copy/paste from 0: dyadic write
 
   P(f<0,SE)
   I r;
-  if(1==f) {r=write(f,kC(b),n); if(!r)show(kerr("write"));}       //write to stdout on empties
+  if(1==f) {r=write(f,kC(b),n); if(r!=n)R WE;}       //write to stdout on empties
   else {                       //write to mmap'd file
-    P(ftruncate(f,e+n),SE)
-    //lfop: see 0: write for possible way to do ftruncate etc. on Windows
-    S v;
-    if(MAP_FAILED==(v=mmap(0,e+n,PROT_WRITE,MAP_SHARED,f,0)))R SE; //should this be MAP_PRIVATE|MAP_NORESERVE ?
-    r=close(f); if(r)R FE;
+    if(ftruncate(f,e+n)){close(f);R SE;}
+    if(!n){R close(f)?FE:_n();}
+    S v=mmap(0,e+n,PROT_WRITE,MAP_SHARED,f,0);
+    r=close(f);
+    P(MAP_FAILED==v,SE)
+    if(r){munmap(v,e+n);R FE;}
     memcpy(v+e,kC(b),n);
-    msync(v+e,n,MS_SYNC|MS_INVALIDATE); //keep msync for _6d ??? see issue 163
+    msync(v,e+n,MS_SYNC|MS_INVALIDATE); //keep msync for _6d ??? see issue 163
     r=munmap(v,e+n); if(r)R UE; }
 
   R _n();

@@ -77,8 +77,16 @@ void* mmap(void *addr, size_t len, int prot, int flags, int fildes, off_t off)
                     (DWORD)off : (DWORD)(off & 0xFFFFFFFFL);
     const DWORD dwFileOffsetHigh = (sizeof(off_t) <= sizeof(DWORD)) ?
                     (DWORD)0 : (DWORD)((off >> 32) & 0xFFFFFFFFL);
-    const DWORD protect = map_mmap_prot_page(prot);
-    const DWORD desiredAccess = map_mmap_prot_file(prot);
+    DWORD protect = map_mmap_prot_page(prot);
+    DWORD desiredAccess = map_mmap_prot_file(prot);
+    /* MAP_PRIVATE file views must not write K reference counts or values
+       back to the file. The mapping can be created from a read-only fd. */
+    if ((flags & MAP_TYPE) == MAP_PRIVATE && !(flags & MAP_ANONYMOUS)
+        && (prot & PROT_WRITE))
+    {
+        protect = (prot & PROT_EXEC) ? PAGE_EXECUTE_WRITECOPY : PAGE_WRITECOPY;
+        desiredAccess = (desiredAccess & ~FILE_MAP_WRITE) | FILE_MAP_COPY;
+    }
 
     const off_t maxSize = off + (off_t)len;
 
