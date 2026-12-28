@@ -1,0 +1,53 @@
+# Kona contributor and agent instructions
+
+## Workflow
+
+- Work against the requested branch (currently `misc_fixes`); check the
+  starting commit and repository status before editing. Preserve existing
+  user changes.
+- Keep fixes small and separate unrelated changes into individual commits.
+  Deliver numbered `git format-patch` files that apply with `git am` to the
+  stated base. Verify the patch series on a clean checkout. Do not push or
+  change remote branches without explicit authorization for this repository.
+- Preserve the existing K language semantics and the Linux, macOS and
+  Windows/MinGW build paths, including 32-bit configurations. Prefer the
+  project's existing C style and ownership conventions over general rewrites.
+
+## Building and testing
+
+- From the repository root, run `make clean && make -j all`.
+- `make test` only builds the test executable. Run
+  `./k_test </dev/null` to execute the regression suite. Confirm the printed
+  summary has zero failures and ends in `OK`; the process exit code alone is
+  not a sufficient check. Preserve the existing skipped-test policy.
+- Run relevant expressions with the optimized executable (`./k -x 'expression'`),
+  including cold and warm caches when changing execution or memory management.
+- Record the compiler/platform, baseline failure, test summary and any
+  unverified platforms. Do not suppress a failure or change an expected
+  result merely to make a test pass.
+
+## K objects and execution caches
+
+- The allocator in `src/km.c` stores the reference count and pool lane in
+  `K->_c`. Use `rc()`, `ci()`, `cd()` and existing constructors; do not
+  manipulate the encoded count directly. The shared type-6 nil is special.
+- Each owning list/dictionary/function slot must hold one reference. On
+  replacement acquire the new reference before releasing the old one.
+  `KSET` in `src/kx.c` performs this replacement. Distinguish borrowed
+  references, ownership transfers and retained references; `kap` retains
+  inserted K objects. Never compensate for a leak by deleting an unrelated
+  reference.
+- Parsed word code can borrow pointers to dictionary entries. Keep the
+  owning dictionaries alive for as long as that code can use them; invalidate
+  dependent cached words when replacing their environment. Function cloning
+  and copying must preserve the intended ownership of captured values.
+- The evaluator's parent, grandparent and enclosing-function globals are
+  owning references. Lazy, process-lifetime built-in functions must not
+  capture the first caller's local environment. Preserve caller context while
+  initializing them. Check both cold and warm execution.
+- Debug `krec` tracks individual allocated K objects in each test.
+  Scripted verbs currently truncate this tracking around their persistent
+  caches; a zero-leak summary is therefore not a proof of complete
+  allocator correctness. For cache bugs also inspect cache contents and
+  trace `ci`/`cd` pairs. Keep diagnostics enabled and do not weaken the
+  checks to hide retained objects.
