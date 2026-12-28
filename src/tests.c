@@ -126,6 +126,41 @@ Z void testsIR(){
   if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
   x=X("f -7");irCheck("conditional alternate branch",x&&x->t==1&&*kI(x)==7&&f&&!kV(f)[CACHE_WD]);
   cd(x);cd(f);
+  x=X("f:{a:x+1;b:a*2;a+b};f 2");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("local stores and statement sequence",x&&x->t==1&&*kI(x)==9&&ir&&ir->t==0);
+  cd(x);
+  if(ir && ir->t==0){
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    x=X("f 5");
+    irCheck("warm local slots without reparsing",x&&x->t==1&&*kI(x)==18
+            && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);
+    cd(x);
+    K c=kclone(f),arg=Ki(9),result=c?dot(c,arg):0;
+    irCheck("independent local slots in clone",c&&kV(c)[CACHE_IR]==ir
+            && result&&result->t==1&&*kI(result)==30&&!kV(c)[CACHE_WD]
+            && kV(c)[CACHE_TREE]!=kV(f)[CACHE_TREE]);
+    cd(result);cd(arg);cd(c);
+  }
+  cd(f);
+
+  x=X("f:{a:x+1;a+:2;a};f 2");f=X("f");
+  irCheck("augmented local assignment compiled",x&&x->t==1&&*kI(x)==5
+         && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+  cd(x);cd(f);
+  x=X("f:{:[x>0;a:9;a:8];a};f 1");f=X("f");
+  irCheck("conditional definite assignment",x&&x->t==1&&*kI(x)==9
+         && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+  cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f -1");
+  irCheck("conditional local alternate path",x&&x->t==1&&*kI(x)==8
+          && f&&!kV(f)[CACHE_WD]);
+  cd(x);cd(f);
+  x=X("f:{:[x>0;a:9;0];a};f 1");f=X("f");
+  irCheck("possibly uninitialized local declines compilation",x&&x->t==1&&*kI(x)==9
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);
+  cd(x);cd(f);
   x=X("a:3;f:{x+a};f 2");f=X("f");
   irCheck("global name not frozen",x&&x->t==1&&*kI(x)==5&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);
   cd(x);cd(f);
@@ -1566,6 +1601,17 @@ Z I testsBook()
   TC(11 22 33, f:{:[x<0;11;x=0;22;33]};(f -1;f 0;f 1))
   TC(4, f:{:[x;x+3;1 2+1 2 3]};f 1)
   TC(_n, f:{:[x;7]};f 0)
+  TC(9 18, f:{a:x+1;b:a*2;a+b};(f 2;f 5))
+  TC(6 12, f:{a:b:x+1;a+b};(f 2;f 5))
+  TC(4 7, f:{x:x+2;x};(f 2;f 5))
+  TC(5 8, f:{a:x+1;a+:2;a};(f 2;f 5))
+  TC(1 4, f:{a:x+1;a-:2;a};(f 2;f 5))
+  TC(9 8, f:{:[x>0;a:9;a:8];a};(f 1;f -1))
+  TC(3, f:{;a:x+1;;a};f 2)
+  TC(_n, f:{a:x+1;};f 2)
+  TC((0;_n), f:{a:x+1 2 3;a};@[f;1 2;:])
+  TC((0;1 2), f:{a:x;a+:1 2 3;a};@[f;1 2;:])
+  TC((1;"length"), f:{a:x+1;a+1 2 3};@[f;1 2;:])
   TC(4 8 12, f:{x-y*z}; (f[10;2;3];f[20;3;4];f[32;4;5]))
   TC(9 12 15, f:{(x+2)*3};f 1 2 3)
   TC(3.5 4.5, f:{x+0.5};f 3 4)

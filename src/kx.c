@@ -462,15 +462,18 @@ K dv_ex(K a, V *p, K b)
   R tmp;
 }
 
-// A small, immutable stack program for numeric expressions and conditionals.
+// An immutable stack program for numeric expressions, conditionals and local statements.
 // Each instruction is an (opcode, operand) pair; positive opcodes are
 // existing dispatch-table indices; negative opcodes load values or branch.
 // No code pointer into a dictionary or parsed word survives compilation.
-enum {IR_ARG=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5, IR_MAX=128};
+enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
+      IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_MAX=128};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc;
   K constants[IR_MAX], tree;
+  UC initialized[IR_MAX];
+  I noStore;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -481,7 +484,7 @@ Z I irEmit(IRBuilder *b,I op,I operand){
   R 1;
 }
 
-// Do not compile overloaded verbs, adverbs, assignment or anything which
+// Do not compile overloaded verbs, adverbs or any primitive which
 // can invoke K code. Keep the existing primitive implementations unchanged.
 Z I irVerb(V w,I arity){
   UI op=(UI)w;
@@ -496,8 +499,15 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth);
 // Compile K's conditional clauses into forward branches. Only the chosen
 // arm runs; a missing default returns nil. Reject empty/malformed clauses
 // rather than attempting to give them new semantics.
+Z void irIntersect(UC *a,UC *b){DO(IR_MAX,a[i]&=b[i])}
+
+// The initialized bitmap describes slots definitely written on every path
+// of this invocation, not the contents left by a previous call. Compile
+// each arm with its own bitmap and intersect the states at the join.
 Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
   I exits[IR_MAX],ne=0,start=0,end,branch;
+  UC next[IR_MAX],joined[IR_MAX];
+  memset(joined,1,sizeof(joined));
   if(depth>=IR_MAX || n>IR_MAX)R 0;
   while(start<n){
     end=start;while(end<n && !bk(w[end]))end++;
@@ -505,9 +515,12 @@ Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
     if(end==n)goto finished;
     branch=b->n;
     if(!irEmit(b,IR_JZ,0))R 0;
+    memcpy(next,b->initialized,sizeof(next));
     start=end+1;end=start;
     while(end<n && !bk(w[end]))end++;
     if(!irExpr(b,fw,w+start,end-start,depth+1))R 0;
+    irIntersect(joined,b->initialized);
+    memcpy(b->initialized,next,sizeof(next));
     exits[ne++]=b->n;
     if(!irEmit(b,IR_JUMP,0))R 0;
     b->code[2*branch+1]=b->n;
@@ -517,14 +530,21 @@ Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
   }
   R 0;
 finished:
+  irIntersect(joined,b->initialized);
+  memcpy(b->initialized,joined,sizeof(joined));
   DO(ne,b->code[2*exits[i]+1]=b->n)
   R 1;
 }
 
+Z I irSlot(IRBuilder *b,V word){
+  DO(b->tree->n,if(word==EVP(DI(b->tree,i)))R i)
+  R -1;
+}
+
 Z I irOperand(IRBuilder *b,K fw,V word,I depth){
   if((UI)word<=DT_SIZE)R 0;
-  K tree=b->tree;
-  DO(tree->n,if(word==EVP(DI(tree,i)))R irEmit(b,IR_ARG,i))
+  I slot=irSlot(b,word);
+  if(slot>=0)R b->initialized[slot] && irEmit(b,IR_LOAD,slot);
   // Only an entry owned by this word list can be a literal. Global
   // references are not constants, even if they currently contain numbers.
   K locals=kV(fw)[LOCALS];
@@ -541,7 +561,13 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth){
       if(!c || c->t!=-4)R 0;
       while(n<c->n && kW(x)[n])n++;
       if(n==c->n)R 0;
-      R xn==4?irConditional(b,x,kW(x),n,depth+1):irExpr(b,x,kW(x),n,depth+1);
+      if(xn==4)R irConditional(b,x,kW(x),n,depth+1);
+      // Parenthesized assignment/list evaluation has additional legacy
+      // return/error semantics. Leave it on the existing evaluator.
+      b->noStore++;
+      I ok=irExpr(b,x,kW(x),n,depth+1);
+      b->noStore--;
+      R ok;
     }
     R 0;
   })
@@ -553,6 +579,22 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth){
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
   if(n<1 || n>IR_MAX || depth>=IR_MAX)R 0;
   if(n==1)R irOperand(b,fw,*w,depth);
+  if(n>=3 && w[1]==offsetColon){
+    I slot=irSlot(b,*w);
+    if(slot<0 || b->noStore)R 0;
+    if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1)
+       || !irEmit(b,IR_STORE,slot))R 0;
+    b->initialized[slot]=1;
+    R 1;
+  }
+  if(n>=4 && w[2]==offsetColon && irVerb(w[1],2)){
+    I slot=irSlot(b,*w),op=(I)(UI)w[1];
+    if(slot<0 || !b->initialized[slot] || b->noStore)R 0;
+    // The operation reads the slot after evaluating the RHS, just as
+    // dot_ref does. Encode both the slot and the dispatch-table index.
+    R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1)
+      && irEmit(b,IR_MODIFY,slot*DT_SIZE+op);
+  }
   if(irVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1) && irEmit(b,(I)(UI)*w,0);
   if(n>=3 && irVerb(w[1],2))
@@ -561,10 +603,27 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
   R 0;
 }
 
+// A function body is a left-to-right sequence of right-to-left
+// expressions. Discard each non-final result, including empty statements.
+Z I irSequence(IRBuilder *b,K fw,V *w,I n){
+  I start=0,end;
+  if(n>IR_MAX)R 0;
+  for(;;){
+    end=start;while(end<n && !bk(w[end]))end++;
+    if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
+    else if(!irExpr(b,fw,w+start,end-start,0))R 0;
+    if(end==n)R 1;
+    if(!irEmit(b,IR_POP,0))R 0;
+    start=end+1;
+  }
+}
+
 Z I irFrame(K f,K tree){
   K p=kV(f)[PARAMS],s=kV(f)[LOCALS];
-  if(!tree || s->n || tree->n!=p->n)R 0;
-  DO(p->n,if(*kS(kK(DI(tree,i))[0])!=*kS(kK(DI(p,i))[0]))R 0)
+  if(!tree || tree->t!=5 || tree->n!=p->n+s->n || tree->n>IR_MAX)R 0;
+  DO(tree->n,
+     K e=DI(tree,i);K expected=i<p->n?DI(p,i):DI(s,i-p->n);
+     if(*kS(kK(e)[0])!=*kS(kK(expected)[0]))R 0)
   R 1;
 }
 
@@ -572,11 +631,14 @@ Z K irCompile(K f,K fw,K tree){
   // The parser materializes system names such as _t into LOCALS; those
   // must not be frozen as literals. Leave these bodies on the word path.
   K src=kVC(f),c=fw?kVC(fw):0;
-  if(!c || c->t!=-4 || strchr(kC(src),'_') || strchr(kC(src),'\\'))R _n();
+  if(!c || c->t!=-4 || strchr(kC(src),'_') || strchr(kC(src),'\\') || strstr(kC(src),"::"))R _n();
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=0;b.tree=tree;
-  if(!irExpr(&b,fw,kW(fw),n,0))R _n();
+  IRBuilder b; b.n=b.nc=b.noStore=0;b.tree=tree;
+  memset(b.initialized,0,sizeof(b.initialized));
+  K params=kV(f)[PARAMS];
+  memset(b.initialized,1,params->n);
+  if(!irSequence(&b,fw,kW(fw),n))R _n();
   K ir=newK(0,2);U(ir)
   K ops=newK(-1,2*b.n),constants=newK(0,b.nc);M(ir,ops,constants)
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
@@ -588,19 +650,54 @@ Z K irCompile(K f,K fw,K tree){
 Z I irReady(K ir,K f,K tree){
   if(!KONA_IR || !ir || ir->t!=0 || !irFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
-  DO(tree->n,if(!irNumeric(*EVP(DI(tree,i))))R 0)
+  K p=kV(f)[PARAMS];
+  DO(p->n,if(!irNumeric(*EVP(DI(tree,i))))R 0)
   R 1;
 }
 
 Z K irRun(K ir,K tree){
   K stack[IR_MAX],z=0,a,b;
-  I sp=0;K ops=kK(ir)[0],constants=kK(ir)[1];
+  I sp=0,assigning=0;K ops=kK(ir)[0],constants=kK(ir)[1];
   for(I pc=0;pc<ops->n;pc+=2){
     I op=kI(ops)[pc],arg=kI(ops)[pc+1];
     if(interrupted){interrupted=0;BE;goto cleanup;}
-    if(op==IR_ARG){stack[sp++]=ci(*EVP(DI(tree,arg)));continue;}
+    if(op==IR_LOAD){stack[sp++]=ci(*EVP(DI(tree,arg)));continue;}
     if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
     if(op==IR_NIL){stack[sp++]=_n();continue;}
+    if(op==IR_POP){cd(stack[--sp]);continue;}
+    if(op==IR_BEGIN_STORE){assigning++;continue;}
+    if(op==IR_STORE){
+      K *slot=EVP(DI(tree,arg));a=stack[sp-1];
+      // The slot and the assignment expression each own a reference.
+      // General lists/dicts follow the legacy assignment copy convention.
+      K value=(a->t==0 || a->t==5) && rc(a)>1?kcopy(a):ci(a);
+      if(!value)goto cleanup;
+      KSET(*slot,value);
+      if(value!=a){cd(a);stack[sp-1]=ci(value);}
+      fnc=DT[(L)offsetColon].text;
+      if(fnci<127)fncp[fnci++]=offsetColon;
+      assigning--;
+      continue;
+    }
+    if(op==IR_MODIFY){
+      K *slot=EVP(DI(tree,arg/DT_SIZE));I verb=arg%DT_SIZE;
+      // Preserve dot_ref's copy-on-write amendment rule, including when
+      // the RHS itself retained another reference to the old value.
+      if(rc(*slot)>1){K copy=kclone(*slot);if(!copy)goto cleanup;KSET(*slot,copy);}
+      a=*slot;b=stack[sp-1];
+      fnc=DT[verb].text;
+      // The interpreted amendment records the operator in dot_tetradic_2
+      // and again when invoking the dyadic primitive in vf_ex.
+      DO(2,if(fnci<127)fncp[fnci++]=(V)(L)verb)
+      z=((K(*)(K,K))DT[verb].func)(a,b);
+      if(z){KSET(*slot,z);z=0;}
+      // For a failed augmented assignment, dot_ref leaves the previous
+      // slot value in place. dot_tetradic_2 returns that value with fer
+      // still set, and the surrounding expression stops at that point.
+      cd(b);stack[sp-1]=ci(*slot);assigning--;
+      if(fer>0){z=stack[--sp];goto cleanup;}
+      continue;
+    }
     if(op==IR_JUMP){pc=2*arg-2;continue;}
     if(op==IR_JZ){
       a=delist(stack[--sp]);
@@ -616,18 +713,22 @@ Z K irRun(K ir,K tree){
       z=((K(*)(K,K))DT[op].func)(a,b);cd(b);
     }else z=((K(*)(K))DT[op].func)(a);
     cd(a);
-    if(!z)goto cleanup;
+    if(!z || fer>0)goto cleanup;
     stack[sp++]=z;z=0;
   }
   z=stack[--sp];
 cleanup:
   while(sp)cd(stack[--sp]);
+  // The legacy assignment evaluator returns nil (with fer still set)
+  // when its RHS fails; an ordinary expression returns NULL instead.
+  if(assigning && fer>0){cd(z);R _n();}
   R z;
 }
 
 Z K exFinish(K z,I ofam);
 Z K exIR(K ir,K tree){
   I ofam=fam;nfam++;frg++;
+  if(*kI(kK(ir)[0])==IR_BEGIN_STORE)fam=0;
   K z=irRun(ir,tree);
   frg--;
   if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}

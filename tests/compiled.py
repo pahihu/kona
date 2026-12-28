@@ -44,6 +44,39 @@ def test():
         'f:{x~y};f[1;2];(f["abc";"abc"];f["a";"b"])',
         "a:3;f:{x+a};f 2;a:8;f 2",
         "f:{a:x+1;a*2};(f 4;f 9)",
+        "f:{a:x+1;b:a*2;a+b};(f 2;f 5)",
+        "f:{a:b:x+1;a+b};(f 2;f 5)",
+        "f:{x:x+2;x};(f 2;f 5)",
+        "f:{a:x;b:a;a:a+1;b+a};(f 1 2;f 3 4)",
+        "f:{a:x+1;a+:2;a};(f 2;f 5)",
+        "f:{a:x+1;a-:2;a};(f 2;f 5)",
+        "f:{:[x>0;a:9;a:8];a};(f 1;f -1)",
+        "f:{:[x>0;a:9;0];a};(f 1;f -1)",
+        "f:{a:x+1;:[x>0;a+:2;a-:2];a};(f 1;f -1)",
+        "f:{;a:x+1;;a};f 2",
+        "f:{a:x+1;};f 2",
+        "f:{a:x+1 2 3;a};@[f;1 2;:]",
+        "f:{a:x;a+:1 2 3;a};@[f;1 2;:]",
+        "f:{a:x+1;a+1 2 3};@[f;1 2;:]",
+        "f:{a:x+1 2 3;a};f 1 2 3;@[f;1 2;:];f 4 5 6",
+        'f:{a:x;a};f 2;f "ab";f 5',
+        "g:9;f:{g::x;g};(f 4;g)",
+        "f:{a:x+1;:a;a:0};f 2",
+        "f:{[a;b] c:a+b;c*:2;c};f[1;2];g:f[5;];g 3",
+        "f:{a:x;b:a+:1;b+a};(f 2;f 5)",
+        "f:{a:x;b:a+:1 2 3;b};@[f;1 2;:]",
+        "f:{a:x;a+:a:2;a};(f 2;f 5)",
+        "f:{a:x;b:a:2;b+a};(f 2;f 5)",
+        "f:{a:x;b:a;a+:a;a+b};(f 1 2;f 3 4)",
+        "f:{a:x;a+:1 2 3;b:0;a};@[f;1 2;:]",
+        "f:{a:x;:[a:x+1;b:a;b:a+2];b+a};(f 2;f -1)",
+        "f:{a:x;:[x>0;a+:2];a};(f 2;f -5)",
+        "f:{a:x;:[x>0;b:a];b};(f 2;f -5)",
+        "f:{a:x;b:3;:[x>0;a:b;b:a];a+b};(f 2;f -5)",
+        'f:{a:x;a+:1;a};f 2;@[f;"ab";:];f 5',
+        "f:{a:x;a+:x+1 2 3;a};@[f;1 2;:]",
+        "f:{a:x;a+:[x>0;1;2];a};(f 2;f -5)",
+        "f:{x;x+1};(f 2;f 5)",
         "f:{x+y};f[1;2];f[3;4]",
     ]
     rng = random.Random(4711)
@@ -59,6 +92,11 @@ def test():
         # Even if the expression omits x or y, explicit params retain arity.
         body = gen(4)
         expressions.append("f:{[x;y]" + body + "};(f[2;3];f[5;7];f[1 2;3 4])")
+    for _ in range(30):
+        # Both conditional paths assign to c before the final load. Use
+        # only scalar conditions, with different argument values per call.
+        body = "a:x+" + str(rng.randrange(1,8)) + ";b:a*y;:[x>0;c:a+b;c:a-b];c"
+        expressions.append("f:{[x;y]" + body + "};(f[2;3];f[-5;7];f[3;4])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -70,6 +108,9 @@ def bench():
         ("Parentheses", "f:{(x+2)*3};+/f'!100000"),
         ("Projection", "f:{x-y*z};g:f[100;2;];+/g'!100000"),
         ("Conditional", "f:{:[x<50000;x+1;x-1]};+/f'!100000"),
+        ("Local sequence", "f:{a:x+1;b:a*2;a+b};+/f'!100000"),
+        ("Augmented local", "f:{a:x+1;a+:2;a*:3;a};+/f'!100000"),
+        ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")
     for name, expression in cases:

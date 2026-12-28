@@ -94,7 +94,7 @@
 - The type-7 brace function retains its source and legacy word cache. Its
   optional CACHE_IR slot owns an immutable program (instruction vector and
   constant pool); nil means the compiler declined the body. The program
-  contains parameter indices, never addresses of mutable dictionary entries.
+  contains frame slot indices, never addresses of mutable dictionary entries.
   Function clones/projections can retain the same program reference.
 - Preserve right-to-left evaluation, conditional short-circuiting, native
   primitive semantics, error reporting, execution context and cancellation.
@@ -105,3 +105,11 @@
   plus `make test-compiled` for differential tests. The debug suite checks
   that warm calls still work after discarding the parsed-word cache and
   that compiled programs and their constants are released.
+- A compiled frame uses the existing parameter-then-local slot layout.
+  Validate its names and shape before execution. Track definite assignment
+  across every incoming conditional path; never assume a local has been
+  initialized simply because the cached dictionary contains an old value.
+  Stores and expression stack entries own separate references, and
+  augmented assignment preserves the evaluator's copy-on-write and error
+  behavior. Release discarded statement results and unwind the value
+  stack on errors without replaying already executed stores.
