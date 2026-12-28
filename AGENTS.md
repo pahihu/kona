@@ -92,8 +92,8 @@
 ## Compiled functions
 
 - The type-7 brace function retains its source and legacy word cache. Its
-  optional CACHE_IR slot owns an immutable program (instruction vector and
-  constant pool); nil means the compiler declined the body. The program
+  optional CACHE_IR slot owns an immutable program (instruction vector,
+  constant pool and global-name symbol vector); nil means the compiler declined the body. The program
   contains frame slot indices, never addresses of mutable dictionary entries.
   Function clones/projections can retain the same program reference.
 - Preserve right-to-left evaluation, conditional short-circuiting, native
@@ -113,3 +113,49 @@
   augmented assignment preserves the evaluator's copy-on-write and error
   behavior. Release discarded statement results and unwind the value
   stack on errors without replaying already executed stores.
+
+
+### Bytecode implementation and next stages
+
+- Current tier: numeric monads/dyads, explicit and implicit arguments,
+  projections, single parenthesized expressions, lazy conditionals, local
+  assignment/augmented assignment, statement sequencing, and late-bound
+  global numeric reads plus direct-context global stores/augmented stores.
+  The instruction stream uses pairs of K integers; the first is a native
+  dispatch-table index or an IR opcode, the second is a slot/index/target.
+  Keep the existing 128-instruction, slot and compiler-depth limits.
+- A waiting word list may use CACHE_IR as a temporary symbol vector of
+  global source names. It is not a program: only a brace function owns
+  compiled code. The compiler checks name-to-entry identity against the
+  parsed word; never infer a constant from a global's current value.
+- Resolve globals in the function's defining context before execution,
+  with no namespace creation or diagnostic side effects. Keep only the
+  symbol names in the immutable program. Resolved slots are borrowed for
+  the current invocation only. A nonnumeric/missing global (even one in a
+  nonselected arm) declines preflight without changing evaluator state;
+  reparse rather than using a word cache with stale global entry pointers.
+- Global store operands share the local slot encoding with an IR_MAX
+  offset. Read the slot after evaluating the RHS, preserve assignment
+  ownership and COW, and don't replay side effects after an error.
+  Programs containing global writes currently reject qualified names,
+  because replacing a namespace can invalidate other resolved slots.
+  New/nil globals and nonnumeric values use the legacy evaluator.
+- Next: function calls and recursion. Add independent activation frames
+  and preserve projection/valence rules, the evaluator's parent/enclosing
+  linkage, errors and depth/cancellation limits. Do not retain borrowed
+  global slots across arbitrary calls (including calls that can mutate
+  namespaces). Never cache a callee's mutable dictionary or function
+  value by name. Test direct and mutual recursion, rebinding, and errors
+  after side effects before enabling calls.
+- Then: loops and early return (backward branches, checked stack heights,
+  definite assignment at zero-trip and join paths, cleanup on return);
+  vector indexing and indexed amendment (reuse native index/amend and
+  preserve COW); adverbs (reuse native iteration and valence semantics);
+  nested functions/closures (explicit lifetime/environment ownership,
+  no captured frame pointers in shared code).
+- For each stage extend testsIR with assertions that the function actually
+  compiled and executes warm with CACHE_WD removed; a differential test
+  alone could silently exercise fallback. Cover rebinding, errors,
+  aliases, noneligible arguments, cold/warm caches, and reference release.
+  Update tests/compiled.md and this roadmap with actual coverage and
+  remaining fallback cases. Deliver a numbered git-am patch and test log.

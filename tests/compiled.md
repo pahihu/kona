@@ -17,7 +17,7 @@ DYAD -      / x-(y*z)
 
 Instructions are pairs of K integers. Positive opcodes are native dispatch
 table indices; negative opcodes load frame slots/constants, push nil,
-perform forward branches, assign or discard a statement result. The constant pool owns its K values. Each
+perform forward branches, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names. Each
 function clone and projection may retain the same bytecode; no program
 references a particular activation's dictionary entries.
 
@@ -40,11 +40,29 @@ Clones/projections share only the bytecode, not their local slots.
 A control-flow analysis tracks definitely initialized slots. A conditional
 can introduce locals if every path that reaches a subsequent read has
 initialized them. The compiler declines a read that could instead depend
-on a previous invocation's local value. Explicit global assignment,
-indexed amendment, and assignment inside parenthesized expressions also
+on a previous invocation's local value. Indexed amendment and assignment inside parenthesized expressions also
 fall back.
 
-Unsupported bodies (including global names, system names, arbitrary
+Global reads resolve names in the function's defining context, including
+qualified namespace paths. The parser records the names in the temporary
+waiting word list; the program holds interned symbols, never pointers into
+the namespace. Before running any instructions, the executor resolves all
+global slots again and verifies that their values are numeric. This makes
+rebinding and replacing a containing namespace visible on warm calls,
+including clones with no parsed-word cache.
+
+An explicit global assignment (`g::x`) and a global augmented assignment
+(`g+:x`) use the same store/amend implementation as locals. Programs that
+write globals currently support only unqualified global names in the
+defining context. A qualified write could replace a namespace that owns
+another slot, so a body mixing global writes with qualified global names
+falls back. Undefined, nil or nonnumeric globals on entry also fall back,
+including a first assignment to a new global; once initialized to a
+numeric value, an eligible function can use its compiled program. A
+failed preflight refreshes the parsed words instead of using stale global
+entry addresses. No fallback is attempted after a bytecode store executes.
+
+Unsupported bodies (including system names, arbitrary
 calls, bracket indexing, adverbs, loops, early return and nested functions)
 retain the existing evaluator. Non-numeric arguments and incompatible
 environments also fall back before execution begins. The compiler limits

@@ -12,6 +12,7 @@
 #include "v.h"
 #include "vd.h"
 #include "vf.h"
+#include "ks.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -467,13 +468,14 @@ K dv_ex(K a, V *p, K b)
 // existing dispatch-table indices; negative opcodes load values or branch.
 // No code pointer into a dictionary or parsed word survives compilation.
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
-      IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_MAX=128};
+      IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_MAX=128};
 I KONA_IR=1;
 typedef struct {
-  I code[2*IR_MAX], n, nc;
+  I code[2*IR_MAX], n, nc, ng;
+  S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I noStore;
+  I noStore,globalStore;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -541,6 +543,41 @@ Z I irSlot(IRBuilder *b,V word){
   R -1;
 }
 
+// Resolve a path like denameS, but without creating entries, reporting
+// errors or retaining pointers into the namespace. Missing or non-dictionary
+// components make a program ineligible before any bytecode runs.
+Z K *irPath(K *p,S name){
+  while(*name){
+    if(*name=='.')name++;
+    if(!*p || (*p)->t!=5)R 0;
+    S end=name;while(*end && *end!='.')end++;
+    K e=DE(*p,spn(name,end-name));
+    if(!e)R 0;
+    name=end;
+    if(*name=='.' && (!name[1] || name[1]=='.')){name++;p=EAP(e);}
+    else p=EVP(e);
+  }
+  R p;
+}
+
+Z K *irGlobalSlot(S context,S name){
+  K *p=&KTREE;
+  if(*name!='.' && *name)p=irPath(p,context);
+  R p?irPath(p,name):0;
+}
+
+Z I irGlobalIndex(IRBuilder *b,K fw,V word){
+  K names=kV(fw)[CACHE_IR];
+  if(!names || names->t!=-4)R -1;
+  DO(names->n,S name=kS(names)[i];
+    if(irGlobalSlot(b->context,name)!=(K*)word)continue;
+    DO2(b->ng,if(b->globals[j]==name)R j)
+    if(b->ng==IR_MAX)R -1;
+    b->globals[b->ng]=name;
+    R b->ng++)
+  R -1;
+}
+
 Z I irOperand(IRBuilder *b,K fw,V word,I depth){
   if((UI)word<=DT_SIZE)R 0;
   I slot=irSlot(b,word);
@@ -571,7 +608,8 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth){
     }
     R 0;
   })
-  R 0;
+  I global=irGlobalIndex(b,fw,word);
+  R global>=0 && irEmit(b,IR_GLOBAL,global);
 }
 
 // K evaluates expressions right to left, not with arithmetic precedence.
@@ -581,15 +619,25 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
   if(n==1)R irOperand(b,fw,*w,depth);
   if(n>=3 && w[1]==offsetColon){
     I slot=irSlot(b,*w);
-    if(slot<0 || b->noStore)R 0;
+    if(b->noStore)R 0;
+    if(slot<0){
+      I global=irGlobalIndex(b,fw,*w);
+      if(global<0)R 0;
+      slot=IR_MAX+global;b->globalStore=1;
+    }
     if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1)
        || !irEmit(b,IR_STORE,slot))R 0;
-    b->initialized[slot]=1;
+    if(slot<IR_MAX)b->initialized[slot]=1;
     R 1;
   }
   if(n>=4 && w[2]==offsetColon && irVerb(w[1],2)){
     I slot=irSlot(b,*w),op=(I)(UI)w[1];
-    if(slot<0 || !b->initialized[slot] || b->noStore)R 0;
+    if(b->noStore)R 0;
+    if(slot<0){
+      I global=irGlobalIndex(b,fw,*w);
+      if(global<0)R 0;
+      slot=IR_MAX+global;b->globalStore=1;
+    }else if(!b->initialized[slot])R 0;
     // The operation reads the slot after evaluating the RHS, just as
     // dot_ref does. Encode both the slot and the dispatch-table index.
     R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1)
@@ -631,43 +679,53 @@ Z K irCompile(K f,K fw,K tree){
   // The parser materializes system names such as _t into LOCALS; those
   // must not be frozen as literals. Leave these bodies on the word path.
   K src=kVC(f),c=fw?kVC(fw):0;
-  if(!c || c->t!=-4 || strchr(kC(src),'_') || strchr(kC(src),'\\') || strstr(kC(src),"::"))R _n();
+  if(!c || c->t!=-4 || strchr(kC(src),'_') || strchr(kC(src),'\\'))R _n();
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=b.noStore=0;b.tree=tree;
+  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=0;b.tree=tree;b.context=kV(f)[CONTeXT];
   memset(b.initialized,0,sizeof(b.initialized));
   K params=kV(f)[PARAMS];
   memset(b.initialized,1,params->n);
   if(!irSequence(&b,fw,kW(fw),n))R _n();
-  K ir=newK(0,2);U(ir)
-  K ops=newK(-1,2*b.n),constants=newK(0,b.nc);M(ir,ops,constants)
+  // A store may replace a namespace that owns a different global slot.
+  // Until general path amendments are supported, only use direct names
+  // (all in this function's context) in a program containing global stores.
+  if(b.globalStore)DO(b.ng,if(strchr(b.globals[i],'.'))R _n())
+  K ir=newK(0,3);U(ir)
+  K ops=newK(-1,2*b.n),constants=newK(0,b.nc),globals=newK(-4,b.ng);M(ir,ops,constants,globals)
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
   DO(b.nc,kK(constants)[i]=ci(b.constants[i]))
-  kK(ir)[0]=ops;kK(ir)[1]=constants;
+  memcpy(kS(globals),b.globals,b.ng*sizeof(S));
+  kK(ir)[0]=ops;kK(ir)[1]=constants;kK(ir)[2]=globals;
   R ir;
 }
 
-Z I irReady(K ir,K f,K tree){
+Z I irReady(K ir,K f,K tree,K **globals){
   if(!KONA_IR || !ir || ir->t!=0 || !irFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
   DO(p->n,if(!irNumeric(*EVP(DI(tree,i))))R 0)
+  K names=kK(ir)[2];
+  DO(names->n,K *slot=irGlobalSlot(kV(f)[CONTeXT],kS(names)[i]);
+     if(!slot || !irNumeric(*slot))R 0;
+     globals[i]=slot)
   R 1;
 }
 
-Z K irRun(K ir,K tree){
+Z K irRun(K ir,K tree,K **globals){
   K stack[IR_MAX],z=0,a,b;
   I sp=0,assigning=0;K ops=kK(ir)[0],constants=kK(ir)[1];
   for(I pc=0;pc<ops->n;pc+=2){
     I op=kI(ops)[pc],arg=kI(ops)[pc+1];
     if(interrupted){interrupted=0;BE;goto cleanup;}
     if(op==IR_LOAD){stack[sp++]=ci(*EVP(DI(tree,arg)));continue;}
+    if(op==IR_GLOBAL){stack[sp++]=ci(*globals[arg]);continue;}
     if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
     if(op==IR_NIL){stack[sp++]=_n();continue;}
     if(op==IR_POP){cd(stack[--sp]);continue;}
     if(op==IR_BEGIN_STORE){assigning++;continue;}
     if(op==IR_STORE){
-      K *slot=EVP(DI(tree,arg));a=stack[sp-1];
+      K *slot=arg<IR_MAX?EVP(DI(tree,arg)):globals[arg-IR_MAX];a=stack[sp-1];
       // The slot and the assignment expression each own a reference.
       // General lists/dicts follow the legacy assignment copy convention.
       K value=(a->t==0 || a->t==5) && rc(a)>1?kcopy(a):ci(a);
@@ -680,7 +738,8 @@ Z K irRun(K ir,K tree){
       continue;
     }
     if(op==IR_MODIFY){
-      K *slot=EVP(DI(tree,arg/DT_SIZE));I verb=arg%DT_SIZE;
+      I index=arg/DT_SIZE,verb=arg%DT_SIZE;
+      K *slot=index<IR_MAX?EVP(DI(tree,index)):globals[index-IR_MAX];
       // Preserve dot_ref's copy-on-write amendment rule, including when
       // the RHS itself retained another reference to the old value.
       if(rc(*slot)>1){K copy=kclone(*slot);if(!copy)goto cleanup;KSET(*slot,copy);}
@@ -726,10 +785,10 @@ cleanup:
 }
 
 Z K exFinish(K z,I ofam);
-Z K exIR(K ir,K tree){
+Z K exIR(K ir,K tree,K **globals){
   I ofam=fam;nfam++;frg++;
   if(*kI(kK(ir)[0])==IR_BEGIN_STORE)fam=0;
-  K z=irRun(ir,tree);
+  K z=irRun(ir,tree,globals);
   frg--;
   if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}
   R exFinish(z,ofam);
@@ -938,11 +997,15 @@ K vf_ex(V q, K g)
       #else
       if(stk1>1e3) {kerr("stack");z=_n();goto clear_args;}
       #endif
-      K ir=kV(f)[CACHE_IR];
-      if(!otree && irReady(ir,f,tree)){
-        ci(ir);stk1++;z=exIR(ir,tree);stk1--;cd(ir);
+      K ir=kV(f)[CACHE_IR];K *globals[IR_MAX];
+      if(!otree && irReady(ir,f,tree,globals)){
+        ci(ir);stk1++;z=exIR(ir,tree,globals);stk1--;cd(ir);
         goto clear_args;
       }
+      // A globals-bearing program can outlive replacement of a whole
+      // namespace. If preflight declines it, reparse instead of using
+      // potentially dangling dictionary addresses in its old word list.
+      if(ir && ir->t==0 && kK(ir)[2]->n)KSET(kV(f)[CACHE_WD],0);
       fw=RDK(kV(f)[CACHE_WD]); I t=0;
       if(!fw || (t=(UI)kW(fw)[0]>DT_SIZE || (kVC(fw)->n>1 && (UI)kW(fw)[1]>DT_SIZE))) {
         if(t) KSET(kV(f)[CACHE_WD],0);
@@ -959,8 +1022,8 @@ K vf_ex(V q, K g)
         ir=irCompile(f,fw,tree);kV(f)[CACHE_IR]=ir;
         if(!ir)goto clear_args;
       }
-      if(!otree && irReady(ir,f,tree)){
-        ci(ir);stk1++;z=exIR(ir,tree);stk1--;cd(ir);
+      if(!otree && irReady(ir,f,tree,globals)){
+        ci(ir);stk1++;z=exIR(ir,tree,globals);stk1--;cd(ir);
         goto clear_args;
       }
 

@@ -162,9 +162,68 @@ Z void testsIR(){
           && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);
   cd(x);cd(f);
   x=X("a:3;f:{x+a};f 2");f=X("f");
-  irCheck("global name not frozen",x&&x->t==1&&*kI(x)==5&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);
-  cd(x);cd(f);
-  x=X("a:8;f 2");irCheck("global rebinding",x&&x->t==1&&*kI(x)==10);cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("global load compiled",x&&x->t==1&&*kI(x)==5&&ir&&ir->t==0);
+  cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("a:8;f 2");
+  irCheck("global rebinding without word cache",x&&x->t==1&&*kI(x)==10
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);
+  cd(x);
+  K c=kclone(f),arg=Ki(3),result=c?dot(c,arg):0;
+  irCheck("cloned program resolves current global",c&&kV(c)[CACHE_IR]==ir
+          && result&&result->t==1&&*kI(result)==11&&!kV(c)[CACHE_WD]);
+  cd(result);cd(arg);cd(c);cd(f);
+  x=X("a:3;f:{x+(.k.a*2)};f 2");f=X("f");
+  irCheck("qualified global in nested expression",x&&x->t==1&&*kI(x)==8
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+  cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("a:10;f 2");
+  irCheck("qualified global rebinding",x&&x->t==1&&*kI(x)==22
+          && f&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("a:3;f:{x~a};f 3");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  x=X("a:\"ab\";f 3");
+  irCheck("global nonnumeric fallback",x&&x->t==1&&*kI(x)==0
+          && ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("a:3;f 3");
+  irCheck("global returns to compiled path",x&&x->t==1&&*kI(x)==1
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("g:9;f:{g::x;g};f 4");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("global store compiled",x&&x->t==1&&*kI(x)==4&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 7");
+  irCheck("warm global store",x&&x->t==1&&*kI(x)==7&&f&&!kV(f)[CACHE_WD]);cd(x);
+  x=X("g");irCheck("global store visible outside function",x&&x->t==1&&*kI(x)==7);cd(x);cd(f);
+  x=X("g:10;f:{g+:x;g};f 2");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("global modify compiled",x&&x->t==1&&*kI(x)==12&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 3");
+  irCheck("warm global modify",x&&x->t==1&&*kI(x)==15&&f&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("ns:.((`a;3);(`b;4));f:{x+ns.a};f 2");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("nested namespace load compiled",x&&x->t==1&&*kI(x)==5&&ir&&ir->t==0);cd(x);
+  x=X("ns:.((`a;8);(`b;9));f 2");
+  irCheck("replaced namespace resolved by name",x&&x->t==1&&*kI(x)==10
+          && f&&kV(f)[CACHE_IR]==ir);cd(x);cd(f);
+  x=X("ns:.((`a;3);(`b;4));f:{x~ns.a};f 3");f=X("f");cd(x);
+  x=X("ns:.((`a;\"ab\");(`b;4));f 3");
+  irCheck("namespace replacement before fallback",x&&x->t==1&&*kI(x)==0
+          && f&&kV(f)[CACHE_WD]);cd(x);cd(f);
+  S context=d_;
+  d_=sp(".k.ns");
+  x=X("a:12;gf:{x+a};gf 2");f=X("gf");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("relative name compiled in function context",x&&x->t==1&&*kI(x)==14&&ir&&ir->t==0);cd(x);
+  d_=context;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("a:100;.k.ns.a:20;.k.ns.gf 2");
+  irCheck("relative name uses defining context",x&&x->t==1&&*kI(x)==22
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
   cd(KTREE);
   I leaks=0;DO(kreci,if(krec[i])leaks++)
   irCheck("release of code, literals and function clones",!leaks);

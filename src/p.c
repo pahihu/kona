@@ -7,6 +7,7 @@
 #include "p.h"
 #include "v.h"
 #include "vf.h"
+#include "kx.h"
 
 S lineA = 0;
 S lineB = 0;
@@ -410,7 +411,7 @@ K wd_(S s, int n, K*dict, K func) //parse: s input string, n length ;
   K kw=newK(-4,1+oc); M(v,km,ks2,kw) V*w=(V*)kK(kw);//words. Assumes terminal extra NULL
 
   I c=0,j=0;  if(!fll)fll=strlen(s2); else fll=-1;
-  DO(y, i+=-1+(j=capture(s2,y,i,m,w,&c,(K*)kV(v)+LOCALS,dict,func)); if(!j){M(0,v,km,ks2,kw)} )
+  DO(y, i+=-1+(j=capture(s2,y,i,m,w,&c,(K*)kV(v)+LOCALS,dict,func,(K*)kV(v)+CACHE_IR)); if(!j){M(0,v,km,ks2,kw)} )
   //O("sl:");DO(n  ,if(!s2[i])break;O("%4c" ,s2[i]))O("\n"); O("ml:");DO(n  ,O("%4ld",m[i]))O("\n"); O("##:");DO(n  ,O("%4ld",  i ))O("\n");
   cd(km);cd(ks2);
 
@@ -498,8 +499,16 @@ K* inKtree(K*d, S t, I create) {
   R inKtreeR('.'==*t||!*t?&KTREE:d,t,create,0);
 }
 
+// Waiting word lists use CACHE_IR as a temporary list of parsed global
+// names. The brace function's own CACHE_IR holds only its compiled program.
+Z void captureGlobal(K *names,S name,V slot){
+  if(!KONA_IR || !slot || slot==&NIL)R;
+  if(!*names)*names=newK(-4,0);
+  if(*names)kap(names,&name);
+}
+
 //TODO: capture - oom all
-I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func)
+I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
   //IN string, string length, pos in string, markings;
   //OUT words, current #words; IN locals-storage, names-storage, charfunc/NULL
 {
@@ -705,10 +714,13 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func)
                         //else if(':'==s[k+r] && ':'==s[k+r+1] && -MARK_VERB==m[k+r+1])
                         //  {m[k+r]=MARK_NAME; r++; z=denameS(kV(func)[CONTeXT],u);} //m[]=  probably superfluous
                         else if(-MARK_VERB==m[k+r] && ':'==s[k+r+1] && -MARK_VERB==m[k+r+1])
-                          {if(':'==s[k+r])r++; WHERE;z=denameS(kV(func)[CONTeXT],u,1);}
+                          {if(':'==s[k+r])r++; WHERE;z=denameS(kV(func)[CONTeXT],u,1);captureGlobal(names,u,z);}
                         else if(dict==(K*)kV(func)+LOCALS && ':'==s[k+r] && -MARK_VERB==m[k+r]) { WHERE;z=denameD(dict,u,1);}
                           //K3.2:  a+:1 format applies to context-globals not locals
-                        else {WHERE;z=denameS(kV(func)[CONTeXT],u,0);}//Otherwise check the context (refactor with above?)
+                        else {
+                          WHERE;z=denameS(kV(func)[CONTeXT],u,0);
+                          captureGlobal(names,u,z);
+                        }
                       }
                       else {
                         if(fll>0)fdc=0;

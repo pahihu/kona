@@ -28,7 +28,7 @@ extern V offsetSSR,offsetWhat,offsetAt,offsetDot,offsetColon;
 extern S param_dfa;
 I sz(I t,I n);
 I lsz(I k);
-I capture(S s,I n,I k,I *m,V *w,I *d,K *locals,K *dict,K func);
+I capture(S s,I n,I k,I *m,V *w,I *d,K *locals,K *dict,K func,K *names);
 void pdafree(PDA p);
 K backslash(S s,I n,K*dict);
 extern S d_;
