@@ -6,6 +6,7 @@
 #include "k.h"
 #include "kc.h"
 #include "km.h"
+#include "kx.h"
 #include "kn.h"
 #include "ks.h"
 
@@ -150,6 +151,7 @@ I kinit() {       //oom (return bad)
   lszNode=lsz(sizeof(Node));lszPDA=lsz(sizeof(PDA));
 
   ninit();
+  KONA_IR=getenv("KONA_NO_IR")==NULL;
 
   pthread_mutexattr_t mta;
   pthread_mutexattr_init(&mta);

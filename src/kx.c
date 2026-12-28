@@ -11,6 +11,7 @@
 #include "p.h"
 #include "v.h"
 #include "vd.h"
+#include "vf.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -461,6 +462,178 @@ K dv_ex(K a, V *p, K b)
   R tmp;
 }
 
+// A small, immutable stack program for numeric expressions and conditionals.
+// Each instruction is an (opcode, operand) pair; positive opcodes are
+// existing dispatch-table indices; negative opcodes load values or branch.
+// No code pointer into a dictionary or parsed word survives compilation.
+enum {IR_ARG=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5, IR_MAX=128};
+I KONA_IR=1;
+typedef struct {
+  I code[2*IR_MAX], n, nc;
+  K constants[IR_MAX], tree;
+} IRBuilder;
+
+Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
+
+Z I irEmit(IRBuilder *b,I op,I operand){
+  if(b->n==IR_MAX)R 0;
+  b->code[2*b->n]=op;b->code[2*b->n+1]=operand;b->n++;
+  R 1;
+}
+
+// Do not compile overloaded verbs, adverbs, assignment or anything which
+// can invoke K code. Keep the existing primitive implementations unchanged.
+Z I irVerb(V w,I arity){
+  UI op=(UI)w;
+  if(op>=DT_SIZE || op<DT_VERB_OFFSET || op>=DT_SPECIAL_VERB_OFFSET
+     || DT[op].arity!=arity)R 0;
+  C c=verbsChar(w);
+  R c && stringHasChar(arity==1?"-*%|&~@#":"+-*%|&^!<>=~",c);
+}
+
+Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth);
+
+// Compile K's conditional clauses into forward branches. Only the chosen
+// arm runs; a missing default returns nil. Reject empty/malformed clauses
+// rather than attempting to give them new semantics.
+Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
+  I exits[IR_MAX],ne=0,start=0,end,branch;
+  if(depth>=IR_MAX || n>IR_MAX)R 0;
+  while(start<n){
+    end=start;while(end<n && !bk(w[end]))end++;
+    if(!irExpr(b,fw,w+start,end-start,depth+1))R 0;
+    if(end==n)goto finished;
+    branch=b->n;
+    if(!irEmit(b,IR_JZ,0))R 0;
+    start=end+1;end=start;
+    while(end<n && !bk(w[end]))end++;
+    if(!irExpr(b,fw,w+start,end-start,depth+1))R 0;
+    exits[ne++]=b->n;
+    if(!irEmit(b,IR_JUMP,0))R 0;
+    b->code[2*branch+1]=b->n;
+    if(end==n){if(!irEmit(b,IR_NIL,0))R 0;goto finished;}
+    start=end+1;
+    if(start==n)R 0;
+  }
+  R 0;
+finished:
+  DO(ne,b->code[2*exits[i]+1]=b->n)
+  R 1;
+}
+
+Z I irOperand(IRBuilder *b,K fw,V word,I depth){
+  if((UI)word<=DT_SIZE)R 0;
+  K tree=b->tree;
+  DO(tree->n,if(word==EVP(DI(tree,i)))R irEmit(b,IR_ARG,i))
+  // Only an entry owned by this word list can be a literal. Global
+  // references are not constants, even if they currently contain numbers.
+  K locals=kV(fw)[LOCALS];
+  DO(locals->n,if(word==EVP(DI(locals,i))){
+    K x=*EVP(DI(locals,i));
+    if(irNumeric(x)){
+      if(b->nc==IR_MAX)R 0;
+      b->constants[b->nc]=x;
+      R irEmit(b,IR_CONST,b->nc++);
+    }
+    // A parenthesized single expression uses a nested waiting word list.
+    if(x && xt==7 && (xn==0 || xn==4) && !kV(x)[CONJ]){
+      K c=kVC(x);I n=0;
+      if(!c || c->t!=-4)R 0;
+      while(n<c->n && kW(x)[n])n++;
+      if(n==c->n)R 0;
+      R xn==4?irConditional(b,x,kW(x),n,depth+1):irExpr(b,x,kW(x),n,depth+1);
+    }
+    R 0;
+  })
+  R 0;
+}
+
+// K evaluates expressions right to left, not with arithmetic precedence.
+// The right operand is pushed first, the left operand second.
+Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
+  if(n<1 || n>IR_MAX || depth>=IR_MAX)R 0;
+  if(n==1)R irOperand(b,fw,*w,depth);
+  if(irVerb(*w,1))
+    R irExpr(b,fw,w+1,n-1,depth+1) && irEmit(b,(I)(UI)*w,0);
+  if(n>=3 && irVerb(w[1],2))
+    R irExpr(b,fw,w+2,n-2,depth+1) && irOperand(b,fw,*w,depth)
+      && irEmit(b,(I)(UI)w[1],0);
+  R 0;
+}
+
+Z I irFrame(K f,K tree){
+  K p=kV(f)[PARAMS],s=kV(f)[LOCALS];
+  if(!tree || s->n || tree->n!=p->n)R 0;
+  DO(p->n,if(*kS(kK(DI(tree,i))[0])!=*kS(kK(DI(p,i))[0]))R 0)
+  R 1;
+}
+
+Z K irCompile(K f,K fw,K tree){
+  // The parser materializes system names such as _t into LOCALS; those
+  // must not be frozen as literals. Leave these bodies on the word path.
+  K src=kVC(f),c=fw?kVC(fw):0;
+  if(!c || c->t!=-4 || strchr(kC(src),'_') || strchr(kC(src),'\\'))R _n();
+  I n=0;while(n<c->n && kW(fw)[n])n++;
+  if(n==c->n)R _n();
+  IRBuilder b; b.n=b.nc=0;b.tree=tree;
+  if(!irExpr(&b,fw,kW(fw),n,0))R _n();
+  K ir=newK(0,2);U(ir)
+  K ops=newK(-1,2*b.n),constants=newK(0,b.nc);M(ir,ops,constants)
+  memcpy(kI(ops),b.code,2*b.n*sizeof(I));
+  DO(b.nc,kK(constants)[i]=ci(b.constants[i]))
+  kK(ir)[0]=ops;kK(ir)[1]=constants;
+  R ir;
+}
+
+Z I irReady(K ir,K f,K tree){
+  if(!KONA_IR || !ir || ir->t!=0 || !irFrame(f,tree) || fsf || encp || cls || fer
+     || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
+  DO(tree->n,if(!irNumeric(*EVP(DI(tree,i))))R 0)
+  R 1;
+}
+
+Z K irRun(K ir,K tree){
+  K stack[IR_MAX],z=0,a,b;
+  I sp=0;K ops=kK(ir)[0],constants=kK(ir)[1];
+  for(I pc=0;pc<ops->n;pc+=2){
+    I op=kI(ops)[pc],arg=kI(ops)[pc+1];
+    if(interrupted){interrupted=0;BE;goto cleanup;}
+    if(op==IR_ARG){stack[sp++]=ci(*EVP(DI(tree,arg)));continue;}
+    if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
+    if(op==IR_NIL){stack[sp++]=_n();continue;}
+    if(op==IR_JUMP){pc=2*arg-2;continue;}
+    if(op==IR_JZ){
+      a=delist(stack[--sp]);
+      if(ABS(a->t)!=1 || a->n!=1){cd(a);TE;goto cleanup;}
+      I yes=*kI(a);cd(a);
+      if(!yes)pc=2*arg-2;
+      continue;
+    }
+    a=stack[--sp];
+    if(DT[op].arity==2){
+      b=stack[--sp];fnc=DT[op].text;
+      if(fnci<127)fncp[fnci++]=(V)(L)op;
+      z=((K(*)(K,K))DT[op].func)(a,b);cd(b);
+    }else z=((K(*)(K))DT[op].func)(a);
+    cd(a);
+    if(!z)goto cleanup;
+    stack[sp++]=z;z=0;
+  }
+  z=stack[--sp];
+cleanup:
+  while(sp)cd(stack[--sp]);
+  R z;
+}
+
+Z K exFinish(K z,I ofam);
+Z K exIR(K ir,K tree){
+  I ofam=fam;nfam++;frg++;
+  K z=irRun(ir,tree);
+  frg--;
+  if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}
+  R exFinish(z,ofam);
+}
+
 //1. Use PARAMETER list (or XYZ tuple) to merge CONJ and ARGS-G into LOCAL-DICT-TREE
 //2. Execute as normal, except
 //   a. The LOCAL-DICT-TREE acts as the "KTREE"
@@ -659,8 +832,18 @@ K vf_ex(V q, K g)
 
       DO(p->n,e=EVP(DI(tree,i)); cd(*e); *e=0; if(r && i<r->n) *e=ci(kK(r)[i]); if(!*e && j<g->n) *e=ci(kK(g)[j++])) //merge in: CONJ with function args
 
+      #ifdef DEBUG
+      if(stk1>5) {kerr("stack");z=_n();goto clear_args;}
+      #else
+      if(stk1>1e3) {kerr("stack");z=_n();goto clear_args;}
+      #endif
+      K ir=kV(f)[CACHE_IR];
+      if(!otree && irReady(ir,f,tree)){
+        ci(ir);stk1++;z=exIR(ir,tree);stk1--;cd(ir);
+        goto clear_args;
+      }
       fw=RDK(kV(f)[CACHE_WD]); I t=0;
-      if(!fw || (t=(UI)kS(kK(fw)[CODE])[0]>DT_SIZE || (UI)kS(kK(fw)[CODE])[1]>DT_SIZE) ) {
+      if(!fw || (t=(UI)kW(fw)[0]>DT_SIZE || (kVC(fw)->n>1 && (UI)kW(fw)[1]>DT_SIZE))) {
         if(t) KSET(kV(f)[CACHE_WD],0);
 	// pahihu: do NOT clone here
         K fC=ci(kV(f)[CONJ]); K fCT=ci(kV(f)[CACHE_TREE]); KSET(kV(f)[CONJ],0); KSET(kV(f)[CACHE_TREE],0);
@@ -670,12 +853,18 @@ K vf_ex(V q, K g)
 	kV(f)[CONJ]=fC; kV(f)[CACHE_TREE]=fCT;
         }
 
-      #ifdef DEBUG
-      if(stk1>5) {cd(g); kerr("stack"); R _n();}
-      #else
-      if(stk1>1e3) {cd(g); kerr("stack"); R _n();}
-      #endif
+      if(!fw)goto clear_args;
+      if(KONA_IR && !ir && !otree && irFrame(f,tree)){
+        ir=irCompile(f,fw,tree);kV(f)[CACHE_IR]=ir;
+        if(!ir)goto clear_args;
+      }
+      if(!otree && irReady(ir,f,tree)){
+        ci(ir);stk1++;z=exIR(ir,tree);stk1--;cd(ir);
+        goto clear_args;
+      }
+
       ci(fw); stk1++; z=ex(fw); stk1--;
+clear_args:
       // pahihu: tree may be released here, we do not hold a reference on it !!!
       // 'perm' test succeeds in TEST, caused DE in RELEASE
       tree=otree?(prnt?kV(prnt)[CACHE_TREE]:0):kV(f)[CACHE_TREE];
@@ -763,7 +952,11 @@ K ex(K a) {   //Input is (usually, but not always) 7-0 type from wd()
     K ac0de=kK(a)[CODE];
     if(ac0de->n>2 && kV(ac0de)[1]==offsetColon && kV(ac0de)[2]!=offset3m) fam=0;
   }
-  K z=ex_(&a,0); cd(a); if(fer==1)fer=fer1=0;
+  K z=ex_(&a,0); cd(a); R exFinish(z,ofam);
+}
+
+Z K exFinish(K z,I ofam){
+  if(fer==1)fer=fer1=0;
   fwh=stk=stk1=prj=prj2=fsf=0;
   KSET(prnt,0);
   if(--nfam)fam=ofam;

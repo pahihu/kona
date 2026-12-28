@@ -6,6 +6,8 @@
 #include "ks.h"
 #include "p.h"
 #include "0.h"
+#include "ko.h"
+#include "kx.h"
 
 #ifdef DEBUG
 #define SHOW(x)	showp(x,0)
@@ -90,6 +92,50 @@ I tc(S a, S b) //test comparison .  R 0,1,2
   R 0;
 }
 
+Z void irCheck(S name,I ok){
+  if(!tp(ok))O("\nFailed: compiled function %s\n",name);
+}
+Z void testsIR(){
+  I enabled=KONA_IR;KONA_IR=1;
+  kreci=0;KTREE=Kd();
+  K x=X("f:{x-y*z};f[10;2;3]"),f=X("f");
+  K ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("cold execution and code creation",x&&x->t==1&&*kI(x)==4&&ir&&ir->t==0);
+  cd(x);
+  if(ir && ir->t==0){
+    // Removing all parsed words must not force a new parse on a warm
+    // call; the bytecode owns its constants and uses argument indices.
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    x=X("f[20;3;4]");
+    irCheck("warm call without word cache",x&&x->t==1&&*kI(x)==8
+       && kV(f)[CACHE_IR]==ir && !kV(f)[CACHE_WD]);
+    cd(x);
+    K c=kclone(f),args=X("30 4 5");
+    K result=c&&args?dot(c,args):0;
+    irCheck("cloned function shares immutable program",c&&kV(c)[CACHE_IR]==ir
+       && result&&result->t==1&&*kI(result)==10&&!kV(c)[CACHE_WD]);
+    cd(result);cd(args);cd(c);
+  }
+  cd(f);
+  x=X("f:{(x+2)*3};f 4");f=X("f");
+  irCheck("parentheses and constants",x&&x->t==1&&*kI(x)==18&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+  cd(x);cd(f);
+  x=X("f:{:[x>0;x+1;0-x]};f 4");f=X("f");
+  irCheck("conditional bytecode",x&&x->t==1&&*kI(x)==5&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+  cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f -7");irCheck("conditional alternate branch",x&&x->t==1&&*kI(x)==7&&f&&!kV(f)[CACHE_WD]);
+  cd(x);cd(f);
+  x=X("a:3;f:{x+a};f 2");f=X("f");
+  irCheck("global name not frozen",x&&x->t==1&&*kI(x)==5&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);
+  cd(x);cd(f);
+  x=X("a:8;f 2");irCheck("global rebinding",x&&x->t==1&&*kI(x)==10);cd(x);
+  cd(KTREE);
+  I leaks=0;DO(kreci,if(krec[i])leaks++)
+  irCheck("release of code, literals and function clones",!leaks);
+  KONA_IR=enabled;
+}
+
 I test()
 { testtime=clock();
 
@@ -97,6 +143,7 @@ I test()
   tests01();
   tests02();
   testsIO();  //could become slow - in the future may not want to test by default
+  testsIR();
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
   cd(KTREE);
@@ -1515,6 +1562,16 @@ Z I testsBook()
 
   TC(3 2 1 0, <`d`cc`bbb`aaaa) // pahihu scn() fix
 
+  TC(5 7, f:{:[x>0;x+1;0-x]};(f 4;f -7))
+  TC(11 22 33, f:{:[x<0;11;x=0;22;33]};(f -1;f 0;f 1))
+  TC(4, f:{:[x;x+3;1 2+1 2 3]};f 1)
+  TC(_n, f:{:[x;7]};f 0)
+  TC(4 8 12, f:{x-y*z}; (f[10;2;3];f[20;3;4];f[32;4;5]))
+  TC(9 12 15, f:{(x+2)*3};f 1 2 3)
+  TC(3.5 4.5, f:{x+0.5};f 3 4)
+  TC(4 8, f:{x-y*z};f[10;2;3];g:f[20;;];(f[10;2;3];g[3;4]))
+  TC((1;"length"), f:{x+y};f[1;2];@[{f[x;y]}[1 2;];1 2 3;:])
+  TC(3, f:{x+y};f[1;2];f[1;2])
   TC(5 3, m:{x,y}[5]; m[3]) // pahihu shallow cpy
   TC(5 3, m:{x,y}[5]; {m[x]}[3])
   TC(5 3, m:{x,y}[5]; {{m[x]}[3]}[])

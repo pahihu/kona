@@ -88,3 +88,20 @@
 - Run `make test-network` (Python 3, loopback only) in addition to the
   interpreter suite when changing the network paths. Preserve the trusted
   IPC execution model; it is not an authenticated or encrypted service.
+
+## Compiled functions
+
+- The type-7 brace function retains its source and legacy word cache. Its
+  optional CACHE_IR slot owns an immutable program (instruction vector and
+  constant pool); nil means the compiler declined the body. The program
+  contains parameter indices, never addresses of mutable dictionary entries.
+  Function clones/projections can retain the same program reference.
+- Preserve right-to-left evaluation, conditional short-circuiting, native
+  primitive semantics, error reporting, execution context and cancellation.
+  Only compile constructs whose semantics are represented explicitly.
+  If a body or runtime argument is unsupported, use the existing evaluator.
+  Do not execute part of a body and then restart it through the fallback.
+- Run the debug regression suite both normally and with KONA_NO_IR=1,
+  plus `make test-compiled` for differential tests. The debug suite checks
+  that warm calls still work after discarding the parsed-word cache and
+  that compiled programs and their constants are released.

@@ -76,9 +76,12 @@ OBJS_T= $(shell echo ${OBJS} | sed -e "s/\.o/.t.o/g")
 
 all: k k_test
 
-.PHONY: test-network
+.PHONY: test-network test-compiled
 test-network: k
 	python3 tests/networking.py ./k
+
+test-compiled: k
+	python3 tests/compiled.py ./k
 
 lib: $(LIB)
 
@@ -173,8 +176,8 @@ src/c.c: src/c.h
 src/getline.c: src/0.h src/getline.h
 src/k.c: src/r.h src/kc.h src/kx.h src/kg.h src/km.h src/kn.h src/ko.h src/ks.h \
          src/tests.h src/v.h src/va.h src/vc.h src/vd.h src/vf.h src/vg.h src/vq.h
-src/kc.c: src/kc.h src/kn.h
-src/kx.c: src/kx.h src/km.h
+src/kc.c: src/kc.h src/kn.h src/kx.h
+src/kx.c: src/kx.h src/km.h src/vf.h
 src/kg.c: src/kg.h src/km.h
 src/km.c: src/km.h
 src/kn.c: src/kn.h
@@ -182,7 +185,7 @@ src/ko.c: src/km.h src/ko.h
 src/ks.c: src/ks.h
 src/p.c: src/km.h src/p.h src/v.h src/vf.h
 src/r.c: src/r.h src/kn.h src/kx.h src/va.h src/vf.h src/vg.h
-src/tests.c: src/tests.h src/0.h src/km.h
+src/tests.c: src/tests.h src/0.h src/km.h src/ko.h src/kx.h
 src/v.c: src/scalar.h src/km.h src/0.h src/v.h
 src/va.c: src/scalar.h src/r.h src/vc.h
 src/vc.c: src/scalar.h src/km.h src/ko.h src/vc.h

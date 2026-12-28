@@ -77,6 +77,7 @@ K _kclone(K a)//Deep copy -- eliminate where possible
     cd(kV(z)[PARAMS]); kV(z)[PARAMS]=_kclone(kV(a)[PARAMS]); //oom ; fill instead of kclone?
     if(1!=vt){cd(kV(z)[LOCALS]); kV(z)[LOCALS]=_kclone(kV(a)[LOCALS]);} //oom ; fill instead of kclone? XXX pahihu why replace this see above
     kV(z)[CONJ]=_kclone(kV(a)[CONJ]);  //oom
+    if(vt==3)kV(z)[CACHE_IR]=ci(kV(a)[CACHE_IR]); // immutable, argument-indexed code
   }
 
   R z;
