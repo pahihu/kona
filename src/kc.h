@@ -79,11 +79,11 @@ extern I vn_ct,vm_ct,vd_ct,vt_ct;
 extern ssize_t getline(S *lineptr, size_t *n, FILE *f);
 #endif
 
-K read_tape(I i,I j,I type);
+K read_tape(I i,I j);
 I line(FILE *f,S *a,I *n,PDA *p);
 K* denameS(S dir_string, S t, I create);
 I ninit();
-extern M0 CP[FD_SETSIZE+1];
+extern M0 CP[FD_SETSIZE];
 K _h();
 K _host(K x);
 extern S HOST_IFACE;

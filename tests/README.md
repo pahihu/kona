@@ -1,0 +1,17 @@
+# Kona loopback networking tests
+
+### Networking tests and limits
+
+Run `make test-network` with Python 3 to exercise the IPC and HTTP
+interfaces over loopback. Native IPC (`-i`) accepts frames with a payload
+of at most 256 MiB and a maximum nesting depth of 256. The wire header
+and K integer/float representations retain their existing sizes.
+
+Kona IPC evaluates received expressions by default. It is intended for
+trusted peers; do not expose it directly to untrusted networks. It has no
+authentication or encryption. The raw HTTP interface (`-h`) is
+line-oriented: a `.m.h` handler receives its first one to three request
+lines as literal strings (up to 64 KiB of accumulated input). The raw
+HTTP client collects the response until the peer closes the connection;
+use HTTP/1.0 or a request with `Connection: close`. Neither interface is
+a full HTTP protocol implementation.

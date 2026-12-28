@@ -21,7 +21,7 @@
 #include "vq.h"
 
 #ifdef WIN32
-extern I listener;
+extern SOCKET listener;
 #endif
 
 C errmsg[256]; //TODO: pthread_getspecific (not __thread) thread-local storage (different for mac os x)

@@ -10,6 +10,7 @@
 #include <sys/time.h>
 
 #include "km.h"
+#include "kn.h"
 #include "kx.h"
 #include "r.h"
 #include "va.h"
@@ -183,10 +184,11 @@ K _bd(K x)//This differs from K3.2 in order to support 64-bit
   //P(s>1234567890L,LE) //"this message is too big" ?
   K z=newK(-3,s); U(z)
   M1*m=(V)kK(z);
+  memset(m,0,sizeof(*m));
   I u=1;
   m->a=*(S)&u;//little-endian?
   m->n=s-sizeof(M1);
-  wrep(x,sizeof(M1)+(V)m,0); //assert #bytes in x or z couldn't change
+  if(wrep(x,sizeof(M1)+(V)m,0)!=m->n){cd(z);R SYE;}
   R z;
 }
 
@@ -204,15 +206,16 @@ K _ci(K a)
 
 K _db(K x) //see _2m_r (maybe others?) I/O structure similar but not the same
 {
-  //TODO: do _bd and _db convert to and from network byte order? (probably not since 3: and 4: send endianness info. possibly handled closer to networking code)
   P(-3!=xt,TE)
-  P(xn<sizeof(M1),LE)
-  M1*m=(V)kC(x); //(m->d?little:big)-endian. TODO: support L->B and B->L conversions (or windows machine can't message sparc machine)
-  P(m->n + sizeof(M1) != xn, LE)
-  V p= sizeof(M1)+(V)m;
-  I b=0;
-  I u=1;C a=*(S)&u;
-  R rrep(p,p + m->n,&b,0,m->a!=a);
+  P(xn<(I)sizeof(M1),LE)
+  M1 m;memcpy(&m,kC(x),sizeof(m));
+  I n=net_length(&m);
+  P(n<0 || n!=xn-(I)sizeof(M1),LE)
+  V p=kC(x)+sizeof(M1);
+  I b=0,u=1;
+  K z=rrep(p,p+n,&b,0,m.a!=*(S)&u);
+  if(z && b!=n){cd(z);R LE;}
+  R z;
 }
 
 K _dj(K a)

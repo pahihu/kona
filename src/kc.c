@@ -6,6 +6,7 @@
 #include "k.h"
 #include "kc.h"
 #include "km.h"
+#include "kn.h"
 #include "ks.h"
 
 #if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__ANDROID__)
@@ -76,16 +77,22 @@ Z void multihomeini(S*x)
   S s=*x;if(!s)R;
   S p=strchr(s,':');
   if(p){
+    if(strlen(p+1)>=sizeof(port)){O("invalid port\n");exit(1);}
     strcpy(port,p+1);
     hif=s; nhif=p-s;
   }else{
+    if(strlen(s)>=sizeof(port)){O("invalid port\n");exit(1);}
     strcpy(port,s);
     hif="localhost";
     nhif=9;
   }
   HOST_IFACE=spn(hif,nhif);*x=port;
+  S end;long n=strtol(port,&end,10);
+  if(!*port || *end || n<1 || n>65535){O("invalid port\n");exit(1);}
+  *kI(KONA_PORT)=n;
   K h=Ks(HOST_IFACE);
-  cd(KONA_CLIENT);KONA_CLIENT=_host(h);cd(h);
+  K client=_host(h);cd(h);
+  if(client){cd(KONA_CLIENT);KONA_CLIENT=client;}
 }
 
 I args(int n,S*v) {
@@ -192,7 +199,8 @@ I kinit() {       //oom (return bad)
   KONA_PORT=newK(1,1);*kI(KONA_PORT)=0;
   KONA_GSET=_n();
   KONA_IDX=_n();
-  KONA_CLIENT=_host(_h());
+  K host=_h();KONA_CLIENT=host?_host(host):0;cd(host);
+  if(!KONA_CLIENT){KONA_CLIENT=Ki(0);kerr("undescribed");fer=0;}
   khinit();
   R 0; }
 
@@ -394,7 +402,7 @@ I attend() {  //K3.2 uses fcntl somewhere
 
   int nbytes;
   //char remoteIP[INET6_ADDRSTRLEN];
-  I yes=1;  // for setsockopt() SO_REUSEADDR, below
+  int yes=1;  // for setsockopt() SO_REUSEADDR, below
   int i, rv;
   struct addrinfo hints, *ai, *p;
   FD_ZERO(&master); // clear the master and temp sets
@@ -424,10 +432,8 @@ I attend() {  //K3.2 uses fcntl somewhere
       if (listener < 0) continue;
       // lose the "address already in use" error message
 
-      #if defined(__MACH__) && defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__)
-      setsockopt(listener, SOL_SOCKET, SO_REUSEADDR | SO_NOSIGPIPE , &yes, sizeof(I));
-      #endif
-
+      if(listener>=FD_SETSIZE){close(listener);continue;}
+      setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));
       if (bind(listener, p->ai_addr, p->ai_addrlen) < 0){
         if(close(listener))show(kerr("file"));
         continue; }
@@ -448,7 +454,7 @@ I attend() {  //K3.2 uses fcntl somewhere
     scrLim = 0;
     read_fds = master; // copy it
     if (-1==select(fdmax+1,&read_fds,0,0,0)) {  //null timeval -> select blocks
-      if (errno == EINTR) { interrupted = 0; errno = 0; } //ignore, was interrupted by C-c
+      if (errno == EINTR) { interrupted = 0; errno = 0; continue; } //ignore, was interrupted by C-c
       else {perror("select");exit(4);} }
 
     // run through the existing connections looking for data to read
@@ -464,21 +470,22 @@ I attend() {  //K3.2 uses fcntl somewhere
           addrlen = sizeof remoteaddr;
           newfd = accept(listener, (struct sockaddr *)&remoteaddr, &addrlen);
           if (newfd == -1) perror("accept");
+          else if(newfd>=FD_SETSIZE)close(newfd);
           else  {
             wipe_tape(newfd); //new conn needs this since connections can die without notification (right?)
             FD_SET(newfd, &master); // add to master set
             if (newfd > fdmax) fdmax = newfd;
-            setsockopt(newfd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(I));
+            net_options(newfd);
             CP[newfd].a=ntohl(((struct sockaddr_in*)&remoteaddr)->sin_addr.s_addr);
           } }//disable nagle
             //printf("server: new connection from %s on socket %d\n", inet_ntop(remoteaddr.ss_family,
             //        get_in_addr((struct sockaddr*)&remoteaddr), remoteIP, INET6_ADDRSTRLEN), newfd);
         else if(a) continue; //K3.2 blocks if in the middle of processing the command-line (should we sleep here?)
-        else read_tape(i,i,0); } } }
+        else read_tape(i,i); } } }
 
 #else
 
-int listener=0;
+SOCKET listener=INVALID_SOCKET;
 
 PHANDLER_ROUTINE handle_SIGINT(int sig) {
   finally();
@@ -495,7 +502,7 @@ void *socket_thread(void *arg) {
   socklen_t addrlen;
 
   // create socket for server
-  I yes=1;struct addrinfo *result=NULL, *p=NULL, hints;
+  int yes=1;struct addrinfo *result=NULL, *p=NULL, hints;
   memset(&hints, 0, sizeof hints);
   hints.ai_family = AF_INET;
   hints.ai_socktype = SOCK_STREAM;
@@ -506,7 +513,7 @@ void *socket_thread(void *arg) {
 
   for(p = result; p != NULL; p = p->ai_next) {
     if(INVALID_SOCKET==(listener=socket(p->ai_family, p->ai_socktype, p->ai_protocol))) continue;
-    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (char*)&yes, sizeof(I));
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, (char*)&yes, sizeof(yes));
 
     // bind listener socket
     if(SOCKET_ERROR==bind(listener, p->ai_addr, (int)p->ai_addrlen)){
@@ -520,32 +527,30 @@ void *socket_thread(void *arg) {
   if(SOCKET_ERROR==listen(listener, 10)){O("listen() failed with error: %ld\n", WSAGetLastError()); exit(3);}
   else FD_SET(listener, &master);
 
-  SOCKET SockSet[FD_SETSIZE];
-  for(i=0;i<10;i++) SockSet[i]=INVALID_SOCKET;
-  I nfd=1;   //Count of FDs including listener & clients
-  I nca=0;   //Count of most clients ever activated
-  I free=0;  //A previously used socket position is now free
-  I nxt=0;   //Next socket position to use
-
-  for(;listener;) {   // main loop for Windows clients (sockets)
-    read_fds = master;
-    i=select(nfd,&read_fds,0,0,0); if(-1==i) O("select error\n");
-    if(FD_ISSET(listener, &read_fds)) {
-      addrlen = sizeof remoteaddr;
-      SockSet[nxt] = accept(listener, (struct sockaddr *)&remoteaddr, &addrlen);
-      if(INVALID_SOCKET==SockSet[nxt]){O("accept() failed with %ld\n",WSAGetLastError()); exit(4);}
-      else {
-        wipe_tape(nxt);
-        FD_SET(SockSet[nxt], &master); nfd++;
-        CP[nxt].a=ntohl(((struct sockaddr_in*)&remoteaddr)->sin_addr.s_addr);
-        if(!free) {nca++; nxt=nca;} } }
-    else {
-      for(i=0; i<nca; i++) {
-        if(FD_ISSET(SockSet[i], &read_fds)) {
-          if ((K)-1==read_tape(i,SockSet[i],0)) {
-            SockSet[i]=INVALID_SOCKET; nfd--; } } } }
-    free=0;
-    for(i=0; i<nca; i++) {if(INVALID_SOCKET==SockSet[i]) {free=1; nxt=i; break;} } }
+  SOCKET SockSet[FD_SETSIZE-1];
+  for(i=0;i<FD_SETSIZE-1;i++)SockSet[i]=INVALID_SOCKET;
+  for(;;){
+    read_fds=master;
+    if(SOCKET_ERROR==select(0,&read_fds,0,0,0)){
+      if(WSAGetLastError()==WSAEINTR)continue;
+      O("select error\n");break;
+    }
+    if(FD_ISSET(listener,&read_fds)){
+      addrlen=sizeof(remoteaddr);
+      SOCKET fd=accept(listener,(struct sockaddr *)&remoteaddr,&addrlen);
+      if(fd!=INVALID_SOCKET){
+        for(i=0;i<FD_SETSIZE-1 && SockSet[i]!=INVALID_SOCKET;i++){}
+        if(i==FD_SETSIZE-1)closesocket(fd);
+        else{
+          SockSet[i]=fd;wipe_tape(i);FD_SET(fd,&master);net_options(fd);
+          CP[i].a=ntohl(((struct sockaddr_in*)&remoteaddr)->sin_addr.s_addr);
+        }
+      }
+    }
+    for(i=0;i<FD_SETSIZE-1;i++)
+      if(SockSet[i]!=INVALID_SOCKET && FD_ISSET(SockSet[i],&read_fds))
+        if((K)-1==read_tape(i,SockSet[i]))SockSet[i]=INVALID_SOCKET;
+  }
   R 0; }
 
 I attend() {

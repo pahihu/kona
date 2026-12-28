@@ -33,41 +33,30 @@ uint64_t bswap64(uint64_t n)
 
 V membswp32(V d,V s,I n)
 {
-  uint32_t *q=d,*p=s;
+  S q=d,p=s;uint32_t v;
   I i;
   for(i=0;i<n;i=i+4)
-    *q++ = bswap32(*p++);
+    {memcpy(&v,p+i,4);v=bswap32(v);memcpy(q+i,&v,4); }
   R d;
 }
 
 V membswp64(V d,V s,I n)
 {
-  uint64_t *q=d,*p=s;
+  S q=d,p=s;uint64_t v;
   I i;
   for(i=0;i<n;i=i+8)
-    *q++ = bswap64(*p++);
+    {memcpy(&v,p+i,8);v=bswap64(v);memcpy(q+i,&v,8); }
   R d;
 }
 
 I bswapI(I n)
 {
-#ifdef __Kona32__
-  R bswap32(n);
-#else
   R bswap64(n);
-#endif
 }
 
 V membswpI(V d,V s,I n,I x)
 {
-  if(x){
-#ifdef __Kona32__
-    R membswp32(d,s,n);
-#else
-    R membswp64(d,s,n);
-#endif
-  }
-  R memcpy(d,s,n);
+  R x?membswp64(d,s,n):memcpy(d,s,n);
 }
 
 V membswpF(V d,V s,I n,I x)

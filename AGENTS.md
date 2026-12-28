@@ -72,3 +72,19 @@
 - The debug suite creates and removes an exclusively named test file and
   checks mapping ownership, file lengths, malformed input, and evaluation
   of mapped values. Preserve this coverage.
+
+## Networking
+
+- IPC sockets are TCP streams: never assume one recv corresponds to one
+  header, body or message. Preserve wire endianness and cap each read at
+  the remaining frame length. Keep outbound synchronous response state
+  separate from the inbound select connection pool.
+- The native IPC header uses 64-bit K integers even on 32-bit builds.
+  Decode packed fields without unaligned loads, validate lengths/types
+  before allocating, and reject malformed response envelopes.
+- Execute network callbacks under the recursive evaluator mutex, restore
+  connection context, and release all owned K references. Do not construct
+  K source text from HTTP request lines; pass literal character vectors.
+- Run `make test-network` (Python 3, loopback only) in addition to the
+  interpreter suite when changing the network paths. Preserve the trusted
+  IPC execution model; it is not an authenticated or encrypted service.

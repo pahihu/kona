@@ -20,6 +20,7 @@
 #include "0.h"
 #include "k.h"
 #include "km.h"
+#include "kn.h"
 #include "ks.h"
 #include "v.h"
 #include "vf.h"
@@ -49,14 +50,13 @@ Z K _0d_write(K a,K b);
 Z K _0d_read(K a,K b);
 Z K _0d_rdDsv(K c,K b);
 Z K _0d_rdDsvWc(K a,K b);
-Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping);
+Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping,I depth);
 Z K _1d_char(K x,K y);
 Z K _1d_read(K a,K b);
 Z K _1d_write(K x,K y,I dosync);
 Z I disk(K x);
 Z I rrep_4(S *z,S a,S t);
 Z K readVector(K x,I t);
-Z I sendall(I s,S b,I k);
 Z K _5d_(K x,K y,I dosync);
 
 Z V freopen_stdin() {
@@ -437,7 +437,7 @@ Z K binaryRead(K x,I mapped)
   KMapping *mapping=0;
   if(mapped && !(mapping=newKMapping(v,s))){munmap(v,s);R 0;}
   I b=0;
-  K z=rrep_mapped(v,v+s,&b,1,0,mapping);
+  K z=rrep_mapped(v,v+s,&b,1,0,mapping,0);
   r=mapping?releaseKMapping(mapping):munmap(v,s);
   if(r){cd(z);R UE;}
   R z;
@@ -498,11 +498,11 @@ I wrep(K x,V v,I y) {   //write representation. see rep(). y in {0,1}->{net, dis
   I e=(2+m)*sizeof(I); if(0!=t&&5!=t&&-4!=t) e=rep(x,y); //don't rep() on nested structures -- O(n^2)
 
   I r=0,s;
-  if(0==t||5==t) DO(n, V point = d+r; I delta = wrep(kK(x)[i],point,y); r+=delta )
+  if(0==t||5==t) DO(n, V point = d+r; I delta = wrep(kK(x)[i],point,y); if(!delta)R 0; r+=delta )
   else if(-4==t) DO(n, s=1+strlen(kS(x)[i]); memcpy(d+r,kS(x)[i],s); r+=s )
   else if( '\007'==t || '\010'==t) {   //TODO: write seven_types to disk
                                        //TODO: calculate return length r optimally for seven_type since seven_type can nest
-    if(1==xn && 1==kVC(x)->n-1 && offsetColon==(V)kS(kK(x)[CODE])[0]){
+    if(1==xn && kV(x)[CODE] && 1==kVC(x)->n-1 && offsetColon==(V)kS(kK(x)[CODE])[0]){
       K k=*kW(x); I s=sva(k); w[m]=1==s?'\007':'\010'; w[1+m]=(L)offsetColon; memcpy(v,w,(2+m)*sizeof(I));}
       //TODO: work for more than just unreserved monadic, dyadic verbs
     else R (L)SYE; }
@@ -535,11 +535,11 @@ I rep(K x,I y) {   //#bytes in certain net/disk representations
 // The disk representation is packed (strings and symbols have variable
 // length records). Load headers without unaligned integer accesses and copy
 // vectors whose native K header would be unaligned.
-Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
+Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping,I depth)
 {
   I m=y?2:0, header=(2+m)*sizeof(I), s=aft-v, r=header;
   I w[4],t,n=1;
-  P(s<header,NE)
+  P(s<header || (!y && depth>256),NE)
   memcpy(w,v,header);
   if(y)P(-3!=w[0],NE)
   membswpI(&t,w+m,sizeof(I),swap);
@@ -549,6 +549,7 @@ Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
   if(-3<=t && t<=-1){
     I extra=-3==t, width=bp(t);
     P(s-r<extra || n>(s-r-extra)/width,NE)
+    if(!y && extra && ((S)data)[n])R NE;
     r+=n*width+extra;
     if(mapping && !swap && (uintptr_t)(v+sizeof(I))%__alignof__(struct k0)==0
        && (!extra || !((S)data)[n])){
@@ -568,8 +569,9 @@ Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
   K z=6==t?_n():t<6?newK(t,n):Kv(); U(z)
   switch(t){
     CSR(0,)
-    CS(5, DO(n, K k=rrep_mapped(v+r,aft,&r,y,swap,mapping);
-               M(z,k) kK(z)[i]=k;))
+    CS(5, DO(n, K k=rrep_mapped(v+r,aft,&r,y,swap,mapping,depth+1);
+               M(z,k) kK(z)[i]=k;
+               if(!y && t==5 && (k->t || k->n!=3 || kK(k)[0]->t!=4)){cd(z);R NE;}))
     CS(-4, DO(n,I bytes=rrep_4(kS(z)+i,v+r,aft);
                if(!bytes){cd(z);R NE;} r+=bytes;))
     CS(-3,memcpy(kC(z),data,n))
@@ -584,14 +586,14 @@ Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
     CSR(7,)
     CS(8,{K f=newK(-4,2); M(z,f) kV(z)[CODE]=f;
           I verb; membswpI(&verb,w+1+m,sizeof(I),swap);
-          if(verb<0||verb>=DT_SIZE){cd(z);R NE;} *kK(f)=(V)(L)verb;})
+          if(verb<0||verb>=DT_SIZE||(!y && verb!=(L)offsetColon)){cd(z);R NE;} *kK(f)=(V)(L)verb;})
     CD: cd(z);R NE;
   }
   *b+=MAX(r,header);
   R z;
 }
 
-K rrep(V v,V aft,I*b,I y,I x){R rrep_mapped(v,aft,b,y,x,0);}
+K rrep(V v,V aft,I*b,I y,I x){R rrep_mapped(v,aft,b,y,x,0,0);}
 
 Z I rrep_4(S*z,S a,S t)
 {
@@ -759,11 +761,9 @@ void dm1(S msg,M1*m)
   O("d: %d\n",m->d);
 }
 
-Z I sendall(I s,S b,I k) {I t=0,r=k,n=0;while(t<k){n=send(s,b+t,r,0);if(-1==n)break;t+=n;r-=n;}R -1==n?n:0;} //from beej
-
 I ksender(I sockfd,K y,I t) {
   I r=0;
-  K k; U(k=_bd(y))
+  K k=_bd(y); if(!k)R -1;
   M1*m=(V)kC(k);
   m->d=t; //{0,1,2} -> {3:,4:,4: resp}
   //dm1("ksender",m);
@@ -772,50 +772,33 @@ I ksender(I sockfd,K y,I t) {
   R r; }
 
 Z K _3d_(K x,K y) {
-  I res=-1;
-  if(y->t==-3)res=ksender(*kI(x),y,0);
-  else if(y->t==0 && y->n==4 && kK(y)[3]->t==7 && kK(y)[3]->n==3 && kK(y)[1]->t==0 && kK(y)[1]->n==0
-    && kK(kK(kK(y)[2])[CODE])[0]==(V)offsetColon){
-      S sym=*kS(kK(y)[0]); I lenS=strlen(sym);
-      S cod=kC(kK(kK(y)[3])[CODE]); I lenC=strlen(cod);
-      C str[lenS+lenC+4]; I i=0;
-      for(i=0;i<lenS;i++)str[i]=sym[i];
-      for(i=0;i<lenC;i++)str[i+lenS+2]=cod[i];
-      str[lenS]=':'; str[lenS+1]='{'; str[lenS+lenC+2]='}'; str[lenS+lenC+3]='\0';
-      K q=Ks(str); res=ksender(*kI(x),q,0); cd(q); }
-  else if(y->t==0 && y->n==4 && kK(y)[3]->t==7 && kK(y)[3]->n==1 && kK(y)[1]->t==0 && kK(y)[1]->n==0
-    && kK(kK(kK(y)[2])[CODE])[0]==(V)offsetColon){
-      S sym=*kS(kK(y)[0]); I lenS=strlen(sym);
-      S cod=kC(_5m(kK(y)[3])); I lenC=strlen(cod);
-      C str[lenS+lenC+2]; I i=0;
-      for(i=0;i<lenS;i++)str[i]=sym[i];
-      for(i=0;i<lenC;i++)str[i+lenS+1]=cod[i];
-      str[lenS]=':'; str[lenS+lenC+1]='\0';
-      K q=Ks(str); res=ksender(*kI(x),q,0); cd(q); }
-  else if(y->t==0 && y->n==3 && kK(y)[2]->t==7 && kK(y)[2]->n==3 && kK(y)[1]->t==0 && kK(y)[1]->n==0) {
-    S sym=*kS(kK(y)[0]); I lenS=strlen(sym);
-    S cod=kC(kK(kK(y)[2])[CODE]); I lenC=strlen(cod);
-    C str[(2*lenS)+lenC+4]; I i=0;
-    for(i=0;i<lenS;i++)str[i]=sym[i];
-    for(i=0;i<lenC;i++)str[i+lenS+2]=cod[i];
-    for(i=0;i<lenS;i++)str[i+lenS+lenC+3]=sym[i];
-    str[lenS]=':'; str[lenS+1]='{'; str[lenS+lenC+2]='}'; str[(2*lenS)+lenC+3]='\0';
-    K q=Ks(str); res=ksender(*kI(x),q,0); cd(q); }
-  else if(y->t==0 && y->n==3 && kK(y)[2]->t==7 && kK(y)[2]->n==1 && kK(y)[1]->t==0 && kK(y)[1]->n==0) {
-    S sym=*kS(kK(y)[0]); I lenS=strlen(sym);
-    S cod=kC(_5m(kK(y)[2])); I lenC=strlen(cod);
-    C str[(2*lenS)+lenC+2]; I i=0;
-    for(i=0;i<lenS;i++)str[i]=sym[i];
-    for(i=0;i<lenC;i++)str[i+lenS+1]=cod[i];
-    for(i=0;i<lenS;i++)str[i+lenS+lenC+1]=sym[i];
-    str[lenS]=':'; str[(2*lenS)+lenC+1]='\0';
-    K q=Ks(str); res=ksender(*kI(x),q,0); cd(q); }
-  else R NYI;
-  P(-1==res,DOE)
+  I fd=*kI(x),res=-1;
+  if(y->t==-3)res=ksender(fd,y,0);
+  else if(!y->t && (y->n==3 || y->n==4)){
+    K *v=kK(y),f=v[y->n-1],repr=0;
+    P(v[0]->t!=4 || v[1]->t || v[1]->n || f->t!=7,NYI)
+    if(y->n==4){
+      K c=v[2];P(c->t!=7 || c->n!=1 || !kV(c)[CODE] || !kVC(c)->n || kW(c)[0]!=(V)offsetColon,NYI)
+    }
+    I braces=f->n==3,repeat=y->n==3;
+    if(braces){repr=kV(f)[CODE];P(!repr || repr->t!=-3,NYI)ci(repr);}
+    else if(f->n==1){U(repr=_5m(f))}
+    else R NYI;
+    S sym=*kS(v[0]);I ns=strlen(sym),nc=repr->n;
+    if(ns>(LLONG_MAX-nc-3)/2){cd(repr);R LE;}
+    K q=newK(-3,ns+1+nc+2*braces+ns*repeat);
+    if(!q){cd(repr);R 0;}
+    S out=kC(q);memcpy(out,sym,ns);out+=ns;*out++=':';
+    if(braces)*out++='{';
+    memcpy(out,kC(repr),nc);out+=nc;
+    if(braces)*out++='}';
+    if(repeat)memcpy(out,sym,ns);
+    cd(repr);
+    // The historical assignment shorthand sends a symbol, not a list.
+    K name=Ks(kC(q));if(name){res=ksender(fd,name,0);cd(name);}cd(q);
+  }else R NYI;
+  P(res==-1,DOE)
   R _n();
-  //Communicate with 32-bit K3.2, but see _3m where handshake is purposefully broken
-  //C buf[]="\001\000\000\000\020\000\000\000\375\377\377\377\007\000\000\000`0:$`hi\000";
-  //I n; //DO(10, if ((n = send(sockfd, buf, -1 + sizeof buf, 0)) == -1) { perror("send error"); R DOE; } else hi(OK))
 }
 
 #ifdef WIN32
@@ -849,24 +832,6 @@ Z void execute(S *argvP, I fWait) {
   else {
     if(fWait) { while (wait((int*)&status) != pid)  ; } } }
 
-K _4d_(S srvr,S port,K y){
-  struct addrinfo hints, *servinfo, *p; int rv,sockfd; S errstr; I r;
-  memset(&hints,0,sizeof hints); hints.ai_family=AF_UNSPEC; hints.ai_socktype=SOCK_STREAM;
-  if((rv=getaddrinfo(srvr,port,&hints,&servinfo))){fprintf(stderr,"conn: %s\n",gai_strerror(rv)); R DOE;}
-  for(p=servinfo; p!=NULL; p=p->ai_next)
-    if((sockfd=socket(p->ai_family,p->ai_socktype,p->ai_protocol))==-1)continue;
-    else if(connect(sockfd,p->ai_addr,p->ai_addrlen)==-1){errstr=strerror(errno); r=close(sockfd); if(r)R FE; continue;}
-    else break;
-  if(p==NULL){fprintf(stderr, "conn: failed to connect (%s)\n",errstr); freeaddrinfo(servinfo); R DOE;}
-  I n=strlen(kC(y)); C msg[n+5]; I i=0; for(i=0;i<n+1;i++){msg[i]=kC(y)[i];}
-  msg[n]='\r'; msg[n+1]='\n'; msg[n+2]='\r'; msg[n+3]='\n'; msg[n+4]='\0';
-  if(write(sockfd, &msg, strlen(msg))==-1){r=close(sockfd); if(r)R FE; R WE;}
-  C buf[20000]; n=read(sockfd,&buf,20000); r=close(sockfd); if(r)R FE;
-  K z=newK(n==1?3:-3,n); memcpy(kC(z),&buf,n);
-  freeaddrinfo(servinfo);
-  if(n==0)R _n();
-  else R z; }
-
 #else
 
 Z void execute(S *argvP, I fWait) {
@@ -886,28 +851,23 @@ Z void execute(S *argvP, I fWait) {
   CloseHandle( pi.hProcess );
   CloseHandle( pi.hThread ); }
 
-K _4d_(S srvr,S port,K y) {
-  int rv; I i=1,r,neterrno; //S errstr;
-  struct addrinfo *result = NULL,*ptr = NULL,hints;
-  ZeroMemory( &hints, sizeof(hints) );
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-  if((rv=getaddrinfo(srvr, port, &hints, &result))){O("getaddrinfo failed with error: %d\n", rv); R DOE; }
-  I sockfd;
-  for(ptr=result; ptr != NULL ;ptr=ptr->ai_next)
-    if(INVALID_SOCKET==(sockfd=socket(ptr->ai_family,ptr->ai_socktype,ptr->ai_protocol)))continue;
-    else if(-1==connect(sockfd,ptr->ai_addr,ptr->ai_addrlen)){neterrno=WSAGetLastError(); r=closesocket(sockfd); if(r)R FE; continue;}
-    else break;
-  if(!ptr){fprintf(stderr, "conn: failed to connect (lld%s)\n",neterrno); freeaddrinfo(result); R DOE;}
-  I n=strlen(kC(y)); C msg[n+5]; for(i=0;i<n+1;i++){msg[i]=kC(y)[i];}
-  msg[n]='\r'; msg[n+1]='\n'; msg[n+2]='\r'; msg[n+3]='\n'; msg[n+4]='\0';
-  if(send(sockfd, msg, strlen(msg), 0)==-1){O("errno:%d\n",errno); r=closesocket(sockfd); if(r)R FE; freeaddrinfo(result); R WE;}
-  C buf[20000]; n=recv(sockfd,buf,20000,0); r=closesocket(sockfd); if(r)R FE;
-  K z=newK(n==1?3:-3,n); memcpy(kC(z),buf,n);
-  freeaddrinfo(result);
-  R(n)?z:_n(); }
-
 #endif
+
+K _4d_(S host,S port,K y) {
+  P(ABS(y->t)!=3,TE)
+  I fd=net_connect(host,port);P(fd==-1,DOE)
+  if(sendall(fd,kC(y),y->n) || sendall(fd,"\r\n\r\n",4)){net_close(fd);R WE;}
+  K z=newK(-3,0);if(!z){net_close(fd);R 0;}
+  C buf[8192];I n;
+  while((n=net_recv(fd,buf,sizeof(buf)))>0){
+    if(!kapn(&z,buf,n)){cd(z);net_close(fd);R 0;}
+  }
+  net_close(fd);
+  if(n<0){cd(z);R kerr("read");}
+  if(!z->n){cd(z);R _n();}
+  if(z->n==1){K a=Kc(*kC(z));cd(z);R a;}
+  R z;
+}
 
 Z K run(K x) {
   S line=kC(x), argvL[64], argvP[64]; I i,fWait=1;
@@ -927,14 +887,8 @@ K _3d(K x,K y) {      //'async' TCP
 K _4d(K x,K y) {      //see _3d
   if (4==xt && !**kS(x) && -3==y->t) { R popen_charvec(kC(y)); } // `4:"ls" -> lines from popen("ls", "r"), blocking
   if(1==xt){
-    I sockfd=*kI(x); P(-1==ksender(sockfd,y,1),DOE)   K z=0;
-    #ifndef WIN32
-    while((2!=fer)&&!(z=read_tape(sockfd,sockfd,1))){}
-    #else
-    while((2!=fer)&&!(z=read_tape(FD_SETSIZE,sockfd,1))){}
-    #endif
-    P(z==(K)-1,DOE)
-    P(!z,0) R z;}
+    I sockfd=*kI(x); P(-1==ksender(sockfd,y,1),DOE)
+    R read_response(sockfd);}
   if(-4==xt && 2==xn) R _4d_(kS(x)[0],kS(x)[1],y);      //(`"www.google.com";`http) or (`"173.194.43.80";`http)
   if(0==xt && 2==xn && 4==kK(x)[0]->t && 1==kK(x)[1]->t && 0<=*kI(kK(x)[1])){  //`"www.google.com";80) or (`"173.194.43.80";80)
     C port[6]; int n=snprintf(port,6,"%lld",*kI(kK(x)[1])); if(n>=6) R WE;
@@ -1067,84 +1021,13 @@ K _6d(K a,K b) {  //A lot of this is copy/paste from 0: dyadic write
   R _n();
 }
 
-#ifndef WIN32
-
-//TODO: Manual's section on interprocess communication. {-h, .m.u, .m.c, .m.g, .m.s, .m.h}
+// Open/close an outbound IPC handle. Response state is local to 4: and
+// does not use a socket descriptor as an inbound connection-pool index.
 K _3m(K x) {
-  if(1==xt){I i=close(*kI(x)); R i?DOE:_n();} // 3: 1
-  else P(xt|| xn!=2 || kK(x)[0]->t!=4 || kK(x)[1]->t!=1, TE)
-  //3:`"999.999.999.999",1234   // same host: 3:`,1234
-  S host=CSK(*kK(x)), errstr;
-  char port[256];
-  snprintf(port,256,"%lld",*kI(kK(x)[1]));
-
-  int sockfd, rv;  struct addrinfo hints, *servinfo, *p; I r;
-  memset(&hints, 0, sizeof hints);
-  hints.ai_family = AF_UNSPEC;
-  hints.ai_socktype = SOCK_STREAM;
-
-  if ((rv=getaddrinfo(host, port, &hints, &servinfo))) { fprintf(stderr, "conn: %s\n", gai_strerror(rv)); R DOE; }
-  // loop through all the results and connect to the first we can
-  for(p = servinfo; p != NULL; p = p->ai_next)
-    if ((sockfd = socket(p->ai_family, p->ai_socktype, p->ai_protocol)) == -1) {  continue; } //perror("client: socket");
-    else if (connect(sockfd, p->ai_addr, p->ai_addrlen) == -1) { errstr=strerror(errno); r=close(sockfd); if(r)R FE; continue; }
-      //perror("client: connect");
-    else break;
-
-  if (!p) { fprintf(stderr, "conn: failed to connect (%s)\n", errstr);freeaddrinfo(servinfo); R DOE; }
-
-  //char s[INET6_ADDRSTRLEN];
-  //inet_ntop(p->ai_family, get_in_addr((struct sockaddr *)p->ai_addr), s, sizeof s);
-  //O("client: connecting to %s\n", s);
-  I yes=1;
-  setsockopt(sockfd, IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(I));//disable nagle
-
-  #if defined(__MACH__) && defined(__APPLE__) || defined(__FreeBSD__)  || defined(__NetBSD__)
-  setsockopt(sockfd, SOL_SOCKET,  SO_NOSIGPIPE,&yes, sizeof(I));
-  #endif
-
-  freeaddrinfo(servinfo);
-
-  //Z C m[ 8]; if(-1==sendall(sockfd,(S)&m,sizeof m))R DOE; //not really sure what this handshake is for, 32-bit K3.2 requires it
-
-  wipe_tape(sockfd);
-  R Ki(sockfd);
+  if(1==xt)R net_close(*kI(x))?DOE:_n();
+  P(xt||xn!=2||kK(x)[0]->t!=4||kK(x)[1]->t!=1,TE)
+  I n=*kI(kK(x)[1]);P(n<1||n>65535,DOE)
+  C port[6];snprintf(port,sizeof(port),"%lld",n);
+  I fd=net_connect(CSK(*kK(x)),port);P(fd==-1,DOE)
+  R Ki(fd);
 }
-
-#else
-
-//TODO: Manual's section on interprocess communication. {-h, .m.u, .m.c, .m.g, .m.s, .m.h}
-K _3m(K x) {
-  if(1==xt){I i=closesocket(*kI(x)); R i?DOE:_n();} // 3: 1
-  else P(xt|| xn!=2 || kK(x)[0]->t!=4 || kK(x)[1]->t!=1, TE)
-  //3:`"999.999.999.999",1234   // same host: 3:`,1234
-  S host=CSK(*kK(x));
-  char port[256];
-  snprintf(port,256,"%lld",*kI(kK(x)[1]));
-  int rv; struct addrinfo *servinfo = NULL, *p = NULL, hints;
-  ZeroMemory( &hints, sizeof(hints));
-  hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
-
-  if((rv=getaddrinfo(host, port, &hints, &servinfo))){O("getaddrinfo failed:%d\n", rv); exit(4);}
-  //else O("getaddressinfo OK\n");
-
-  SOCKET sockfd = INVALID_SOCKET;
-
-  // loop through all the results and connect to the first we can
-  for(p = servinfo; p != NULL; p = p->ai_next)
-    if(INVALID_SOCKET==(sockfd=socket(p->ai_family,p->ai_socktype,p->ai_protocol))){
-      O("client socket(): %ld\n", WSAGetLastError()); continue; }
-    else if(-1==connect(sockfd, p->ai_addr, p->ai_addrlen)){
-      O("client connect(): %d\n", WSAGetLastError());
-      rv=closesocket(sockfd); if(rv)R FE; continue; }
-    else break;
-
-  if (!p) { fprintf(stderr, "conn: failed to connect (%d)\n", WSAGetLastError());freeaddrinfo(servinfo); R DOE; }
-  I yes=1; setsockopt(sockfd, IPPROTO_TCP, TCP_NODELAY, (cS)&yes, sizeof(I));//disable nagle
-  freeaddrinfo(servinfo);
-
-  wipe_tape(FD_SETSIZE);
-  R Ki(sockfd);
-}
-
-#endif
