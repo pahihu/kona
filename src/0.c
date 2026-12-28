@@ -578,13 +578,13 @@ Z K rrep_mapped(V v,V aft,I*b,I y,I swap,KMapping *mapping)
     CS(1,membswpI(kI(z),w+1+m,sizeof(I),swap))
     CS(2,membswpF(kF(z),w+1+m,sizeof(F),swap))
     CS(3,memcpy(kC(z),w+1+m,1))
-    CS(4,I bytes=rrep_4(kS(z),data-sizeof(I),aft);
-         if(!bytes){cd(z);R NE;} r+=bytes-(I)sizeof(I))
+    CS(4,{I bytes=rrep_4(kS(z),data-sizeof(I),aft);
+          if(!bytes){cd(z);R NE;} r+=bytes-(I)sizeof(I);})
     CS(6,)
     CSR(7,)
-    CS(8,K f=newK(-4,2); M(z,f) kV(z)[CODE]=f;
-         I verb; membswpI(&verb,w+1+m,sizeof(I),swap);
-         if(verb<0||verb>=DT_SIZE){cd(z);R NE;} *kK(f)=(V)(L)verb;)
+    CS(8,{K f=newK(-4,2); M(z,f) kV(z)[CODE]=f;
+          I verb; membswpI(&verb,w+1+m,sizeof(I),swap);
+          if(verb<0||verb>=DT_SIZE){cd(z);R NE;} *kK(f)=(V)(L)verb;})
     CD: cd(z);R NE;
   }
   *b+=MAX(r,header);
