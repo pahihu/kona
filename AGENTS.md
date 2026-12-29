@@ -734,3 +734,18 @@ when their semantics and context are identical to the general application.
   forms and general closure support. Do not retain native parser
   pointers in cached bytecode or broaden captured-layout eligibility
   without preserving its context and ownership invariants.
+
+### K idiom compatibility
+
+- Run `make test-idioms` when changing the compiler, parser, adverbs,
+  array primitives or call context. This is a deterministic expected-value
+  suite in both engines, separate from the historical K2/K3 screening
+  archive. Consult `tests/idioms.md` before changing dialect behavior.
+- In ex2-style lowering, raw leading verb words are monads/composition
+  pieces, not left noun operands of a dyadic adverb. Pure unseeded join
+  reduction on lists uses native array kernels. Preserve index-at-depth
+  juxtaposition versus first-axis @ indexing.
+- Before replacing a function's CACHE_TREE during native call linkage,
+  invalidate CACHE_WD, which can borrow old dictionary-entry addresses
+  even if the body begins with raw verbs. Retain immutable IR and validate
+  its layout on entry; exercise repeated nested calls in both modes.

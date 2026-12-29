@@ -76,12 +76,15 @@ OBJS_T= $(shell echo ${OBJS} | sed -e "s/\.o/.t.o/g")
 
 all: k k_test
 
-.PHONY: test-network test-compiled
+.PHONY: test-network test-compiled test-idioms
 test-network: k
 	python3 tests/networking.py ./k
 
 test-compiled: k
 	python3 tests/compiled.py ./k
+
+test-idioms: k
+	python3 tests/idioms.py ./k
 
 lib: $(LIB)
 

@@ -15,3 +15,10 @@ lines as literal strings (up to 64 KiB of accumulated input). The raw
 HTTP client collects the response until the peer closes the connection;
 use HTTP/1.0 or a request with `Connection: close`. Neither interface is
 a full HTTP protocol implementation.
+
+### K idiom compatibility
+
+Run `make test-idioms` with Python 3 to verify deterministic K3 idioms,
+Kona-specific adaptations, and repeated-call regressions in both engines.
+See [idioms.md](idioms.md) for dialect rules, tested rewrites and the
+historical screening archive.
