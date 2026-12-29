@@ -482,3 +482,41 @@ warm execution after eviction, bracket error recovery and mutation of
 independent sibling environments sharing one layout memo. Differential
 cases exercise numeric amendments, multiple sibling values, captured
 callables, native vector index/error semantics and unsupported forms.
+
+### Nonterminal captures, closure assignments and mixed calls/stores
+
+The compiler now lowers explicit-parameter capture literals as whole
+nonterminal statements and direct local assignment right-hand sides,
+including escaping assigned closures. IR_CAPTURE_BREAK shares the
+native semicolon-specific context helper with ex2. IR_NEXT preserves the
+statement-boundary parent transition before discarding the result.
+Native invalidation of parsed words disables the logical word-cache
+surrogate in the active IR frame.
+
+Direct raw capturing bracket and unadorned prefix applications compile
+the enclosing application with a fresh literal instance and use the
+existing native context bridge. They do not pre-create a standalone
+snapshot or guarantee that the inner body runs compiled. Captured
+layout programs can now combine supported bracket calls with numeric
+STORE/MODIFY (including a call in the RHS of an amendment); entries
+remain owned across calls, and an error never replays a pending store.
+
+Both independent and capturing compiler templates now instantiate
+via a single function object allocation, retaining private-template
+source and declaration dictionaries instead of cloning them. Each
+instance still has its own mutable frame and conjunction; capturing
+layout memos are attached only after native capture. Ordinary kclone
+preserves the prior policy of dropping captured layouts and trees.
+
+Debug assertions exercise actual compiled forms, repeated warm calls
+with outer and captured word caches evicted, sibling declaration
+sharing and private snapshots, mixed mutation and bracket error
+recovery. Differential coverage includes multiple captures, escaped
+local closures, call/store ordering, external side effects, numeric
+vector arguments and randomized direct and assigned capture applications.
+
+This is still a bounded tier: implicit enclosing-parameter capture,
+arbitrary capturing values in argument/return/conditional contexts,
+captured raw adverbs, inner local declarations, projection holes and
+global references in captured bodies remain conservative. Top-level
+expression compilation and general activation redesign are not included.

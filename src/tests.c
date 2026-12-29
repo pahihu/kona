@@ -696,6 +696,58 @@ Z void testsIR(){
           &&DI(kV(p)[CACHE_TREE],1)!=DI(kV(q)[CACHE_TREE],1));cd(x);
   x=X("p[1]");irCheck("mutable capture persists warm",x&&x->t==1&&*kI(x)==14&&!kV(p)[CACHE_WD]);cd(x);
   cd(p);cd(q);
+  // Distinguish single-word value/assignment capture from raw application.
+  struct {S cold,warm,cv,wv;} captureForms[]={
+    {"f:{[a]c:{[b]a+b};c[2]};f 3","f 5","5","7"},
+    {"f:{[a]c:{[b]a+b};a+:1;c[2]};f 3","f 5","5","7"},
+    {"f:{[a]{[b]a+b};a+1};f 3","f 5","4","6"},
+    {"f:{[a]{[b]a+b}[2]};f 3","f 5","5","7"},
+    {"f:{[a]{[b]a+b} 2};f 3","f 5","5","7"},
+    {"f:{[a;c]{[b]a+b*c}[2]};f[3;4]","f[5;6]","11","17"},
+  };
+  DO(AE(captureForms),
+    x=X(captureForms[i].cold);f=X("f");ir=f?kV(f)[CACHE_IR]:0;
+    K expected=X(captureForms[i].cv);
+    irCheck(captureForms[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);
+    cd(x);cd(expected);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(captureForms[i].warm);expected=X(captureForms[i].wv);
+    irCheck(captureForms[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+            &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
+  )
+  x=X("f:{[a;h]{[b]a+:h[b];a}};p:f[3;{x*2}];q:f[5;{x+1}]");cd(x);p=X("p");q=X("q");
+  x=X("p[10]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("captured call in numeric amendment compiles",x&&x->t==1&&*kI(x)==23&&captureIR&&captureIR->t==0);cd(x);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[20]");irCheck("captured call/amendment warms",x&&x->t==1&&*kI(x)==63
+           &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);
+  x=X("q[4]");irCheck("captured mixed sibling uses own slots",x&&x->t==1&&*kI(x)==10
+           &&!kV(q)[CACHE_WD]&&kV(q)[CACHE_IR]==captureCache);cd(x);cd(p);cd(q);
+  // Assigned closures can escape and retain declaration sharing, but
+  // each snapshot contains its own entries and its own activation tree.
+  x=X("f:{[a]c:{[b]a+b};c};p:f 3");cd(x);f=X("f");p=X("p");ir=kV(f)[CACHE_IR];
+  irCheck("assigned escaping capture compiles",ir&&ir->t==0&&p&&p->t==7&&kV(p)[CACHE_TREE]);
+  cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("q:f 5");cd(x);q=X("q");
+  irCheck("assigned sibling declarations shared, environments private",
+          !kV(f)[CACHE_WD]&&kV(f)[CACHE_IR]==ir&&p&&q
+          &&kV(p)[CODE]==kV(q)[CODE]&&kV(p)[PARAMS]==kV(q)[PARAMS]
+          &&kV(p)[LOCALS]==kV(q)[LOCALS]&&kV(p)[CACHE_TREE]!=kV(q)[CACHE_TREE]);
+  x=X("(p[2];q[4])");K escapedExpected=X("5 9");
+  irCheck("assigned escaped captures keep values",x&&escapedExpected&&matchI(x,escapedExpected));
+  cd(x);cd(escapedExpected);cd(p);cd(q);cd(f);
+  x=X("f:{[a;h]{[b]a+:h[b];a}};p:f[3;10 20 30]");cd(x);p=X("p");
+  x=X("p[1]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("captured indexed RHS amendment compiles",x&&x->t==1&&*kI(x)==23&&captureIR&&captureIR->t==0);cd(x);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  // Native assignment errors return nil with fer set; @ reports (0;).
+  x=X("@[p;9;:]");irCheck("captured RHS error leaves mutation pending",x&&x->t==0&&x->n==2
+          &&kK(x)[0]->t==1&&*kI(kK(x)[0])==0&&kK(x)[1]->t==6&&!kV(p)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("p[0]");irCheck("captured mixed recovery does not repeat failed store",x&&x->t==1&&*kI(x)==33
+          &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);cd(p);
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

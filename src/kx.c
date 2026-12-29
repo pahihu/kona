@@ -470,7 +470,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_MAX=128, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16};
 I KONA_IR=1;
 typedef struct {
@@ -703,9 +703,9 @@ Z I irNamedTarget(IRBuilder *b,K fw,V word){
 // A brace literal in this position does not itself execute the latter's
 // parent/grandparent transitions. Keep an unactivated template, then
 // instantiate a fresh function for each evaluation, never a cached frame.
-// Only independent brace bodies are admitted in this tier. A literal
-// which reads free names or mutates a binding may have legacy dynamic
-// linkage beyond the immediate call. Its enclosing body stays on words.
+// Independent bodies and the explicit-parameter capture subset below
+// are admitted for direct applications. The latter must still execute the
+// native context bridge, not the standalone brace-value transition.
 Z I irIndependentLiteral(K x){
   K source=kV(x)[CODE],params=kV(x)[PARAMS];
   if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
@@ -725,7 +725,7 @@ Z I irIndependentLiteral(K x){
   R 1;
 }
 
-// A terminal brace value uses the legacy single-word capture path, not
+// A brace value uses the legacy single-word capture path, not
 // raw target creation. Admit explicit parameters and a conservative
 // source subset over definitely initialized outer names; the inner
 // compiler independently decides whether the body can execute as IR.
@@ -756,7 +756,7 @@ Z I irCaptureLiteral(IRBuilder *b,K x){
   R captured;
 }
 
-Z I irTerminalCapture(IRBuilder *b,K fw,V word){
+Z I irCaptureOperand(IRBuilder *b,K fw,V word,I guard){
   if(b->n==IR_MAX)R 0;
   K locals=kV(fw)[LOCALS];
   DO(locals->n,if(word==EVP(DI(locals,i))){
@@ -764,12 +764,12 @@ Z I irTerminalCapture(IRBuilder *b,K fw,V word){
     if(!x || x->t!=7 || x->n!=3 || kV(x)[CONJ] ||
        kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irCaptureLiteral(b,x) || b->nc==IR_MAX)R 0;
     b->constants[b->nc]=x;b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
-    R irEmit(b,IR_CAPTURE,b->nc++);
+    R irEmit(b,guard?IR_CAPTURE_BREAK:IR_CAPTURE,b->nc++);
   })
   R 0;
 }
 
-enum {IR_TARGET_BRACKET,IR_TARGET_PREFIX,IR_TARGET_INFIX};
+enum {IR_TARGET_BRACKET,IR_TARGET_PREFIX,IR_TARGET_INFIX,IR_TARGET_RAW_BRACKET,IR_TARGET_RAW_PREFIX};
 Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
   I slot=irSlot(b,word),global=slot<0?irGlobalIndex(b,fw,word):-1;
   if(slot>=0 || global>=0)R irNamedTarget(b,fw,word);
@@ -778,14 +778,16 @@ Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
     K e=DI(locals,i);K x=EV(e);
     if(x && xt==7 && xn==3){
       if(*kS(kK(e)[0])==sp("_f") || kV(x)[CONJ] ||
-         kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irIndependentLiteral(x) || b->nc==IR_MAX)R 0;
+         kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || (!irIndependentLiteral(x) &&
+          !((mode==IR_TARGET_RAW_BRACKET || mode==IR_TARGET_RAW_PREFIX) && irCaptureLiteral(b,x))) || b->nc==IR_MAX)R 0;
       b->constants[b->nc]=x;
       b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
       R irEmit(b,IR_LITERAL_CALLABLE,b->nc++);
     }
     // A computed word list may evaluate to a callable or an indexable
     // value. Its normal operand lowering owns the result on the stack.
-    if(mode==IR_TARGET_BRACKET || (mode==IR_TARGET_PREFIX && x && xt==7 && xn==0))
+    if(mode==IR_TARGET_BRACKET || mode==IR_TARGET_RAW_BRACKET ||
+       ((mode==IR_TARGET_PREFIX || mode==IR_TARGET_RAW_PREFIX) && x && xt==7 && xn==0))
       R irOperand(b,fw,word,depth,0,0);
     R 0;
   })
@@ -843,7 +845,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   }else{
     I global=irGlobalIndex(b,fw,callee);
     if(global>=0){b->roles[global]|=2;if(!irEmit(b,IR_GLOBAL,global))R 0;}
-    else if(!irTarget(b,x,callee,depth+1,IR_TARGET_BRACKET))R 0;
+    else if(!irTarget(b,x,callee,depth+1,IR_TARGET_RAW_BRACKET))R 0;
   }
   b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
   R irEmit(b,IR_APPLY,argc);
@@ -910,7 +912,7 @@ Z I irPrefix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=1;while(len<n && adverbClass(w[len]))len++;
   if(len>=n || len>IR_CHAIN_MAX || (len==1 && n!=2))R 0;
   if(len==1 && (UI)w[1]<=DT_SIZE)R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,*w,depth+1,IR_TARGET_PREFIX))R 0;
+  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,*w,depth+1,len==1?IR_TARGET_RAW_PREFIX:IR_TARGET_PREFIX))R 0;
   I code=len>1?irChainEncode(w+1,len-1):0;
   if(len>1 && !code)R 0;
   for(I i=1;i<len;i++)if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
@@ -1083,8 +1085,13 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
       if(global<0)R irIndexedStore(b,fw,w,n,depth,(I)(UI)offsetColon,2);
       slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
     }
-    if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1,0)
-       || !irEmit(b,IR_STORE,slot))R 0;
+    if(!irEmit(b,IR_BEGIN_STORE,0))R 0;
+    // The assignment RHS is evaluated by ex1, including its single-word
+    // terminal/separator behavior. Restrict new capture values to direct
+    // local assignments; nested argument/return contexts remain on words.
+    if(!(depth==0 && slot<IR_MAX && n==3 && irCaptureOperand(b,fw,w[2],bk(w[n])))
+       && !irExpr(b,fw,w+2,n-2,depth+1,0))R 0;
+    if(!irEmit(b,IR_STORE,slot))R 0;
     if(slot<IR_MAX)b->initialized[slot]=1;
     R 1;
   }
@@ -1159,10 +1166,10 @@ Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   for(;;){
     end=start;while(end<n && !bk(w[end]))end++;
     if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
-    else if(!(depth==0 && end==n && end-start==1 && irTerminalCapture(b,fw,w[start]))
+    else if(!(depth==0 && end-start==1 && irCaptureOperand(b,fw,w[start],end!=n))
             && !irExpr(b,fw,w+start,end-start,depth,allowReturn))R 0;
     if(!b->reachable || end==n)R 1;
-    if(!irEmit(b,IR_POP,0))R 0;
+    if(!irEmit(b,IR_NEXT,0))R 0;
     start=end+1;
   }
 }
@@ -1198,7 +1205,7 @@ Z I irVerify(IRBuilder *b){
     if(protected && op!=IR_FINISH_INFIX && !irStagedLeftOp(op))R 0;
     SW(op){
       CSR(IR_LOAD,) CSR(IR_TARGET_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
-      CSR(IR_CAPTURE,) CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
+      CSR(IR_CAPTURE_BREAK,) CSR(IR_CAPTURE,) CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
       CS(IR_VERB,if(arg<DT_VERB_OFFSET || arg>=DT_SPECIAL_VERB_OFFSET)R 0;delta=1)
       CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
         if(start<0 || start>=IR_CHAIN_MAX-1 || (UI)w[start]<DT_VERB_OFFSET || (UI)w[start]>=DT_SPECIAL_VERB_OFFSET)R 0;
@@ -1220,7 +1227,7 @@ Z I irVerify(IRBuilder *b){
         if(arg<0 || arg/DT_SIZE>=b->ng || !adverbClass((V)(L)(arg%DT_SIZE)))R 0;)
       CS(IR_EACH_CHAIN,V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);need=1;
         if(start<0 || !irChainValid(w+start,IR_CHAIN_MAX-start))R 0;)
-      CS(IR_POP,need=1;delta=-1)
+      CSR(IR_NEXT,) CS(IR_POP,need=1;delta=-1)
       CS(IR_SELF,if(arg<1 || arg!=b->arity)R 0;need=arg;delta=1-need)
       CS(IR_APPLY,if(arg<0 || arg>=IR_MAX)R 0;need=arg+1;delta=-arg)
       CS(IR_PREP_INFIX,if(arg)R 0;need=2;state.prepared=pc+1)
@@ -1334,15 +1341,16 @@ Z K irCompile(K f,K fw,K tree){
   // Likewise standalone underscores must become floor/drop/cut; names
   // such as _t must never be treated as captured numeric literals.
   if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
-  // Captured layouts may amend numeric bindings or make explicit
-  // bracket calls. Keep the two tiers separate: arbitrary calls can
-  // change native capture context and are not mixed with stores yet.
+  // Captured layouts may combine numeric binding amendments and
+  // explicit bracket calls. The activation pins each referenced entry
+  // across native calls; the whitelist excludes other context-sensitive
+  // applications, new declarations, global names and projection holes.
   if(captured){
-    if(b.ng || (b.hasCalls && b.hasStore))R _n();
+    if(b.ng)R _n();
     for(I i=0;i<b.n;i++){
       I op=b.code[2*i];
       if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST ||
-         op==IR_NIL || op==IR_POP || op==IR_BEGIN_STORE || op==IR_STORE ||
+         op==IR_NIL || op==IR_POP || op==IR_NEXT || op==IR_BEGIN_STORE || op==IR_STORE ||
          op==IR_MODIFY || op==IR_APPLY || op==IR_LIST)continue;
       R _n();
     }
@@ -1426,6 +1434,12 @@ Z IRActivation *irEvictedWords(K f){
   for(IRActivation *a=irActive;a;a=a->prev)if(a->f==f)R a->evictedWords?a:0;
   R 0;
 }
+// Explicit native invalidation differs from entering IR with a disposed
+// cache: after a capture transition the parent must really look cold.
+Z void irInvalidateWords(K f){
+  KSET(kV(f)[CACHE_WD],0);
+  for(IRActivation *a=irActive;a;a=a->prev)if(a->f==f){a->evictedWords=0;break;}
+}
 Z I irParentWords(K f){
   R RDK(kV(f)[CACHE_WD]) || irEvictedWords(f);
 }
@@ -1482,7 +1496,7 @@ Z K braceValueContext(K z){
         M(environment,z)
         kV(z)[CACHE_TREE]=environment;
       }
-      KSET(kV(prnt)[CACHE_WD],0);
+      irInvalidateWords(prnt);
     }
     if(prnt && kV(prnt)[CODE] && kK(prnt)[CODE]->t==-3 &&
        kC(kK(prnt)[CODE])[0]=='{' && kC(kK(prnt)[CODE])[kK(prnt)[CODE]->n-1]=='}' &&
@@ -1492,6 +1506,42 @@ Z K braceValueContext(K z){
     if(encp!=2 || !prnt){if(prnt)KSET(grnt,prnt) prnt=ci(z);}
     else {cd(z);R prnt;}
   }
+  R z;
+}
+
+// A single word followed by a separator has different native linkage:
+// the join shares/copies values according to Djoin, and may leave prnt
+// unchanged. Keep this distinct from the terminal snapshot transition.
+Z K braceBreakContext(K z){
+  if(fer==2 && !fCheck)R cd(z),(K)0;
+  if(prnt && z && z->t==7){
+    if(kV(prnt)[PARAMS] && !kK(prnt)[PARAMS]->n && kV(z)[LOCALS] && !kK(z)[LOCALS]->n
+       && kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n){
+      KSET(kV(z)[CACHE_TREE],kclone(kK(prnt)[CACHE_TREE]));
+      KSET(prnt,ci(z));
+    }else if(kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n && kV(z)[PARAMS] && kK(z)[PARAMS]->n){
+      if(kV(prnt)[CACHE_TREE]){KSET(kV(z)[CACHE_TREE],Djoin(kV(z)[PARAMS],kV(prnt)[CACHE_TREE]));}
+      else KSET(kV(z)[CACHE_TREE],kclone(kV(z)[PARAMS]));
+    }
+  }
+  R z;
+}
+
+// All IR literal constants are private, unactivated templates with
+// complete declarations. Capturing instances can retain those immutable
+// declarations just like independent instances, without inheriting a
+// template's layout memo until the actual native environment is known.
+// General kclone continues to drop capture state as before.
+Z K irInstantiate(K template){
+  K z=newK(7,TYPE_SEVEN_SIZE);U(z)
+  z->n=3;
+  kV(z)[CONTeXT]=kV(template)[CONTeXT];
+  kV(z)[DEPTH]=kV(template)[DEPTH];
+  kV(z)[CODE]=ci(kV(template)[CODE]);
+  kV(z)[PARAMS]=ci(kV(template)[PARAMS]);
+  kV(z)[LOCALS]=ci(kV(template)[LOCALS]);
+  K memo=kV(template)[CACHE_IR];
+  if(memo && memo->t==0 && memo->n==1)kV(z)[CACHE_IR]=ci(memo);
   R z;
 }
 
@@ -1737,12 +1787,12 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }
-    if(op==IR_LITERAL_CALLABLE || op==IR_CAPTURE){
-      K template=kK(constants)[arg],literal=kclone(template);if(!literal)goto cleanup;
-      if(op==IR_CAPTURE){
+    if(op==IR_LITERAL_CALLABLE || op==IR_CAPTURE || op==IR_CAPTURE_BREAK){
+      K template=kK(constants)[arg],literal=irInstantiate(template);if(!literal)goto cleanup;
+      if(op==IR_CAPTURE || op==IR_CAPTURE_BREAK){
         // ex2's single-word case owns the captured dictionary snapshot
         // in CACHE_TREE and performs the native parent transitions.
-        z=braceValueContext(literal);
+        z=op==IR_CAPTURE?braceValueContext(literal):braceBreakContext(literal);
         if(!z || fer>0)goto cleanup;
         if(z==literal && !irAttachCapture(z,template)){cd(z);z=0;goto cleanup;}
         literal=z;z=0;
@@ -1751,7 +1801,11 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
     }
     if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
     if(op==IR_NIL){stack[sp++]=_n();continue;}
-    if(op==IR_POP){cd(stack[--sp]);continue;}
+    if(op==IR_POP || op==IR_NEXT){
+      if(op==IR_NEXT && grnt && (!prnt || 2==rc(prnt)))KSET(prnt,ci(grnt));
+      cd(stack[--sp]);
+      continue;
+    }
     if(op==IR_BEGIN_STORE){assigning++;continue;}
     if(op==IR_ERROR_ENTER){if(!errorScopes++)outerStores=assigning;continue;}
     if(op==IR_ERROR_EXIT){errorScopes--;continue;}
@@ -2105,7 +2159,7 @@ K vf_ex(V q, K g)
         kV(f)[CACHE_TREE]=tree; }
       if(fsf && prnt && kV(prnt)[LOCALS] && kV(prnt)[CACHE_TREE]){
         KSET(kV(prnt)[CACHE_TREE],Djoin(kV(prnt)[LOCALS],kV(prnt)[CACHE_TREE]));
-        otree=(tree=kV(prnt)[CACHE_TREE]); KSET(kV(prnt)[CACHE_WD],0); }
+        otree=(tree=kV(prnt)[CACHE_TREE]); irInvalidateWords(prnt); }
 
       DO(p->n,e=EVP(DI(tree,i)); cd(*e); *e=0; if(r && i<r->n) *e=ci(kK(r)[i]); if(!*e && j<g->n) *e=ci(kK(g)[j++])) //merge in: CONJ with function args
 
@@ -2476,17 +2530,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   if(!v[1] && sva(*v)) R vf_ex(*v,k);     //TODO: (,/:) and (,\:) both valence 2
   //TODO: brackets may also appear as:     +/\/\[]    {x}/\/\[]    a/\/\[]    (!200)\\[10;20]
 
-  if(bk(v[1])) { K z= ex_(*v,1); if(fer==2 && !fCheck)R cd(z),(K)0;
-    if(prnt && z && z->t==7) {
-      if(kV(prnt)[PARAMS] && !kK(prnt)[PARAMS]->n && kV(z)[LOCALS] && !kK(z)[LOCALS]->n
-         && kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n) {
-        // XXX z(CACHE_TREE) is zero ???
-        KSET(kV(z)[CACHE_TREE],kclone(kK(prnt)[CACHE_TREE])); KSET(prnt,ci(z)); } // KLONE: charfn stuff
-      else if(kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n && kV(z)[PARAMS] && kK(z)[PARAMS]->n) {
-	if (kV(prnt)[CACHE_TREE]) {
-          KSET(kV(z)[CACHE_TREE],Djoin(kV(z)[PARAMS],kV(prnt)[CACHE_TREE])); }
-	else KSET(kV(z)[CACHE_TREE],kclone(kV(z)[PARAMS])); }} // KLONE: charfn stuff XXX
-    R z; }
+  if(bk(v[1])) R braceBreakContext(ex_(*v,1));
 
   if(!VA(*v) && (offsetColon == v[1] || (VA(v[1]) && offsetColon==v[2]) ) ) //Handle assignment
   {

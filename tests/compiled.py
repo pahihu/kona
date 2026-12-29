@@ -562,6 +562,28 @@ def test():
                            f"q:f {c};q[{b+1}];(p[2];q[3])")
         expressions.append(f"f:{{[a;h]{{[b]h[a+b]}}}};p:f[{a};{{x*2}}];"
                            f"p[{b}];q:f[{c};{{x-1}}];(p[3];q[4])")
+    # Nonterminal capture (including the separator-specific native
+    # context), escaped local assignments and direct raw applications.
+    expressions.extend([
+        "f:{[a]c:{[b]a+b};c};p:f 3;q:f 5;(p[2];q[4])",
+        "f:{[a]c:{[b]a+b}};p:f 3;q:f 5;(p[2];q[4])",
+        "f:{[a]c:0;{[b]a+b};a+1};(f 3;f 5)",
+        "f:{[a]c:{[b]a+b};d:{[b]a*b};c[2]+d[3]};(f 3;f 5)",
+        "f:{[a]{[b]a+b}[2];{[b]a*b} 3};(f 3;f 5)",
+        "f:{[a]c:{[b]a+b};{[b]a*b} 3};(f 3;f 5)",
+        "f:{[a;h]{[b]a+:h[b];a}};p:f[3;10 20 30];p[1];@[p;9;:]",
+        "f:{[a;h]{[b]a+:h[b];a}};p:f[3;10 20 30];p[1];@[p;9;:];p[0]",
+        "cnt:0;f:{[a;h]{[b]a+:h[b];a}};p:f[3;{cnt+:1;x*2}];p[2];p[4];(cnt;p[3];cnt)",
+        "f:{[a;h]{[b]a+:1;h[a+b]}};p:f[3;{x*2}];(p[10];p[20])",
+        "f:{[a;h]{[b]a:h[a+b];a}};p:f[3;{x*2}];(p[10];p[20])",
+    ])
+    for _ in range(50):
+        a,b,c = (rng.randrange(1, 50) for _ in range(3))
+        expressions.append(f"f:{{[a]c:{{[b]a+b}};a+:1;c[{b}]}};(f {a};f {c})")
+        expressions.append(f"f:{{[a]{{[b]a+b}}[{b}]}};(f {a};f {c})")
+        expressions.append(f"f:{{[a]{{[b]a+b}} {b}}};(f {a};f {c})")
+        expressions.append(f"f:{{[a;h]{{[b]a+:h[b];a}}}};p:f[{a};{{x*2}}];"
+                           f"q:f[{c};{{x+1}}];p[{b}];(p[2];q[3])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -592,6 +614,10 @@ def bench():
         ("Column reductions 10x100 / 5000 calls", "f:{+/'(+:10 100#x)};d:!1000;f[d];r:f'5000#,d;+/ ,/r"),
         ("Callable each-left 30x1000 / 20 calls",
          r"g:{x+y};f:{x g\:y};d:!30;e:!1000;f[d;e];h:f[;e];r:h'20#,d;+/ ,/,/r"),
+        ("Assigned capture 1000-element vectors / 1000 calls",
+         "f:{[a]c:{[b]a+b};+/c[2]};d:!1000;f[d];+/f'1000#,d"),
+        ("Direct capture 10000-element vector",
+         "f:{[a]{[b]a+b}[2]};d:!10000;+/f[d]"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")

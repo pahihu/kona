@@ -498,3 +498,38 @@ when their semantics and context are identical to the general application.
   bodies mixing arbitrary calls and stores, broader captured types,
   further activation allocation reduction and top-level compilation
   remain future work.
+
+### Nonterminal captures, mixed captured bodies and lighter templates
+
+- Distinguish terminal IR_CAPTURE from IR_CAPTURE_BREAK. The latter uses
+  the native separator-specific join/linkage shared with ex2; it is not
+  the terminal snapshot transition. Admit explicit-parameter capture
+  literals as top-level single-word statements or direct local assignment
+  RHSs. IR_NEXT performs the native statement-boundary parent restoration
+  before releasing the discarded result. Explicit native word-cache
+  invalidation also disables the active parent's evicted-word surrogate.
+- Admit direct raw bracket and unadorned prefix capture targets using
+  the existing application bridge. Do not apply a standalone capture
+  transition early or attach a layout before the native call establishes
+  its environment. Raw target bodies may still use the word evaluator.
+  Arbitrary capture values in operands, conditional arms, return operands,
+  implicit enclosing parameters and captured raw adverb targets remain
+  conservative.
+- The captured-frame whitelist now admits direct STORE/MODIFY together
+  with explicit bracket APPLY. Entry ownership across native calls,
+  runtime slot checks, exact layout validation, error unwinding and the
+  numeric data/parameter preflight remain required. Do not replay a failed
+  assignment RHS. New inner declarations, global references, holes and
+  broader captured application forms remain unsupported.
+- Instantiate private compiler literal templates directly by retaining
+  immutable CODE/PARAMS/LOCALS for both independent and capture-bearing
+  instances. CONJ, CACHE_TREE and CACHE_WD remain private. Capture layout
+  memos are attached only after actual capture, and ordinary kclone
+  still discards capture-specific state. This saves allocation/copying
+  during instantiation, not native array processing.
+- Next: attach a reusable exact-layout memo to raw capturing applications
+  only after native linkage is established; extend supported closures
+  and activation layouts; begin top-level expression compilation with
+  an explicit eligibility/ownership and error-context design. Avoid a
+  synthetic brace wrapper that changes top-level assignment or namespace
+  semantics.
