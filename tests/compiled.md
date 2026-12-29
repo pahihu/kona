@@ -269,3 +269,49 @@ kernels, not bytecode loops, remain responsible for adverb iteration.
 The differential suite and debug checks exercise warm execution with
 the word cache discarded, rebinding, projections, captured locals,
 length errors, mid-iteration errors and side effects without replay.
+
+
+### General application and operand-stack redesign
+
+The historical tiers above describe the initial numeric compiler. The
+general path now shares one reverse-order argument compiler between
+bracket application, parenthesized lists and indexed amendment.
+
+- APPLY consumes a target plus argument positions; HOLE represents a
+  NULL projection slot. Native vf_ex/_ex0 owns projection binding and
+  valence checks. Local/global/computed bracket targets and projections
+  use the same path; full-arity SELF retains its fast activation.
+- PRIMITIVE preserves native explicit bracket dispatch, including
+  triadic and tetradic @ and . operations. VERB and DERIVED construct
+  ordinary type-7 callable objects using only immutable dispatch indices.
+  Native adverb kernels remain authoritative; no scalar bytecode loops
+  replace array operations.
+- LIST collapses a parenthesized list exactly once. PATH does not
+  collapse: a single vector index is not a multidimensional path.
+  AMEND takes a path and RHS, delegates COW to dot_tetradic_2, returns
+  the native of() result and uses nil rather than projection holes for
+  all-item path selectors. Subscripts precede the RHS. Direct STORE
+  and MODIFY are still optimized whole-binding operations.
+- PREFIX delegates two-word juxtaposition and explicit prefix adverb
+  chains to ex2 after evaluating the RHS and resolving the target,
+  preserving its context setup. Direct named dyadic adverbs retain the
+  earlier bridge, since legacy context setup precedes the left operand.
+- General programs admit nonnumeric materialized operands (including
+  dictionaries, lists and callable arguments). Existing restricted
+  numeric/array paths retain their prior entry policy. Globals are
+  resolved by name and not retained across calls; compiled programs
+  contain no captured frame addresses.
+- Remaining fallback: empty bracket invocations/amendments, ambiguous
+  longer juxtaposition, computed left operands of callable adverbs,
+  inline/nested brace closure construction, qualified writes, system
+  names, assignments/returns inside argument elements and unsupported
+  legacy context/entry combinations. A callee may execute its own word
+  body; no caller is replayed. Full language coverage and completely
+  independent activation/closure representation are not yet claimed.
+
+The debug suite checks these generalized forms cold and warm after
+evicting CACHE_WD, including successive projections, callable arguments,
+primitive/derived function values, general-list/dictionary indexing,
+multidimensional paths with nil selectors, and prefix application.
+Differential tests compare error cases, aliases and order of side effects
+with the original evaluator.

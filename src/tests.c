@@ -343,7 +343,7 @@ Z void testsIR(){
   ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
   if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
   x=X("f[\"ab\";1]");
-  irCheck("nonnumeric index target falls back",x&&x->t==3&&*kC(x)=='b'&&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(x);
+  irCheck("nonnumeric index target executes bytecode",x&&x->t==3&&*kC(x)=='b'&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
   if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
   x=X("f[10 20;1]");
   irCheck("numeric target returns to bytecode",x&&x->t==1&&*kI(x)==20&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);cd(f);
@@ -363,6 +363,44 @@ Z void testsIR(){
   x=X("f:{if[x;a:1 2];a[y]};f[1;0]");f=X("f");
   irCheck("possibly uninitialized bracket target declines compilation",x&&x->t==1&&*kI(x)==1
           && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  // General applications: a projection is an ordinary callable value,
+  // computed targets and data indexing use the same path, and the VM
+  // owns argument positions (including holes) independently of CODE.
+  struct {S cold,warm,cv,wv;} applications[]={
+    {"g:{[a;b;c]a+b*c};f:{p:g[x;;3];p[y]};f[2;4]","f[5;6]","14","23"},
+    {"g:{x-y};f:{p:g[;x];p[y]};f[2;7]","f[4;10]","5","6"},
+    {"g:{[a;b;c]a+b*c};f:{p:g[;;x];q:p[y;];q[z]};f[3;2;4]","f[2;5;6]","14","17"},
+    {"f:{x[y]};f[\"abc\";1]","f[\"def\";2]","\"b\"","\"f\""},
+    {"f:{x[y]};f[.((`a;1);(`b;2));`b]","f[.((`a;8);(`b;9));`a]","2","8"},
+    {"f:{x[y]};f[+/;1 2 3]","f[{x+4};3]","6","7"},
+    {"f:{(x+1;y*2)[z]};f[2;3;1]","f[4;5;0]","6","5"},
+    {"f:{(x;y;x+y)};f[2;3]","f[4;5]","2 3 5","4 5 9"},
+    {"f:{x[y;z]};f[(1 2;3 4);1;0]","f[(5 6;7 8);0;1]","3","6"},
+    {"f:{x[;y]};f[(1 2;3 4);1]","f[(5 6;7 8);0]","2 4","5 7"},
+    {"f:{a:x;a[y;z]+:7;a};f[(1 2;3 4);1;0]","f[(5 6;7 8);0;1]","(1 2;10 4)","(5 13;7 8)"},
+    {"f:{a:x;a[;y]:z;a};f[(1 2;3 4);1;9]","f[(5 6;7 8);0;3]","(1 9;3 9)","(3 6;3 8)"},
+    {"f:{+[x;y]};f[2;3]","f[5;6]","5","11"},
+    {"f:{@[x;y;:;z]};f[1 2;0;7]","f[3 4;1;8]","7 2","3 8"},
+    {"f:{.[x;y;+;z]};f[(1 2;3 4);1 0;7]","f[(5 6;7 8);0 1;3]","(1 2;10 4)","(5 9;7 8)"},
+    {"f:{p:+[x;];p[y]};f[2;3]","f[4;5]","5","9"},
+    {"f:{p:+/;p[x]};f 1 2 3","f 4 5 6","6","15"},
+    {"f:{p:+/';p[x]};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
+    {"g:{x+1};f:{g x};f 2","f 4","3","5"},
+    {"f:{x y};f[{x+4};3]","f[10 20 30;1]","7","20"},
+    {"g:{x+1};f:{g'x+1};f 1 2","f 3 4","3 4","5 6"},
+    {"f:{x'y};f[{x+1};1 2]","f[{x*2};3 4]","2 3","6 8"},
+    {"g:{x+y};f:{g/'x};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
+
+  };
+  DO(AE(applications),
+    x=X(applications[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(applications[i].cv);
+    irCheck(applications[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(applications[i].warm);expected=X(applications[i].wv);
+    irCheck(applications[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

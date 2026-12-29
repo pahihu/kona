@@ -198,17 +198,14 @@ when their semantics and context are identical to the general application.
   Programs containing global writes currently reject qualified names,
   because replacing a namespace can invalidate other resolved slots.
   New/nil globals and nonnumeric values use the legacy evaluator.
-- CALL packs a target index and argument count: below IR_MAX a global
-  name, IR_MAX self, above IR_MAX a local frame slot (offset IR_MAX+1).
-  Compile bracket arguments right to left; resolve the target only after
-  argument evaluation. The parser marks the _f literal's temporary
-  entry; never retain its function clone as an instruction constant.
-  Global role flags distinguish numeric data from bracket targets
-  (numeric values or brace functions). At runtime numeric targets use
-  native of(); other targets use the existing call bridge. Local bracket
-  targets are definitely initialized, and conservatively mark the program
-  call-bearing. In call-bearing programs re-resolve every global access,
-  not just the call target; do not retain borrowed slots across calls.
+- Bracket APPLY consumes an owning target and n argument positions,
+  emitted right-to-left including HOLE for missing positions. Resolve
+  local/global/computed targets after the argument expressions. Native
+  primitive brackets retain their dispatch index (PRIMITIVE); SELF
+  retains the full-arity recursion optimization. Global role flags
+  distinguish data, bracket targets and callable adverb targets.
+  A type-7 projection is an ordinary target. All call-bearing programs
+  re-resolve globals, including store destinations, after arbitrary calls.
 - Self-only recursion enters the same IR with a fresh heap activation
   (owning parameter/local slots and operand stack), not CACHE_TREE.
   Release every slot on all exits. Preserve the legacy 500 recursion
@@ -220,8 +217,12 @@ when their semantics and context are identical to the general application.
   preserves evaluator stack counters, holds the live target and active
   frame across arbitrary callees, and has a conservative 128 nested-call
   limit. Unsupported callee bodies may execute via the interpreter;
-  do not replay the caller. Computed targets, explicit projection holes
-  and juxtaposition syntax are still fallback cases.
+  do not replay the caller. Compile computed bracket targets when their
+  expression is supported; explicit holes share the native projection
+  machinery. PREFIX handles two-word juxtaposition and prefix adverb
+  chains on resolved local/global targets, including computed RHS.
+  Ambiguous longer juxtaposition and inline closure literals remain
+  interpreted.
 - Control statements use backward JUMP (while) or DO_ENTER/DO_NEXT
   (do), with a private owning integer counter on the operand stack for
   each active counted loop. Evaluate the count once; negative/zero counts
@@ -242,15 +243,20 @@ when their semantics and context are identical to the general application.
   Error scopes preserve this behavior without replay; cancellation remains
   checked on each instruction. Keep missing/truncated control bodies and
   other unsupported constructs on the word path.
-- INDEX_STORE packs a local/direct-global slot and native operator.
-  Evaluate the single nonempty bracket expression before the RHS, retain
-  both on the stack, then amend via dot_tetradic_2 with an owning one-item
-  path list. Preserve the native circular-reference, shared-list copy,
-  COW and post-amendment of() result rules; do not replace them with a
-  manual element store. The verifier consumes two operands and produces
-  one. The assignment scope starts after evaluating the index, just as
-  native index evaluation can fail before the RHS. More general indexed
-  paths, holes, and qualified writes remain on the word path.
+- AMEND packs a local/direct-global slot and native operator. PATH
+  collects the right-to-left index expressions into an uncollapsed
+  list before the RHS, including nil selectors. Use dot_tetradic_2
+  and native of() for the assignment result; preserve circular-reference
+  and shared-list protections. The verifier consumes path and value
+  and produces one result. Empty brackets and qualified writes remain
+  interpreted. Plain STORE/MODIFY remain direct-binding optimizations.
+- General application programs accept materialized nonnumeric arguments
+  and callable targets (but not waiting type-7 words). LIST makes
+  parenthesized lists; VERB and DERIVED build native type-7 primitive
+  descriptors, including bounded static adverb chains. General data
+  reads admit nonfunction objects; dynamically captured function values
+  outside explicit application remain conservative. Numeric-only
+  specialized bodies retain their existing entry policy.
 - ADVERB1/ADVERB2 pack native primitive and adverb indices. Lower only
   a single adverb on the numeric/structural-verb whitelist: dyadic
   over/scan/each-pair with optional seed, explicit monadic each,
@@ -291,15 +297,18 @@ when their semantics and context are identical to the general application.
   the logical word-cache presence and first-literal capture bit in the
   activation/program, not parsed word addresses. Never use that surrogate
   for a cold parent whose actual cache was subsequently invalidated.
-  Keep computed operands, local/inline callable targets and callable
-  chains on the legacy path for now. Verify repeated callable application,
+  General PREFIX forms now cover computed RHS, local targets and
+  global/local prefix chains separately; computed left operands and
+  inline callable literals remain on the word path. Verify repeated callable application,
   dynamic rebinding, captured locals, projections and errors without
   replay, including with the outer word cache removed.
-- Next: extend callable adverbs to computed operands and local/inline
-  targets where context and evaluation order are proven, other chains,
-  multidimensional indexed paths and argument types; nested functions/
-  closures (explicit lifetime/environment ownership, no captured frame
-  pointers in shared code).
+- Next: eliminate remaining argument-mode restrictions without changing
+  legacy error/closure semantics; unify binding STORE/MODIFY/AMEND
+  where native behavior permits; generalize derived functions and
+  ambiguous juxtaposition, empty brackets, inline and nested functions/
+  closures (explicit ownership), and top-level expression compilation.
+  Do not claim complete language coverage until warmed IR execution
+  and differential tests demonstrate it.
 - For each stage extend testsIR with assertions that the function actually
   compiled and executes warm with CACHE_WD removed; a differential test
   alone could silently exercise fallback. Cover rebinding, errors,
