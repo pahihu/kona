@@ -1395,6 +1395,13 @@ Z void testsIR(){
   // Array shapes are native primitives; chained each delegates each
   // subarray to its original native reduction or scan.
   struct {S cold,warm,cv,wv;} arrays[]={
+    {"f:{&,/x};f (0 1;1 0)","f (1 0;0 1)","1 2","0 3"},
+    {"f:{-+/&\\x};f 1 1 0","f 1 1 1 0","-2","-3"},
+    {"f:{-+/&\\|\" \"=x};f \"abc    \"","f \"xy  \"","-4","-2"},
+    {"f:{x@&~|&\\|\" \"=x};f \"abc    \"","f \"xy  \"","\"abc\"","\"xy\""},
+    {"f:{x@<~|&\\|\" \"=x};f \"abc    \"","f \"xy  \"","\"    abc\"","\"  xy\""},
+    {"f:{x[&||\\|~x~\\:(#+x)#\" \"]};f (\"aaa\";\"   \";\"bbb\";\"   \")",
+     "f (\"abc\";\"   \";\"   \")","(\"aaa\";\"   \";\"bbb\")",",\"abc\""},
     {"f:{+/'x};f 1 2 3","f (1 2;3 4 5)","1 2 3","3 12"},
     {"f:{+/'x};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
     {"f:{+\\'x};f (1 2;3 4 5)","f (4 5;6 7)","(1 3;3 7 12)","(4 9;6 13)"},

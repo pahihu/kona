@@ -483,7 +483,7 @@ typedef struct {
   S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I flags,noStore,globalStore,hasCalls,reachable,scans,underscores,hasChain,hasStore,general,top;
+  I flags,noStore,globalStore,hasCalls,reachable,scans,underscores,hasListAdverb,hasStore,general,top;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -539,6 +539,10 @@ Z I irAdverb(V verb,V adv,I arity){
 Z I irEmitAdverb(IRBuilder *b,V verb,V adv,I arity){
   if(adv==(V)offsetScan || adv==(V)offsetEachleft)b->scans++;
   if(verbsChar(verb)=='_')b->underscores++;
+  // Join-over consumes a general list natively (e.g. &,/x).
+  // Admit list input for the existing call/store-free tier, just as
+  // for each chains, without walking or scalarizing the array.
+  if(arity==1 && verb==offsetJoin && adv==(V)offsetOver)b->hasListAdverb=1;
   R irEmit(b,arity==1?IR_ADVERB1:IR_ADVERB2,(I)(UI)verb*DT_SIZE+(I)(UI)adv);
 }
 
@@ -1322,12 +1326,17 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     I code=irChainEncode(w,len);if(!code)R 0;
     if(w[1]==(V)offsetScan)b->scans++;
     if(verbsChar(w[0])=='_')b->underscores++;
-    b->hasChain=1;
+    b->hasListAdverb=1;
     R irExpr(b,fw,w+len,n-len,depth+1,0) && irEmit(b,IR_EACH_CHAIN,code);
   }
   if(n>=3 && irAdverb(w[0],w[1],1))
     R irExpr(b,fw,w+2,n-2,depth+1,0) && irEmitAdverb(b,w[0],w[1],1);
-  if(n>=4 && irAdverb(w[1],w[2],2))
+  // ex2 only considers an infix application when its first word is
+  // not a raw verb. In particular &,/x is &(,/x), not a dyadic
+  // ,/ whose left operand is the primitive &:; the latter would
+  // materialize a callable as a noun and silently build projections.
+  // The same distinction applies to named adverbs and ordinary dyads.
+  if(n>=4 && (UI)*w>DT_SIZE && irAdverb(w[1],w[2],2))
     R irExpr(b,fw,w+3,n-3,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmitAdverb(b,w[1],w[2],2);
   if((UI)w[0]>DT_SIZE && adverbClass(w[1])){
@@ -1336,7 +1345,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(n==3 && irGlobalIndex(b,fw,w[0])>=0 && irDirectCandidate(b,fw,w[2]))R irCallableAdverb(b,fw,w,n,1);
     R irPrefix(b,fw,w,n,depth);
   }
-  if(n>=4 && (UI)w[1]>DT_SIZE && adverbClass(w[2])){
+  if(n>=4 && (UI)*w>DT_SIZE && (UI)w[1]>DT_SIZE && adverbClass(w[2])){
     if(n==4 && irGlobalIndex(b,fw,w[1])>=0 && irDirectCandidate(b,fw,w[0]) && irDirectCandidate(b,fw,w[3]))R irCallableAdverb(b,fw,w,n,2);
     R irInfix(b,fw,w,n,depth);
   }
@@ -1352,7 +1361,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     R irNativeExpr(b,fw,w,n,depth,2);
   if(irArrayVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
-  if(n>=3 && irArrayVerb(w[1],2))
+  if(n>=3 && (UI)*w>DT_SIZE && irArrayVerb(w[1],2))
     R irExpr(b,fw,w+2,n-2,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmit(b,(I)(UI)w[1],0);
   if(irOrdinary(*w,1)){
@@ -1360,7 +1369,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(verbsChar(*w)=='_')b->underscores++;
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,IR_NATIVE,(I)(UI)*w);
   }
-  if(n>=3 && irOrdinary(w[1],2)){
+  if(n>=3 && (UI)*w>DT_SIZE && irOrdinary(w[1],2)){
     b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
     if(verbsChar(w[1])=='_')b->underscores++;
     R irExpr(b,fw,w+2,n-2,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
@@ -1551,7 +1560,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
   }
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R 0;
-  b->n=b->nc=b->ng=b->noStore=b->globalStore=b->hasCalls=b->scans=b->underscores=b->hasChain=b->hasStore=b->general=0;b->reachable=1;b->tree=tree;b->context=kV(f)[CONTeXT];b->top=top;
+  b->n=b->nc=b->ng=b->noStore=b->globalStore=b->hasCalls=b->scans=b->underscores=b->hasListAdverb=b->hasStore=b->general=0;b->reachable=1;b->tree=tree;b->context=kV(f)[CONTeXT];b->top=top;
   memset(b->initialized,0,sizeof(b->initialized));
   K params=kV(f)[PARAMS];b->arity=top?0:params->n;
   memset(b->initialized,1,b->arity);
@@ -1650,7 +1659,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
     }
   }
   if(top)b->hasCalls|=IR_DYNAMIC_CALL;
-  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasChain && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0) | (liveWrites?IR_LIVE_WRITES:0);
+  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasListAdverb && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0) | (liveWrites?IR_LIVE_WRITES:0);
   R 1;
 }
 
@@ -1716,7 +1725,7 @@ Z I irReady(K ir,K f,K tree,K **globals){
   if(!KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
-  // Pure primitive chains may consume already materialized nested arrays.
+  // Pure primitive chains and join-over may consume materialized nested arrays.
   // Check only the top-level type; native kernels own element validation.
   I lists=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_LIST_ARGS;
   I general=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_GENERAL;
