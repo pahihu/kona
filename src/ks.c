@@ -8,37 +8,12 @@
 #include "km.h"
 #include <time.h>
 
-#if defined(__LITTLE_ENDIAN__) || defined(__ORDER_LITTLE_ENDIAN__)
-#warning Using bswap32()
-#include "bswap.h"
-#define BIG(x)	((StrChunk)bswap32(x))
-#else
-#define BIG(x)	(x)
-#endif
-
 typedef int32_t StrChunk;
 
-/* 181009AP see http://mgronhol.github.io/fast-strcmp/, but modified */
+// The caller's counted byte span may be unaligned and end at a page boundary.
+// memcmp compares unsigned bytes without reading beyond that span.
 Z I fastcmp(S p0,S p1,I n){
-  int cb=0;
-  int nb=n/sizeof(StrChunk);
-  int o=n-nb*sizeof(StrChunk);
-  StrChunk *lp0=(StrChunk*)p0,v0;
-  StrChunk *lp1=(StrChunk*)p1,v1;
-  while(cb<nb){
-    v0=lp0[cb];v1=lp1[cb];
-    if(v0^v1){
-      // fprintf(stderr,"DBG: v0:%x(%x) v1:%x(%x)\n",v0,BIG(v0),v1,BIG(v1));
-      R BIG(v0)-BIG(v1);
-    }
-    cb++;
-  }
-  if(o){
-    StrChunk msk=((StrChunk)1<<(8*sizeof(StrChunk)-1))>>(8*o);
-    v0=msk&BIG(lp0[cb]);v1=msk&BIG(lp1[cb]);
-    R v0-v1;
-  }
-  R 0;
+  R memcmp(p0,p1,n);
 }
 
 Z I scn(S a,I na,S b,I nb){

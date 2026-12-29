@@ -308,6 +308,63 @@ Z void testsIR(){
   KONA_IR=enabled;
 }
 
+Z void symbolCheck(S name,I ok)
+{
+  if(!tp(ok))O("\nFailed: symbol comparison %s\n",name);
+}
+
+// Independently look up the node by unsigned byte order and length, rather
+// than through the hash table (which can hide incorrect AVL ordering).
+Z I symbolTreeContains(S key,I n)
+{
+  N t=SYMBOLS->c[1];
+  while(t){
+    I r=memcmp(key,t->k,MIN(n,t->nk));
+    if(!r)r=n-(I)t->nk;
+    if(!r)R t->k==key;
+    t=t->c[r>0];
+  }
+  R 0;
+}
+
+Z void testsSymbols()
+{
+  // spI accepts a counted byte span, not necessarily a padded C string.
+  // Use two pages so a word read past the last byte faults deterministically.
+#ifndef WIN32
+  I pg=sysconf(_SC_PAGESIZE);
+  S page=pg>0?mmap(0,2*pg,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0):MAP_FAILED;
+  I guarded=page!=MAP_FAILED&&!mprotect(page+pg,pg,PROT_NONE);
+  symbolCheck("create guard page",guarded);
+  if(guarded){
+    S sample="kSymBound9";
+    I ok=1;
+    for(I n=0;n<=(I)strlen(sample);n++){
+      S expected=spI(sample,n),p=page+pg-n;
+      if(n)memcpy(p,sample,n);
+      if(spI(p,n)!=expected)ok=0;
+    }
+    symbolCheck("intern exact spans ending at inaccessible page",ok);
+  }
+  if(page!=MAP_FAILED)munmap(page,2*pg);
+#endif
+
+  C a[8]={'z','S','y','m','x',0},b[8]={'z','S','y','m','x',(C)0x80};
+  S first=spI(a,5),second=spI(b,5);
+  symbolCheck("ignore bytes after counted span",first&&first==second);
+  C c[8]={'z','S','y','m',0,'x'},d[8]={'z','S','y','m',0,'y'};
+  S cs=spI(c,6),ds=spI(d,6);
+  symbolCheck("embedded NUL and unequal counted spans",cs&&ds&&cs!=ds&&spI(c,6)==cs&&spI(d,6)==ds);
+
+  // Insert in reverse bytewise order, including high-bit bytes and prefixes.
+  S names[]={"zSymA\xff", "zSymA\x80", "zSymA\x7f", "zSymAz", "zSymA", "zSym"};
+  S keys[AE(names)];
+  DO(AE(names),keys[i]=sp(names[i]));
+  I ok=1;
+  DO(AE(names),if(!keys[i]||!symbolTreeContains(keys[i],strlen(names[i])))ok=0;);
+  symbolCheck("unsigned lexical symbol order and prefixes",ok);
+}
+
 I test()
 { testtime=clock();
 
@@ -316,6 +373,7 @@ I test()
   tests02();
   testsIO();  //could become slow - in the future may not want to test by default
   testsIR();
+  testsSymbols();
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
   cd(KTREE);
