@@ -470,8 +470,8 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_INDEX_STORE=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_MAX=128, IR_CHAIN_MAX=6};
-enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_MAX=128, IR_CHAIN_MAX=6};
+enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -743,6 +743,49 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard){
   R irEmit(b,IR_GLOBAL,global);
 }
 
+// A callable adverb uses the ordinary evaluator with already loaded
+// operands. Restrict operands to direct values: evaluating a computed
+// left operand before the function's legacy context setup is not safe.
+Z I irDirectOperand(IRBuilder *b,K fw,V word){
+  I slot=irSlot(b,word);
+  if(slot>=0)R b->initialized[slot] && irEmit(b,IR_LOAD,slot);
+  K locals=kV(fw)[LOCALS];
+  DO(locals->n,if(word==EVP(DI(locals,i))){
+    K x=*EVP(DI(locals,i));
+    if(!irNumeric(x) || b->nc==IR_MAX)R 0;
+    b->constants[b->nc]=x;R irEmit(b,IR_CONST,b->nc++);
+  })
+  I global=irGlobalIndex(b,fw,word);
+  if(global<0)R 0;
+  b->roles[global]|=1;R irEmit(b,IR_GLOBAL,global);
+}
+
+Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
+  // A single named global brace function, not an inline literal,
+  // computed verb, local function or _f. Keep iteration in dv_ex.
+  if(n!=arity+2 || !adverbClass(w[arity]) || (UI)w[arity-1]<=DT_SIZE)R 0;
+  if(arity==1 && adverbClass(w[arity])!=1 && w[arity]!=(V)offsetEachpair)R 0;
+  I index=irGlobalIndex(b,fw,w[arity-1]);
+  if(index<0)R 0;
+  K *slot=irGlobalSlot(b->context,b->globals[index]);
+  if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3)R 0;
+  if(!irDirectOperand(b,fw,w[n-1]))R 0;
+  if(arity==2 && !irDirectOperand(b,fw,w[0]))R 0;
+  b->roles[index]|=4;b->hasCalls|=IR_DYNAMIC_CALL;
+  if(w[arity]==(V)offsetScan || w[arity]==(V)offsetEachleft)b->scans++;
+  R irEmit(b,arity==1?IR_CALL_ADV1:IR_CALL_ADV2,index*DT_SIZE+(I)(UI)w[arity]);
+}
+
+// The legacy adverb linkage inspects the parent's parsed words to
+// decide whether to join its frame. Preserve that one bit of shape
+// information in immutable code, not the borrowed word pointers.
+Z I irWordCapture(K fw){
+  K locals=fw?kV(fw)[LOCALS]:0;
+  if(!locals || !locals->n)R 0;
+  K x=kK(DI(locals,0))[1];
+  R !x || x->t!=7 || !kV(x)[CONJ];
+}
+
 // A single-index amendment is represented by a waiting wrapper
 // in the word list's literal entries. The index is evaluated BEFORE the
 // RHS (unlike ordinary dyads). Keep the index on the owning value stack.
@@ -825,6 +868,10 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(n>=4 && irAdverb(w[1],w[2],2))
     R irExpr(b,fw,w+3,n-3,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmitAdverb(b,w[1],w[2],2);
+  if(n==3 && (UI)w[0]>DT_SIZE && adverbClass(w[1]))
+    R irCallableAdverb(b,fw,w,n,1);
+  if(n==4 && (UI)w[1]>DT_SIZE && adverbClass(w[2]))
+    R irCallableAdverb(b,fw,w,n,2);
   if(irArrayVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
   if(n>=3 && irArrayVerb(w[1],2))
@@ -880,6 +927,9 @@ Z I irVerify(IRBuilder *b){
       CSR(IR_ADVERB1,) CS(IR_ADVERB2,
         need=op==IR_ADVERB1?1:2;delta=1-need;
         if(arg<0 || !irAdverb((V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),need))R 0;)
+      CSR(IR_CALL_ADV1,) CS(IR_CALL_ADV2,
+        need=op==IR_CALL_ADV1?1:2;delta=1-need;
+        if(arg<0 || arg/DT_SIZE>=b->ng || !adverbClass((V)(L)(arg%DT_SIZE)))R 0;)
       CS(IR_EACH_CHAIN,V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);need=1;
         if(start<0 || !irChainValid(w+start,IR_CHAIN_MAX-start))R 0;)
       CS(IR_POP,need=1;delta=-1)
@@ -942,7 +992,7 @@ Z K irCompile(K f,K fw,K tree){
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
   DO(b.nc,kK(constants)[i]=ci(b.constants[i]))
   memcpy(kS(globals),b.globals,b.ng*sizeof(S));
-  memcpy(kI(roles),b.roles,b.ng*sizeof(I));kI(roles)[b.ng]=b.hasCalls | (b.hasChain && !b.hasCalls && !b.hasStore?IR_LIST_ARGS:0);
+  memcpy(kI(roles),b.roles,b.ng*sizeof(I));kI(roles)[b.ng]=b.hasCalls | (b.hasChain && !b.hasCalls && !b.hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0);
   kK(ir)[0]=ops;kK(ir)[1]=constants;kK(ir)[2]=globals;kK(ir)[3]=roles;
   R ir;
 }
@@ -954,6 +1004,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
      I role=kI(kK(ir)[3])[i];
      if((role&1) && !irNumeric(*slot))R 0;
      if((role&2) && !irNumeric(*slot) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
+     if((role&4) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
      globals[i]=(kI(kK(ir)[3])[names->n]&IR_CALL_MASK)?0:slot)
   R 1;
 }
@@ -969,13 +1020,30 @@ Z I irReady(K ir,K f,K tree,K **globals){
   R irGlobalsReady(ir,f,globals);
 }
 
-typedef struct IRActivation {K f;struct IRActivation *prev;} IRActivation;
+typedef struct IRActivation {K f,ir;I evictedWords;struct IRActivation *prev;} IRActivation;
 Z __thread IRActivation *irActive=0;
 Z __thread I irCalls=0;
 
 Z I irIsActive(K f){
   for(IRActivation *a=irActive;a;a=a->prev)if(a->f==f)R 1;
   R 0;
+}
+
+// An active compiled parent logically has parsed words even when its
+// disposable cache was evicted. Only the legacy adverb context tests
+// use these helpers; no pointer to an evicted word list is fabricated.
+Z IRActivation *irEvictedWords(K f){
+  for(IRActivation *a=irActive;a;a=a->prev)if(a->f==f)R a->evictedWords?a:0;
+  R 0;
+}
+Z I irParentWords(K f){
+  R RDK(kV(f)[CACHE_WD]) || irEvictedWords(f);
+}
+Z I irParentCapture(K f){
+  K fw=RDK(kV(f)[CACHE_WD]);
+  if(fw)R irWordCapture(fw);
+  IRActivation *a=irEvictedWords(f);
+  R a && (kI(kK(a->ir)[3])[kK(a->ir)[2]->n]&IR_WORD_CAPTURE);
 }
 
 Z K irFreshTree(K f){
@@ -1160,6 +1228,24 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       }else if(!yes)pc=2*arg-2;
       continue;
     }
+    if(op==IR_CALL_ADV1 || op==IR_CALL_ADV2){
+      I dyad=op==IR_CALL_ADV2;
+      a=dyad?stack[--sp]:0;b=stack[--sp];
+      K *slot=irRunGlobal(ir,f,globals,arg/DT_SIZE);
+      if(!slot || !*slot){cd(a);cd(b);VLE;goto cleanup;}
+      // ex2 performs the same parent/grandparent/closure transitions
+      // and the same native adverb dispatch as an interpreted body.
+      // Keep the target alive if an application rebinds its global.
+      K target=ci(*slot);
+      V adv=(V)(L)(arg%DT_SIZE);
+      V words[5]={&a,&target,adv,&b,0};
+      I oldstk=stk,oldstk1=stk1;
+      z=ex2(words+!dyad,0);
+      stk=oldstk;stk1=oldstk1;
+      cd(target);cd(a);cd(b);
+      if(!z || fer>0)goto cleanup;
+      stack[sp++]=z;z=0;continue;
+    }
     if(op==IR_EACH_CHAIN){
       V words[IR_CHAIN_MAX+1];irChainDecode(arg,words);
       b=stack[--sp];
@@ -1206,7 +1292,7 @@ Z K exFinish(K z,I ofam);
 Z K exIR(K ir,K f,K tree,K **globals){
   I ofam=fam;nfam++;frg++;
   if(*kI(kK(ir)[0])==IR_BEGIN_STORE)fam=0;
-  IRActivation active={f,irActive};
+  IRActivation active={f,ir,!kV(f)[CACHE_WD],irActive};
   irActive=&active;ci(tree);
   K *frame[IR_MAX];K stack[IR_MAX];DO(tree->n,frame[i]=EVP(DI(tree,i)))
   K z=irRun(ir,f,frame,globals,stack);
@@ -1870,7 +1956,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
     VCHK(t2);
     if(t3>(K)DT_SIZE && t3->t==7 && t3->n==3) {
       VCHK(t3);
-      if(prnt && kV(prnt)[CACHE_TREE] && RDK(kV(prnt)[CACHE_WD]) && !kK(t3)[LOCALS]->n) {
+      if(prnt && kV(prnt)[CACHE_TREE] && irParentWords(prnt) && !kK(t3)[LOCALS]->n) {
         if(kK(prnt)[CACHE_TREE]->n) {
           KSET(kK(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
           fsf=1; }
@@ -1887,7 +1973,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
     t0=ex_(*v,1); if(fer>0 && strcmp(errmsg,"undescribed")){cd(t2); if(!VA(t3))cd(t3); R(t0);}
     if(t0>(K)DT_SIZE && t0->t==7 && t0->n==3) {
       VCHK(t0);
-      if(prnt && kV(prnt)[CACHE_TREE] && RDK(kV(prnt)[CACHE_WD]) && !kK(t0)[LOCALS]->n) {
+      if(prnt && kV(prnt)[CACHE_TREE] && irParentWords(prnt) && !kK(t0)[LOCALS]->n) {
         if(kK(prnt)[CACHE_TREE]->n) {
           KSET(kK(t0)[CACHE_TREE],Djoin(kV(t0)[PARAMS],kV(prnt)[CACHE_TREE]));
           fsf=1; }
@@ -1910,22 +1996,18 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   if(t3>(K)DT_SIZE && t3->t==7 && t3->n==3){
     if(kV(t3)==kV(grnt)){if(cls)cd(cls);cls=ci(kK(kK(kK(prnt)[7])[0])[1]);}
     if(prnt){
-      if(RDK(kV(prnt)[CACHE_WD]) && !kK(t3)[LOCALS]->n){
+      if(irParentWords(prnt) && !kK(t3)[LOCALS]->n){
         if(kK(prnt)[LOCALS]->n){
           if(RDK(kV(t3)[CACHE_WD]) && !kV(t3)[CACHE_TREE]){kK(t3)[CACHE_TREE]=kK(prnt)[CACHE_TREE]; ci(kK(t3)[CACHE_TREE]);}
           else if(kK(t3)[PARAMS]->n || grnt){
             KSET(kV(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
             } }
         else{
-          K cw=RDK(kV(prnt)[CACHE_WD]);
-          if( kV(cw)[LOCALS] && kK(cw)[LOCALS]->n
-              && kV(prnt)[CACHE_TREE] && kK(prnt)[CACHE_TREE]->n
-              && (!kV(kK(kK(cw)[LOCALS])[0])[1]
-                  || !kV(kK(kK(kK(cw)[LOCALS])[0])[1])[CONJ]) ) {
+          if(irParentCapture(prnt) && kV(prnt)[CACHE_TREE] && kK(prnt)[CACHE_TREE]->n) {
             KSET(kV(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
             } } }
       else{
-        if(kV(prnt)[CACHE_TREE] && 1==kK(prnt)[CACHE_TREE]->n && !RDK(kV(prnt)[CACHE_WD]) && !kV(t3)[CACHE_TREE]){
+        if(kV(prnt)[CACHE_TREE] && 1==kK(prnt)[CACHE_TREE]->n && !irParentWords(prnt) && !kV(t3)[CACHE_TREE]){
 	  kV(t3)[CACHE_TREE]=Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]);
           }
         else if(kV(t3)[PARAMS] && kK(t3)[PARAMS]->n && kV(prnt)[CACHE_TREE] && kK(prnt)[CACHE_TREE]->n==1){

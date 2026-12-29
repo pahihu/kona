@@ -234,10 +234,24 @@
   array primitives handle element types. Other programs retain the
   previous preflight. Programs with list input and stores/calls decline
   before execution, and remain eligible for numeric compiled calls.
-- Next: callable adverbs (preserve legacy parent/grandparent/closure
-  state, not just valence), other chains, monadic iteration, extend
-  indexed paths and argument types where
-  proven safe; nested functions/
+- CALL_ADV1/CALL_ADV2 lower a single adverb on a named global brace
+  function with direct, definitely initialized operands (parameter/local,
+  numeric literal or numeric global). The target has its own global role;
+  resolve it at runtime and retain it across native applications. Preflight
+  declines a non-brace target. Numeric arguments remain the entry policy.
+  Use ex2 on a private temporary word array of retained operand values,
+  preserving its parent/grandparent/closure handling and dv_ex kernels.
+  For an active parent whose word cache was absent on entry, retain only
+  the logical word-cache presence and first-literal capture bit in the
+  activation/program, not parsed word addresses. Never use that surrogate
+  for a cold parent whose actual cache was subsequently invalidated.
+  Keep computed operands, local/inline callable targets and callable
+  chains on the legacy path for now. Verify repeated callable application,
+  dynamic rebinding, captured locals, projections and errors without
+  replay, including with the outer word cache removed.
+- Next: extend callable adverbs to computed operands and local/inline
+  targets where context and evaluation order are proven, other chains,
+  multidimensional indexed paths and argument types; nested functions/
   closures (explicit lifetime/environment ownership, no captured frame
   pointers in shared code).
 - For each stage extend testsIR with assertions that the function actually

@@ -240,3 +240,32 @@ compiled path for normal execution; the dedicated C compiler tests still
 run. The optional benchmark compares identical workloads in the same
 executable with the feature disabled/enabled, reporting medians of five
 runs including process startup and checking that their results agree.
+
+
+### Named user-defined function adverbs
+
+A single adverb on a named global brace function now lowers to a
+call-bearing instruction, e.g. `{g'x}`, `{g/x}` or `{x g/:y}`.
+This tier supports direct operands (initialized local/parameter slots,
+numeric literals and numeric globals) and projections of named brace
+functions. It includes each, over, scan, each-pair, seeded forms and
+each-left/right, with arity and iteration governed by the legacy evaluator.
+
+The opcode references the global name and adverb index rather than a
+specific function object. A non-brace binding at entry declines preflight;
+a replacement brace function is resolved on the next call. The native
+`ex2` path receives a short private word array, with owning references
+to the operands and target, and performs its existing parent/grandparent
+and closure linkage before entering `dv_ex`. In particular, a named
+function can see a caller local, as it does in the interpreter.
+The active compiled parent preserves the logical parsed-word presence
+and one capture-shape flag when its word cache was evicted before entry.
+No parsed-word pointers or mutable frame pointers are stored in bytecode.
+
+Computed operands, inline/local callable targets, callable adverb chains
+and nonnumeric entry arguments remain interpreted. This avoids changing
+the order of context setup and left-operand evaluation. Native array
+kernels, not bytecode loops, remain responsible for adverb iteration.
+The differential suite and debug checks exercise warm execution with
+the word cache discarded, rebinding, projections, captured locals,
+length errors, mid-iteration errors and side effects without replay.

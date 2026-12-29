@@ -422,6 +422,73 @@ Z void testsIR(){
   x=X("f 3 4");expected=X("1 1");
   irCheck("numeric each resumes compiled execution",x&&expected&&matchI(x,expected)
           &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  // Named brace-function adverbs share ex2's context linkage and
+  // native iteration, including captures of caller locals. Force the
+  // outer bytecode to run again after its parsed words are discarded.
+  struct {S cold,warm,cv,wv;} callableAdverbs[]={
+    {"g:{x+1};f:{g'x};f 1 2 3","f 4 5","2 3 4","5 6"},
+    {"g:{x+y};f:{g/x};f 1 2 3","f 4 5","6","9"},
+    {"g:{x+y};f:{g\\x};f 1 2 3","f 4 5","1 3 6","4 9"},
+    {"g:{x-y};f:{x g/y};f[10;1 2 3]","f[20;4 5]","4","11"},
+    {"g:{x+y};f:{x g'y};f[1 2;3 4]","f[3;4 5]","4 6","7 8"},
+    {"g:{x+y};f:{x g/:y};f[1 2;3 4]","f[3;4 5]","(4 5;5 6)","7 8"},
+    {"g:{x+y};f:{x g\\:y};f[1 2;3 4]","f[3;4 5]","(4 5;5 6)","7 8"},
+    {"g:{x+y};f:{g':x};f 1 2 3","f 4 5","3 5","9"},
+    {"g:{x+a};f:{a:x;g'1 2};f 3","f 5","4 5","6 7"},
+    {"a:50;g:{x+a};f:{a:x;g'1 2};f 3","f 5","4 5","6 7"},
+    {"g:{x+1};f:{g'x};f 1 2","g:{x*2};f 3 4","2 3","6 8"},
+    {"g:{[a;b]a+b};h:g[5;];f:{h'x};f 1 2","f 3 4","6 7","8 9"},
+    {"a:0;g:{a+:1;x+1};f:{g'x};f 1 2","f 3 4","2 3","4 5"},
+  };
+  DO(AE(callableAdverbs),
+    x=X(callableAdverbs[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(callableAdverbs[i].cv);
+    irCheck(callableAdverbs[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(callableAdverbs[i].warm);expected=X(callableAdverbs[i].wv);
+    irCheck(callableAdverbs[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("a");irCheck("callable each runs each application exactly once",x&&x->t==1&&*kI(x)==4);cd(x);
+  x=X("g:{x+y};f:{x g'y};f[1 2;3 4]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[1 2;];3 4 5;:]");
+  irCheck("callable each length error without reparsing",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f[1 2;4 5]");expected=X("5 7");
+  irCheck("callable each recovers after error",x&&expected&&matchI(x,expected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
+  x=X("g:{#x};f:{g'x};f 1 2");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f \"ab\"");expected=X("1 1");
+  irCheck("callable each nonnumeric argument falls back",x&&expected&&matchI(x,expected)
+          &&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(x);cd(expected);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 3 4");expected=X("1 1");
+  irCheck("callable each resumes bytecode",x&&expected&&matchI(x,expected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
+  x=X("a:0;g:{a+:1;:[x=2;1 2+1 2 3;x]};f:{g'x};f 4 5");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f;1 2 3;:]");
+  irCheck("callable element error without reparsing",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("a");irCheck("callable element error does not replay applications",x&&x->t==1&&*kI(x)==4);cd(x);cd(f);
+  x=X("g:{x+1};f:{g'x};f 1 2");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("g:2;@[f;3 4;:]");
+  irCheck("callable target rebound to data falls back",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("g:{x*2};f 5 6");expected=X("10 12");
+  irCheck("callable target rebound to function resumes bytecode",x&&expected&&matchI(x,expected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
   // Array shapes are native primitives; chained each delegates each
   // subarray to its original native reduction or scan.
   struct {S cold,warm,cv,wv;} arrays[]={
