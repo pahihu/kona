@@ -1,7 +1,7 @@
-CC=cc -march=native -flto
+CC=cc
 PREFIX = /usr/local
 CFLAGS= #-g
-PRODFLAGS = -O3 #-pg -g3
+PRODFLAGS = -march=native -flto -O3 #-pg -g3
 LIB=libkona.a
 SOLIB=libkona.$(SO)
 DEVFLAGS = -O0 -g3 -DDEBUG -Wall
@@ -58,7 +58,7 @@ endif
 
 ifeq (darwin,$(OS))
 LDFLAGS = -lm
-PRODFLAGS = -fomit-frame-pointer -O3
+PRODFLAGS += -fomit-frame-pointer -O3
 SO = dylib
 endif
 
@@ -100,7 +100,7 @@ k: CFLAGS += $(PRODFLAGS)
 k: src/kbuild.h $(OBJS) src/main.o
 	$(CC) ${CFLAGS} $(OBJS) src/main.o -o $@ $(LDFLAGS)
 
-k_test: CFLAGS += $(DEVFLAGS)
+k_test: CFLAGS = $(DEVFLAGS)
 k_test: src/kbuild.h $(OBJS_T) src/main.t.o src/tests.t.o
 	$(CC) ${CFLAGS} $(OBJS_T) src/main.t.o src/tests.t.o -o $@ $(LDFLAGS)
 
