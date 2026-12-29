@@ -17,7 +17,8 @@ DYAD -      / x-(y*z)
 
 Instructions are pairs of K integers. Positive opcodes are native dispatch
 table indices; negative opcodes load frame slots/constants, push nil,
-perform forward branches, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names. Each
+perform forward branches, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names, with an integer vector of
+role flags (data/call target) and a final call-kind flag. Each
 function clone and projection may retain the same bytecode; no program
 references a particular activation's dictionary entries.
 
@@ -62,8 +63,38 @@ numeric value, an eligible function can use its compiled program. A
 failed preflight refreshes the parsed words instead of using stale global
 entry addresses. No fallback is attempted after a bytecode store executes.
 
-Unsupported bodies (including system names, arbitrary
-calls, bracket indexing, adverbs, loops, early return and nested functions)
+Simple named bracket calls (`g[x;y]`) and full-arity self calls
+(`_f[x-1]`) now lower to CALL instructions. Bracket arguments are
+evaluated right to left, then the named callee is resolved again in the
+function's defining context. Callable globals must be brace functions at
+entry; changing a callee during argument evaluation is handled by the
+native bracket evaluator, not by repeating the caller. Existing
+projection, valence, error and legacy parent-environment handling remain
+in that evaluator. In call-bearing programs, all global loads and
+stores resolve their paths again; no borrowed global slots are kept
+over a call.
+
+When a self-recursive program has no named calls and the actual
+arguments and globals are eligible, it runs the same immutable
+instructions in a private heap activation. The frame owns argument and
+local references and its operand stack; returning or failing releases
+the frame. The function's cached dictionary is not overwritten by
+recursive arguments. Self-only recursion avoids function cloning,
+dictionary construction and parsing, with the legacy 500 recursive-call
+limit in optimized builds and five in DEBUG builds.
+
+Other recursive bracket calls use a distinct function clone with shared
+bytecode when a target is already active. The clone has a fresh
+parameter/local tree when the original had an ordinary frame. The
+native call bridge is limited to 128 nested calls to bound C stack use;
+noneligible callees run in the interpreter without replaying the
+compiled caller. Calls with explicit projection holes, juxtaposition
+(`g x`), local/computed callable values and anonymous functions are
+still on the word path, as are bracket indexing on non-function
+globals and complex closure-dependent cases.
+
+Unsupported bodies (including other system names, bracket indexing,
+adverbs, loops, early return and nested functions)
 retain the existing evaluator. Non-numeric arguments and incompatible
 environments also fall back before execution begins. The compiler limits
 a program to 128 instructions, frame slots and compiler recursion levels;

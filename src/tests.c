@@ -224,6 +224,36 @@ Z void testsIR(){
   x=X("a:100;.k.ns.a:20;.k.ns.gf 2");
   irCheck("relative name uses defining context",x&&x->t==1&&*kI(x)==22
           && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("g:{x+1};g 1;f:{g[x]*2};f 4");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("named bracket call compiled",x&&x->t==1&&*kI(x)==10&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 5");
+  irCheck("warm named call without word cache",x&&x->t==1&&*kI(x)==12
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  x=X("g:{x*3};f 5");
+  irCheck("named call rebound",x&&x->t==1&&*kI(x)==30&&f&&kV(f)[CACHE_IR]==ir);cd(x);cd(f);
+  x=X("f:{a:x;:[x<2;1;a*_f[x-1]]};f 5");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("recursive bracket call compiled",x&&x->t==1&&*kI(x)==120&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 6");
+  irCheck("warm recursion preserves caller locals",x&&x->t==1&&*kI(x)==720
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("e:{:[x=0;1;o[x-1]]};o:{:[x=0;0;e[x-1]]};e 0;o 0;e 4");f=X("e");
+  K other=X("o");K otherIR=other&&other->t==7?kV(other)[CACHE_IR]:0;
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("mutual recursion compiled entries",x&&x->t==1&&*kI(x)==1
+          && ir&&ir->t==0&&otherIR&&otherIR->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  if(other){cd(kV(other)[CACHE_WD]);kV(other)[CACHE_WD]=0;}
+  x=X("e 5");
+  irCheck("warm mutual recursion",x&&x->t==1&&*kI(x)==0
+          && f&&kV(f)[CACHE_IR]==ir&&other&&kV(other)[CACHE_IR]==otherIR
+          && !kV(f)[CACHE_WD]&&!kV(other)[CACHE_WD]);cd(x);cd(f);cd(other);
+  x=X("g:{x+1};h:{g::{x*2};x};f:{g[h[x]]};f 3");f=X("f");
+  irCheck("call target resolved after argument side effects",x&&x->t==1&&*kI(x)==6
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);cd(x);cd(f);
   cd(KTREE);
   I leaks=0;DO(kreci,if(krec[i])leaks++)
   irCheck("release of code, literals and function clones",!leaks);

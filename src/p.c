@@ -822,7 +822,7 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
     CSR(MARK_BRACE  ,)
     CSR(MARK_NUMBER ,)
     CSR(MARK_QUOTE  ,)
-    CS (MARK_SYMBOL , z=newE(LS,CHK(z)); P(!z,(L)ME) kap(locals,&z); cd(z); z=EVP(z) ) //oom XXX
+    CS (MARK_SYMBOL , z=newE(KONA_IR && func && M==-MARK_NAME && !strcmp(u,"_f")?u:LS,CHK(z)); P(!z,(L)ME) kap(locals,&z); cd(z); z=EVP(z) ) //oom XXX
   }
 
   *p=z;

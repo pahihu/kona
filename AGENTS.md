@@ -93,7 +93,7 @@
 
 - The type-7 brace function retains its source and legacy word cache. Its
   optional CACHE_IR slot owns an immutable program (instruction vector,
-  constant pool and global-name symbol vector); nil means the compiler declined the body. The program
+  constant pool, global-name symbol vector, and global role/call-kind flags); nil means the compiler declined the body. The program
   contains frame slot indices, never addresses of mutable dictionary entries.
   Function clones/projections can retain the same program reference.
 - Preserve right-to-left evaluation, conditional short-circuiting, native
@@ -120,7 +120,8 @@
 - Current tier: numeric monads/dyads, explicit and implicit arguments,
   projections, single parenthesized expressions, lazy conditionals, local
   assignment/augmented assignment, statement sequencing, and late-bound
-  global numeric reads plus direct-context global stores/augmented stores.
+  global numeric reads plus direct-context global stores/augmented stores,
+  named bracket calls and full-arity _f recursion.
   The instruction stream uses pairs of K integers; the first is a native
   dispatch-table index or an IR opcode, the second is a slot/index/target.
   Keep the existing 128-instruction, slot and compiler-depth limits.
@@ -131,7 +132,7 @@
 - Resolve globals in the function's defining context before execution,
   with no namespace creation or diagnostic side effects. Keep only the
   symbol names in the immutable program. Resolved slots are borrowed for
-  the current invocation only. A nonnumeric/missing global (even one in a
+  the current invocation only in call-free programs. A nonnumeric/missing global (even one in a
   nonselected arm) declines preflight without changing evaluator state;
   reparse rather than using a word cache with stale global entry pointers.
 - Global store operands share the local slot encoding with an IR_MAX
@@ -140,14 +141,27 @@
   Programs containing global writes currently reject qualified names,
   because replacing a namespace can invalidate other resolved slots.
   New/nil globals and nonnumeric values use the legacy evaluator.
-- Next: function calls and recursion. Add independent activation frames
-  and preserve projection/valence rules, the evaluator's parent/enclosing
-  linkage, errors and depth/cancellation limits. Do not retain borrowed
-  global slots across arbitrary calls (including calls that can mutate
-  namespaces). Never cache a callee's mutable dictionary or function
-  value by name. Test direct and mutual recursion, rebinding, and errors
-  after side effects before enabling calls.
-- Then: loops and early return (backward branches, checked stack heights,
+- CALL packs a target-name index (IR_MAX means self) and argument count.
+  Compile bracket arguments right to left; resolve the target only after
+  argument evaluation. The parser marks the _f literal's temporary
+  entry; never retain its function clone as an instruction constant.
+  Global role flags distinguish numeric data from callable brace
+  functions. In call-bearing programs re-resolve every global access,
+  not just the call target; do not retain borrowed slots across calls.
+- Self-only recursion enters the same IR with a fresh heap activation
+  (owning parameter/local slots and operand stack), not CACHE_TREE.
+  Release every slot on all exits. Preserve the legacy 500 recursion
+  limit (five in DEBUG). A recursive named call uses a separate function
+  clone sharing IR; if the original has a plain frame, give its clone a
+  fresh frame rather than accidentally capturing caller locals.
+- Native bracket dispatch remains authoritative for projection, valence
+  and legacy dynamic parent/environment linkage. The call bridge
+  preserves evaluator stack counters, holds the live target and active
+  frame across arbitrary callees, and has a conservative 128 nested-call
+  limit. Unsupported callee bodies may execute via the interpreter;
+  do not replay the caller. Local/computed targets, explicit projection
+  holes and juxtaposition syntax are still fallback cases.
+- Next: loops and early return (backward branches, checked stack heights,
   definite assignment at zero-trip and join paths, cleanup on return);
   vector indexing and indexed amendment (reuse native index/amend and
   preserve COW); adverbs (reuse native iteration and valence semantics);
