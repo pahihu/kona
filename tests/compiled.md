@@ -18,7 +18,7 @@ DYAD -      / x-(y*z)
 Instructions are pairs of K integers. Positive opcodes are native dispatch
 table indices; negative opcodes load frame slots/constants, push nil,
 perform branches, manage counted loops, return, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names, with an integer vector of
-role flags (data/call target) and a final call-kind flag. Each
+role flags (data/bracket target) and a final call-kind flag. Each
 function clone and projection may retain the same bytecode; no program
 references a particular activation's dictionary entries.
 
@@ -41,14 +41,15 @@ Clones/projections share only the bytecode, not their local slots.
 A control-flow analysis tracks definitely initialized slots. A conditional
 can introduce locals if every path that reaches a subsequent read has
 initialized them. The compiler declines a read that could instead depend
-on a previous invocation's local value. Indexed amendment and assignment inside parenthesized expressions also
-fall back.
+on a previous invocation's local value. Assignment inside parenthesized
+expressions still falls back.
 
 Global reads resolve names in the function's defining context, including
 qualified namespace paths. The parser records the names in the temporary
 waiting word list; the program holds interned symbols, never pointers into
 the namespace. Before running any instructions, the executor resolves all
-global slots again and verifies that their values are numeric. This makes
+global slots again and verifies that their values are eligible for their
+roles (numeric data, or numeric/brace-function bracket targets). This makes
 rebinding and replacing a containing namespace visible on warm calls,
 including clones with no parsed-word cache.
 
@@ -66,9 +67,9 @@ entry addresses. No fallback is attempted after a bytecode store executes.
 Simple named bracket calls (`g[x;y]`) and full-arity self calls
 (`_f[x-1]`) now lower to CALL instructions. Bracket arguments are
 evaluated right to left, then the named callee is resolved again in the
-function's defining context. Callable globals must be brace functions at
-entry; changing a callee during argument evaluation is handled by the
-native bracket evaluator, not by repeating the caller. Existing
+function's defining context. Bracket globals may be numeric data or brace
+functions at entry; changing a target during argument evaluation is handled by native
+index/call dispatch, not by repeating the caller. Existing
 projection, valence, error and legacy parent-environment handling remain
 in that evaluator. In call-bearing programs, all global loads and
 stores resolve their paths again; no borrowed global slots are kept
@@ -89,9 +90,8 @@ parameter/local tree when the original had an ordinary frame. The
 native call bridge is limited to 128 nested calls to bound C stack use;
 noneligible callees run in the interpreter without replaying the
 compiled caller. Calls with explicit projection holes, juxtaposition
-(`g x`), local/computed callable values and anonymous functions are
-still on the word path, as are bracket indexing on non-function
-globals and complex closure-dependent cases.
+(`g x`), computed targets, and anonymous functions are still on the
+word path, as are complex closure-dependent cases.
 
 Control statements `if[test;body]`, `while[test;body]` and
 `do[count;body]` compile to branches, including nested loops and
@@ -118,8 +118,41 @@ Returns embedded in operands, assignment RHS, control tests, bracket
 arguments or parenthesized expressions and control constructs without
 a body remain on the legacy path.
 
-Unsupported bodies (including other system names, bracket indexing,
-adverbs and nested functions)
+## Vector indexing and indexed amendment
+
+A simple bracket application on a parameter, definitely initialized local,
+or global (`x[y]`, `a[i+1]`, `g[x]`) uses the same CALL instruction as named
+function calls. Local targets encode the frame slot rather than a global
+name. Evaluate the bracket arguments first, right to left, then resolve the
+live target. Numeric data without an active enclosing function goes directly through
+native `of()` with the original bracket argument list; scalars, integer vector indices, duplicate
+indices, and rank/type/index errors retain native semantics. The global
+bracket role accepts a numeric value or brace function, so rebinding a
+vector to a function and back does not invalidate the program. Other
+entry-time target types fall back to the interpreter. Local bracket
+applications conservatively count as calls for global-slot and recursion
+safety (a local could hold a function returned by another call).
+
+Single-index assignments and augmented assignments (`a[i]:v`, `a[i]+:v`)
+compile for initialized locals/parameters and direct-context globals. The
+index expression runs **before** the RHS, then INDEX_STORE consumes the two
+owning operands. It uses the native `dot_tetradic_2()` amendment with a
+one-element path list (distinct from a vector of path components), and
+`of()` returns the amended selection just as in the word evaluator. This
+preserves copy-on-write, repeated-index ordering, native RHS length/type
+behavior, shared list/dictionary copying, and circular-reference protection.
+A failed index expression does not evaluate the RHS, and an error after a
+store cannot trigger a replay of the caller. The usual direct-global-write
+restriction still applies to programs that amend a global.
+
+Multi-component indexed amendments, empty bracket slots, computed targets,
+non-numeric argument types at entry and adverbs are still fallback cases.
+The debug tests assert real compilation and warm execution with CACHE_WD
+removed, including alias and error cases, and the differential tests
+exercise reads and writes with randomized index shapes and values.
+
+Unsupported bodies (including other system names, adverbs and nested
+functions)
 retain the existing evaluator. Non-numeric arguments and incompatible
 environments also fall back before execution begins. The compiler limits
 a program to 128 instructions, frame slots and compiler recursion levels;

@@ -173,6 +173,66 @@ def test():
         "f:{a:0;do[x;;a+:1;];a};f 3",
         "f:{a:0;do[x;:[x;:a;0];a+:1];a};f 5",
 
+        # Indexed reads and amendments (including alias and error cases).
+        "f:{x[y]};(f[10 20 30;1];f[10 20 30;2 0])",
+        "f:{x[y+1]};(f[10 20 30;0];f[10 20 30;0 1])",
+        "f:{x[y]};(f[1.2 2.4 3.6;1];f[1.2 2.4 3.6;2 0])",
+        "f:{a:x+1;a[y]};(f[10 20 30;1];f[10 20 30;0 2])",
+        "f:{x[y]};f[1 2;0];f[\"abc\";1];f[4 5;1]",
+        "f:{x[y]};f[1 2;0];@[f[1 2;];2;:]",
+        "f:{x[y]};f[1 2;0];@[f[1 2;];-1;:]",
+        "f:{x[y]};f[1 2;0];@[f[1 2;];0.5;:]",
+        "f:{x[y]};f[1 2;!0]",
+        "f:{x[y;z]};@[f[1 2;0;];1;:]",
+        "g:{x+1};h:{g};f:{a:h[x];a[y]};f[1;3];f[2;4]",
+        "g:{[x]{[y]x+y}};f:{a:g[x];a[y]};f[1;3]",
+        "g:10 20 30;f:{g[x]};f 1;g:40 50 60;f 0 2",
+        "g:10 20 30;f:{g[x]};f 1;g:{x+1};f 2;g:40 50 60;f 2",
+        "g:{x+1};f:{g[x]};f 1;g:40 50 60;f 2",
+        "g:10 20 30;h:{g::30 40 50;x};f:{g[h[x]]};f 1",
+        "g:10 20 30;f:{g[x]};f 1;g:\"abc\";f 1;g:40 50;f 0",
+        "f:{x[y]:z;x};(f[10 20 30;1;7];f[10 20 30;1 2;7 8])",
+        "f:{x[y]:z};(f[10 20 30;1;7];f[10 20 30;1 2;7 8])",
+        "f:{x[y]+:z};(f[10 20 30;1;7];f[10 20 30;1 2;7 8])",
+        "f:{x[y]:z;x};f[10 20 30;1 1;7 8]",
+        "f:{x[y]+:z;x};f[10 20 30;1 1;7 8]",
+        "f:{x[y]:z;x};f[10 20 30;1;7.5]",
+        "f:{x[y]:z;x};f[10 20 30;!0;7]",
+        "f:{x[y]:z;x};@[f[10 20 30;;7];3;:]",
+        "f:{x[y]+:z;x};@[f[10 20 30;;7];-1;:]",
+        "f:{x[y]:z;x};@[f[10 20 30;;7];0.5;:]",
+        "f:{x[y]:z;x};@[f[10 20 30;1 2;];1 2 3;:]",
+        "f:{a:x;b:a;a[y]+:z;b+a};f[10 20 30;1;7]",
+        "f:{a:x;a[y]:a;a};f[10 20 30;1]",
+        "f:{x[y]:z;x};a:10 20 30;(f[a;1;7];a)",
+        "f:{x[y]:z;x};f[1 2;0;9];f[\"ab\";0;\"z\"];f[1 2;1;9]",
+        "g:0;i:{g+:1;0};r:{g+:10;g};f:{a:x;a[i[0]]:r[0];a};f 1 2;f 3 4;g",
+        "g:0;f:{g+:1;a:x;a[y]:7;a};@[f[10 20 30;];3;:];g",
+        "f:{a:x;do[y;a[0]+:1];a};(f[10 20;0];f[10 20;4])",
+        "f:{a:x;:[y;a[0]:7;a[1]:8];a};(f[10 20;0];f[10 20;1])",
+        "f:{a:x;:a[y]+:z};f[10 20;1;7]",
+        "f:{a:x;b:a[y]:z;b+a[y]};f[10 20;1;7]",
+        "f:{if[x;a:1 2];a[y]};f[1;0]",
+        "f:{x[y]:z;x};f[10 20 30;0;7];g:f[;1;8];g 10 20 30",
+
+        "g:10 20 30;f:{g[x]:y;g};f[1;7];f[0 2;8 9];g",
+        "g:10 20 30;f:{g[x]+:y;g[x]};f[1;7];f[0 2;8 9];g",
+        "g:10 20 30;f:{g[x]::y;g};f[1;7];g",
+        "g:10 20 30;f:{g[x]:y;g};h:g;f[1;7];(g;h)",
+        "g:10 20 30;f:{g[x]:y;g};f[1;7];g:40 50 60;f[0;8];g",
+        "g:10 20 30;f:{g[x]:y;g};f[1;7];g:\"abc\";f[1;\"z\"];g:40 50;f[0;8];g",
+        "g:10 20 30;f:{g[x]+:y;g};@[f[;7];3;:];g",
+        "g:10 20 30;h:{g::30 40 50;x};f:{g[x]:h[y];g};f[1;7];g",
+        "f:{x[y+1 2 3]:z;x};@[f[10 20;1 2;];7;:]",
+        "f:{x[y]:z+1 2 3;x};@[f[10 20;1;];1 2;:]",
+        "g:0;r:{g+:1;7};f:{a:x;a[1 2+1 2 3]:r[0];a};@[f;1 2;:];g",
+        "g:0;i:{a:x;a+:1 2 3};r:{g+:1;7};f:{a:x;a[i[1 2]]:r[0];a};@[f;1 2;:];g",
+        "f:{x[y]:z;x};@[f[1;0;];7;:]",
+        "f:{x[y]+:z;x};@[f[10 20;0;];1 2;:]",
+        "f:{x[y]:z;x};f[10 20;0;,7]",
+        "f:{x[y]:z;x};f[10 20;0 1;7.5 8.5]",
+        "f:{x[y]:x[y];x};f[10 20;1]",
+
 
 
 
@@ -199,6 +259,25 @@ def test():
         count, stop = rng.randrange(1, 7), rng.randrange(1, 20)
         body = f"a:0;do[x;i:0;while[i<{count};i+:1;a+:1;if[a={stop};:a]]];a"
         expressions.append("f:{" + body + "};(f -1;f 0;f 2;f 7)")
+    for _ in range(60):
+        # Randomize index shape (scalar, singleton vector, repeated indices),
+        # replacement/augmentation, scalar extension and out-of-range errors.
+        values = " ".join(str(rng.randrange(1, 100)) for _ in range(5))
+        n = rng.randrange(1, 6)
+        indexes = [rng.randrange(0, 5) for _ in range(n)]
+        if rng.randrange(5) == 0:
+            indexes[-1] = rng.choice([-1, 5])
+        scalar = n == 1 and rng.randrange(2) == 0
+        idx = " ".join(map(str, indexes))
+        if n == 1 and not scalar:
+            idx = "," + idx
+        rhs = " ".join(str(rng.randrange(1, 10)) for _ in range(n if rng.randrange(2) else 1))
+        op = rng.choice([":", "+:", "-:", "*:"])
+        # Warm call after an error and an alias retained by another slot.
+        # Use an arithmetic result that depends on both vectors (a final
+        # list would keep the function on the legacy path).
+        body = f"a:x;b:a;a[y]{op}z;a+b"
+        expressions.append(f"f:{{{body}}};r:@[f[{values};{idx};];{rhs};:];(r;f[{values};0;1])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -218,6 +297,8 @@ def bench():
         ("Self recursion", "f:{:[x<2;1;x*_f[x-1]]};+/f'100#10"),
         ("Counted loop", "f:{a:0;do[x;a+:1];a};+/f'1000#20"),
         ("While loop", "f:{a:0;while[a<x;a+:1];a};+/f'1000#20"),
+        ("Vector indexing", "g:!100000;f:{g[x]};+/f'!100000"),
+        ("Indexed amendment", "f:{a:1 2 3;a[1]+:x;a[1]};+/f'!100000"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")

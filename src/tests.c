@@ -302,6 +302,67 @@ Z void testsIR(){
   x=X("g");irCheck("loop error does not replay stores",x&&x->t==1&&*kI(x)==1);cd(x);
   x=X("f 0");irCheck("warm call after loop error",x&&x->t==1&&*kI(x)==1
           && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  // Check bytecode creation and warm execution with no parsed-word cache.
+  // Use native expected values of both scalar and vector result types.
+  struct {S cold,warm,cv,wv;} indexing[]={
+    {"f:{x[y]};f[10 20 30;1]","f[10 20 30;2 0]","20","30 10"},
+    {"f:{a:x+1;a[y+1]};f[10 20 30;0]","f[10 20 30;0 1]","21","21 31"},
+    {"f:{x[y]};f[1.2 2.4 3.6;1]","f[1.2 2.4 3.6;2 0]","2.4","3.6 1.2"},
+    {"g:10 20 30;f:{g[x]};f 1","g:40 50 60;f 0 2","20","40 60"},
+    {"f:{x[y]:z;x};f[10 20 30;1;7]","f[10 20 30;1 2;7 8]","10 7 30","10 7 8"},
+    {"f:{x[y]+:z};f[10 20 30;1;7]","f[10 20 30;1 2;7 8]","27","27 38"},
+    {"f:{x[y]:z};f[10 20 30;1;7]","f[10 20 30;1 1;7 8]","7","8 8"},
+    {"f:{a:x;b:a;a[y]+:z;b+a};f[10 20 30;1;7]","f[10 20 30;1 1;7 8]","20 47 60","20 55 60"},
+    {"f:{a:x;do[y;a[0]+:1];a};f[10 20;0]","f[10 20;4]","10 20","14 20"},
+    {"g:0;i:{g+:1;0};r:{g+:10;g};f:{a:x;a[i[0]]:r[0];a};f 1 2","f 3 4","11 2","22 4"},
+    {"g:10 20 30;f:{g[x]:y;g};f[1;7]","g:40 50 60;f[0 2;8 9]","10 7 30","8 50 9"},
+    {"g:10 20 30;f:{g[x]+:y;g[x]};f[1;7]","f[0 2;8 9]","27","18 39"},
+    {"g:10 20 30;h:{g::30 40 50;x};f:{g[x]:h[y];g};f[1;7]","f[0;8]","30 7 50","8 40 50"},
+    {"g:10 20 30;h:{g::30 40 50;x};f:{g[h[x]]};f 1","f 2","40","50"},
+  };
+  DO(AE(indexing),
+    x=X(indexing[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(indexing[i].cv);
+    irCheck(indexing[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(indexing[i].warm);expected=X(indexing[i].wv);
+    irCheck(indexing[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("g:0;f:{g+:1;a:x;a[y]:7;a};f[10 20;0]");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("indexed amendment error test compiled",x&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[10 20;];3;:]");
+  irCheck("indexed amendment error without fallback",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("g");irCheck("index error does not replay stores",x&&x->t==1&&*kI(x)==2);cd(x);cd(f);
+  x=X("f:{x[y]};f[10 20;0]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f[\"ab\";1]");
+  irCheck("nonnumeric index target falls back",x&&x->t==3&&*kC(x)=='b'&&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f[10 20;1]");
+  irCheck("numeric target returns to bytecode",x&&x->t==1&&*kI(x)==20&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("g:10 20 30;f:{g[x]};f 1");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("g:{x+100};f 2");
+  irCheck("compiled bracket follows global rebind to function",x&&x->t==1&&*kI(x)==102
+          && ir&&ir->t==0&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  x=X("g:40 50;f 0");
+  irCheck("compiled bracket follows global rebind to vector",x&&x->t==1&&*kI(x)==40
+          && ir&&ir->t==0&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  x=X("@[f;2;:]");
+  irCheck("compiled read bounds error without reparsing",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&f&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f:{if[x;a:1 2];a[y]};f[1;0]");f=X("f");
+  irCheck("possibly uninitialized bracket target declines compilation",x&&x->t==1&&*kI(x)==1
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   cd(KTREE);
   I leaks=0;DO(kreci,if(krec[i])leaks++)
   irCheck("release of code, literals and function clones",!leaks);
@@ -510,6 +571,10 @@ Z I testsIO()
   C expr[512];
   snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:1 2 3;a:1:f;b:a;a[1]:9;(+/a;b[1];+/2:f)",path);
   TC_("13 2 6",expr)
+  // An indexed amendment in a compiled function must detach the shared
+  // mapped argument without changing its alias or the backing file.
+  snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:1 2 3;a:1:f;h:{x[y]:z;x};b:h[a;1;9];(+/a;+/b;+/2:f)",path);
+  TC_("6 13 6",expr)
   snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:(\"abc\";`foo`bar;1 2;.+(`a`b;1 2));(1:f)~2:f",path);
   TC_("1",expr)
   snprintf(expr,sizeof(expr),"f:`\"%s\";f 1:1 2 3;f 5:4 5;(+/1:f;+/2:f)",path);

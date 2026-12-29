@@ -469,7 +469,7 @@ K dv_ex(K a, V *p, K b)
 // No code pointer into a dictionary or parsed word survives compilation.
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11,
-      IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_MAX=128};
+      IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_INDEX_STORE=-17, IR_MAX=128};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -603,7 +603,7 @@ Z I irGlobalIndex(IRBuilder *b,K fw,V word){
   R -1;
 }
 
-// Only simple named bracket applications are lowered here. Argument
+// Simple local/global bracket applications are lowered here. Argument
 // expressions run in reverse order, just like _ex0's bracket list.
 // A self call is recognized by the parser's literal-entry marker;
 // never retain the parser's cloned function as a program constant.
@@ -611,10 +611,14 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   K c=kVC(x),args=kV(x)[CONJ];
   if(!c || c->t!=-4 || c->n<2 || !*kW(x) || kW(x)[1] || !args || args->t!=7 || args->n!=0)R 0;
   V callee=*kW(x);
-  if((UI)callee<=DT_SIZE || irSlot(b,callee)>=0)R 0;
-  I index=-1;
+  if((UI)callee<=DT_SIZE)R 0;
+  I local=irSlot(b,callee),index=-1;
+  if(local>=0){
+    if(!b->initialized[local])R 0;
+    index=IR_MAX+1+local;
+  }
   K locals=kV(fw)[LOCALS];
-  DO(locals->n,if(callee==EVP(DI(locals,i)) && *kS(kK(DI(locals,i))[0])==sp("_f"))index=IR_MAX;)
+  if(index<0)DO(locals->n,if(callee==EVP(DI(locals,i)) && *kS(kK(DI(locals,i))[0])==sp("_f"))index=IR_MAX;)
   if(index<0)index=irGlobalIndex(b,fw,callee);
   if(index<0)R 0;
   K ac=kVC(args);if(!ac || ac->t!=-4)R 0;
@@ -634,6 +638,8 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   b->noStore--;
   if(argc>=IR_MAX || (index==IR_MAX && argc!=b->arity))R 0;
   if(index<IR_MAX)b->roles[index]|=2;
+  // Local values may come from calls; conservatively treat local bracket
+  // application like a named call for global-slot and recursion safety.
   b->hasCalls|=index==IR_MAX?1:2;
   R irEmit(b,IR_CALL,index*IR_MAX+argc);
 }
@@ -683,6 +689,34 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard){
   R irEmit(b,IR_GLOBAL,global);
 }
 
+// A single-index amendment is represented by a waiting wrapper
+// in the word list's literal entries. The index is evaluated BEFORE the
+// RHS (unlike ordinary dyads). Keep the index on the owning value stack.
+// More general paths and holes remain interpreted. Global destinations
+// use the same direct-name restriction as ordinary stores.
+Z I irIndexedStore(IRBuilder *b,K fw,V *w,I n,I depth,I verb,I rhs){
+  if(b->noStore || (UI)*w<=DT_SIZE)R 0;
+  K locals=kV(fw)[LOCALS],x=0;
+  DO(locals->n,if(*w==EVP(DI(locals,i))){x=*EVP(DI(locals,i));break;})
+  if(!x || x->t!=7 || x->n!=0)R 0;
+  K ac=kV(x)[CONJ],c=kVC(x);
+  if(!c || c->t!=-4 || c->n<2 || !*kW(x) || kW(x)[1] || !ac || ac->t!=7 || ac->n!=0)R 0;
+  I slot=irSlot(b,*kW(x));
+  if(slot<0){
+    I global=irGlobalIndex(b,fw,*kW(x));
+    if(global<0)R 0;
+    slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
+  }else if(!b->initialized[slot])R 0;
+  c=kVC(ac);if(!c || c->t!=-4)R 0;
+  I len=0;while(len<c->n && kW(ac)[len]){if(bk(kW(ac)[len]))R 0;len++;}
+  if(!len || len==c->n || len>IR_MAX)R 0;
+  b->noStore++;
+  I ok=irExpr(b,ac,kW(ac),len,depth+1,0);
+  b->noStore--;
+  R ok && irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+rhs,n-rhs,depth+1,0)
+    && irEmit(b,IR_INDEX_STORE,slot*DT_SIZE+verb);
+}
+
 // K evaluates expressions right to left, not with arithmetic precedence.
 // The right operand is pushed first, the left operand second.
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
@@ -702,7 +736,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(b->noStore)R 0;
     if(slot<0){
       I global=irGlobalIndex(b,fw,*w);
-      if(global<0)R 0;
+      if(global<0)R irIndexedStore(b,fw,w,n,depth,(I)(UI)offsetColon,2);
       slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
     }
     if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1,0)
@@ -715,7 +749,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(b->noStore)R 0;
     if(slot<0){
       I global=irGlobalIndex(b,fw,*w);
-      if(global<0)R 0;
+      if(global<0)R irIndexedStore(b,fw,w,n,depth,op,3);
       slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
     }else if(!b->initialized[slot])R 0;
     // The operation reads the slot after evaluating the RHS, just as
@@ -774,6 +808,7 @@ Z I irVerify(IRBuilder *b){
       CS(IR_ERROR_ENTER,state.scopes++)
       CS(IR_ERROR_EXIT,state.scopes--)
       CSR(IR_STORE,) CS(IR_MODIFY,need=1;state.stores--)
+      CS(IR_INDEX_STORE,need=2;delta=-1;state.stores--)
       CS(IR_POP,need=1;delta=-1)
       CS(IR_CALL,need=arg%IR_MAX;delta=1-need)
       CS(IR_RETURN,if(state.sp<1 || state.stores)R 0;continue;)
@@ -835,7 +870,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
      if(!slot || !*slot)R 0;
      I role=kI(kK(ir)[3])[i];
      if((role&1) && !irNumeric(*slot))R 0;
-     if((role&2) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
+     if((role&2) && !irNumeric(*slot) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
      globals[i]=kI(kK(ir)[3])[names->n]?0:slot)
   R 1;
 }
@@ -948,11 +983,13 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       I index=arg/IR_MAX,argc=arg%IR_MAX;
       K args=newK(0,argc);if(!args)goto cleanup;
       DO(argc,kK(args)[i]=stack[--sp])
-      K *slot=index==IR_MAX?&f:irRunGlobal(ir,f,globals,index);
+      K *slot=index==IR_MAX?&f:index>IR_MAX?frame[index-IR_MAX-1]:irRunGlobal(ir,f,globals,index);
       if(!slot || !*slot){cd(args);VLE;goto cleanup;}
       // Protect the live callee across a body that can rebind its name.
       K target=ci(*slot);
-      z=index==IR_MAX?irSelf(ir,target,args):irInvoke(target,args,0);
+      if(index==IR_MAX)z=irSelf(ir,target,args);
+      else if(irNumeric(target) && !encf && !encp)z=of(target,args);
+      else z=irInvoke(target,args,0);
       cd(target);cd(args);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
@@ -998,6 +1035,27 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       cd(b);stack[sp-1]=ci(*slot);assigning--;
       if(fer>0){z=stack[--sp];goto cleanup;}
       continue;
+    }
+    if(op==IR_INDEX_STORE){
+      I index=arg/DT_SIZE,verb=arg%DT_SIZE;
+      K *slot=index<IR_MAX?frame[index]:irRunGlobal(ir,f,globals,index-IR_MAX);
+      if(!slot || !*slot){VLE;goto cleanup;}
+      K rhs=stack[--sp],indices=newK(0,1);
+      if(!indices){cd(rhs);goto cleanup;}
+      kK(indices)[0]=stack[--sp];
+      // Same circular-reference and shared-list protections as ex2.
+      if(cirValRef(slot,rhs)){K copy=kclone(rhs);cd(rhs);rhs=copy;}
+      if(rhs && (rhs->t==0 || rhs->t==5) && rc(rhs)>1){K copy=kcopy(rhs);cd(rhs);rhs=copy;}
+      K c=0,code=0;
+      if(rhs && (c=Kv()) && (code=newK(-4,2))){
+        kV(c)[CODE]=code;kW(c)[0]=(V)(L)verb;kW(c)[1]=0;
+        // dot_tetradic_2 owns the COW decision; its result is borrowed.
+        K h=dot_tetradic_2(slot,indices,c,rhs);
+        if(h)z=of(h,indices);
+      }
+      cd(c);cd(rhs);cd(indices);assigning--;
+      if(!z || fer>0)goto cleanup;
+      stack[sp++]=z;z=0;continue;
     }
     if(op==IR_JUMP){pc=2*arg-2;continue;}
     if(op==IR_RETURN){z=stack[--sp];goto cleanup;}

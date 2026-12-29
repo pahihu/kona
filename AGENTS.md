@@ -122,7 +122,8 @@
   assignment/augmented assignment, statement sequencing, and late-bound
   global numeric reads plus direct-context global stores/augmented stores,
   named bracket calls, full-arity _f recursion, if/while/do control
-  statements and statement-boundary early return.
+  statements, statement-boundary early return, and bracket indexing plus
+  single-index local/direct-global replacement and augmented amendment.
   The instruction stream uses pairs of K integers; the first is a native
   dispatch-table index or an IR opcode, the second is a slot/index/target.
   Keep the existing 128-instruction, slot and compiler-depth limits.
@@ -133,8 +134,9 @@
 - Resolve globals in the function's defining context before execution,
   with no namespace creation or diagnostic side effects. Keep only the
   symbol names in the immutable program. Resolved slots are borrowed for
-  the current invocation only in call-free programs. A nonnumeric/missing global (even one in a
-  nonselected arm) declines preflight without changing evaluator state;
+  the current invocation only in call-free programs. A missing or
+  incompatible global (even one in a nonselected arm) declines preflight
+  without changing evaluator state;
   reparse rather than using a word cache with stale global entry pointers.
 - Global store operands share the local slot encoding with an IR_MAX
   offset. Read the slot after evaluating the RHS, preserve assignment
@@ -142,12 +144,16 @@
   Programs containing global writes currently reject qualified names,
   because replacing a namespace can invalidate other resolved slots.
   New/nil globals and nonnumeric values use the legacy evaluator.
-- CALL packs a target-name index (IR_MAX means self) and argument count.
+- CALL packs a target index and argument count: below IR_MAX a global
+  name, IR_MAX self, above IR_MAX a local frame slot (offset IR_MAX+1).
   Compile bracket arguments right to left; resolve the target only after
   argument evaluation. The parser marks the _f literal's temporary
   entry; never retain its function clone as an instruction constant.
-  Global role flags distinguish numeric data from callable brace
-  functions. In call-bearing programs re-resolve every global access,
+  Global role flags distinguish numeric data from bracket targets
+  (numeric values or brace functions). At runtime numeric targets use
+  native of(); other targets use the existing call bridge. Local bracket
+  targets are definitely initialized, and conservatively mark the program
+  call-bearing. In call-bearing programs re-resolve every global access,
   not just the call target; do not retain borrowed slots across calls.
 - Self-only recursion enters the same IR with a fresh heap activation
   (owning parameter/local slots and operand stack), not CACHE_TREE.
@@ -160,8 +166,8 @@
   preserves evaluator stack counters, holds the live target and active
   frame across arbitrary callees, and has a conservative 128 nested-call
   limit. Unsupported callee bodies may execute via the interpreter;
-  do not replay the caller. Local/computed targets, explicit projection
-  holes and juxtaposition syntax are still fallback cases.
+  do not replay the caller. Computed targets, explicit projection holes
+  and juxtaposition syntax are still fallback cases.
 - Control statements use backward JUMP (while) or DO_ENTER/DO_NEXT
   (do), with a private owning integer counter on the operand stack for
   each active counted loop. Evaluate the count once; negative/zero counts
@@ -182,10 +188,19 @@
   Error scopes preserve this behavior without replay; cancellation remains
   checked on each instruction. Keep missing/truncated control bodies and
   other unsupported constructs on the word path.
-- Next: vector indexing and indexed amendment (reuse native index/amend and
-  preserve COW); adverbs (reuse native iteration and valence semantics);
-  nested functions/closures (explicit lifetime/environment ownership,
-  no captured frame pointers in shared code).
+- INDEX_STORE packs a local/direct-global slot and native operator.
+  Evaluate the single nonempty bracket expression before the RHS, retain
+  both on the stack, then amend via dot_tetradic_2 with an owning one-item
+  path list. Preserve the native circular-reference, shared-list copy,
+  COW and post-amendment of() result rules; do not replace them with a
+  manual element store. The verifier consumes two operands and produces
+  one. The assignment scope starts after evaluating the index, just as
+  native index evaluation can fail before the RHS. More general indexed
+  paths, holes, and qualified writes remain on the word path.
+- Next: adverbs (reuse native iteration and valence semantics); extend
+  indexed paths and argument types where proven safe; nested functions/
+  closures (explicit lifetime/environment ownership, no captured frame
+  pointers in shared code).
 - For each stage extend testsIR with assertions that the function actually
   compiled and executes warm with CACHE_WD removed; a differential test
   alone could silently exercise fallback. Cover rebinding, errors,
