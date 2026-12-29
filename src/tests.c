@@ -1827,6 +1827,14 @@ Z I tests02()
   TC_("(10 12 15;10 14 19)","10+\\\'(2 3;4 5)")   // issue #376
   TC_("60 200","10*/\'(2 3;4 5)")                 // issue #376
   TC_("(10 20 60;10 40 200)","10*\\\'(2 3;4 5)")  // issue #376
+  // Native prefix application can join a callee's frame repeatedly.
+  // Bodies beginning with two verb words previously kept stale word
+  // addresses (the old heuristic only reparsed a leading noun).
+  TC_("2 1","g:{+/x};f:{(g x)};a:f 1 1 0;b:f 1 0;(a;b)")
+  TC_("-2 -1","g:{-+/x};f:{(g x)};a:f 1 1 0;b:f 1 0;(a;b)")
+  TC_("2 1 3","g:{+/x};f:{(g x)};a:f 1 1 0;b:f 1 0;c:f 1 1 1;(a;b;c)")
+  TC_("(\" a\";\" bc\";\" d e\";\" fg h\";\" ij kl\";\"mnopqr\")",
+      "nctb:{-+/&\\|\" \"=x};rj:{(nctb x)!x};rj'(\"a \";\"bc \";\"d e \";\"fg h \";\"ij kl \";\"mnopqr\")")
   TC_("(\"ab\";\"ba\")", "p:{[n]:[1=#n;,n;{x,\',/p[n _dv x]}\'n]}; perm:{,/p[x]}; perm \"ab\"") //issue #377
   TC(.[3 3#0;(1 2;0 1);{x;y};1], 3 3#0 0 0 1 1 0 1 1 0) // issue #378
   TC_( "(2 0;2 1)", "for:{[n;f]f\'!n}; {[i]for[i]{[j]i,j}}2" )                 //issue #388

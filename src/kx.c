@@ -1789,6 +1789,16 @@ Z I irParentCapture(K f){
   R a && (kI(kK(a->ir)[3])[kK(a->ir)[2]->n]&IR_WORD_CAPTURE);
 }
 
+// Native call linkage may replace a callee's frame with a joined
+// dictionary. A cached word list borrows addresses of the old entries;
+// even a body starting with two raw verbs (e.g. +/x) can read them on
+// its next invocation. Invalidate before dropping the old dictionary.
+// Immutable IR retains slot indices and checks the new layout on entry.
+Z void replaceCallTree(K f,K tree){
+  if(kV(f)[CACHE_TREE]!=tree)irInvalidateWords(f);
+  KSET(kV(f)[CACHE_TREE],tree);
+}
+
 // Common dyadic target/left preparation, in the same order as ex2.
 // Neither this helper nor bytecode borrows a pointer into a joined tree.
 Z void dyadicContext(K value){
@@ -1796,10 +1806,10 @@ Z void dyadicContext(K value){
     VCHK(value);
     if(prnt && kV(prnt)[CACHE_TREE] && irParentWords(prnt) && !kK(value)[LOCALS]->n){
       if(kK(prnt)[CACHE_TREE]->n){
-        KSET(kV(value)[CACHE_TREE],Djoin(kV(value)[PARAMS],kV(prnt)[CACHE_TREE]));
+        replaceCallTree(value,Djoin(kV(value)[PARAMS],kV(prnt)[CACHE_TREE]));
         fsf=1;
       }else if(kV(prnt)[CONJ]){
-        KSET(kV(value)[CACHE_TREE],Djoin(kV(value)[PARAMS],kV(prnt)[CACHE_TREE]));
+        replaceCallTree(value,Djoin(kV(value)[PARAMS],kV(prnt)[CACHE_TREE]));
       }
     }
     KSET(prnt,ci(value))
@@ -1856,11 +1866,11 @@ Z K braceBreakContext(K z){
   if(prnt && z && z->t==7){
     if(kV(prnt)[PARAMS] && !kK(prnt)[PARAMS]->n && kV(z)[LOCALS] && !kK(z)[LOCALS]->n
        && kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n){
-      KSET(kV(z)[CACHE_TREE],kclone(kK(prnt)[CACHE_TREE]));
+      replaceCallTree(z,kclone(kK(prnt)[CACHE_TREE]));
       KSET(prnt,ci(z));
     }else if(kV(prnt)[LOCALS] && kK(prnt)[LOCALS]->n && kV(z)[PARAMS] && kK(z)[PARAMS]->n){
-      if(kV(prnt)[CACHE_TREE]){KSET(kV(z)[CACHE_TREE],Djoin(kV(z)[PARAMS],kV(prnt)[CACHE_TREE]));}
-      else KSET(kV(z)[CACHE_TREE],kclone(kV(z)[PARAMS]));
+      if(kV(prnt)[CACHE_TREE]){replaceCallTree(z,Djoin(kV(z)[PARAMS],kV(prnt)[CACHE_TREE]));}
+      else replaceCallTree(z,kclone(kV(z)[PARAMS]));
     }
   }
   R z;
@@ -3106,18 +3116,18 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
         if(kK(prnt)[LOCALS]->n){
           if(RDK(kV(t3)[CACHE_WD]) && !kV(t3)[CACHE_TREE]){kK(t3)[CACHE_TREE]=kK(prnt)[CACHE_TREE]; ci(kK(t3)[CACHE_TREE]);}
           else if(kK(t3)[PARAMS]->n || grnt){
-            KSET(kV(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
+            replaceCallTree(t3,Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
             } }
         else{
           if(irParentCapture(prnt) && kV(prnt)[CACHE_TREE] && kK(prnt)[CACHE_TREE]->n) {
-            KSET(kV(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
+            replaceCallTree(t3,Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
             } } }
       else{
         if(kV(prnt)[CACHE_TREE] && 1==kK(prnt)[CACHE_TREE]->n && !irParentWords(prnt) && !kV(t3)[CACHE_TREE]){
 	  kV(t3)[CACHE_TREE]=Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]);
           }
         else if(kV(t3)[PARAMS] && kK(t3)[PARAMS]->n && kV(prnt)[CACHE_TREE] && kK(prnt)[CACHE_TREE]->n==1){
-          KSET(kV(t3)[CACHE_TREE],Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
+          replaceCallTree(t3,Djoin(kV(t3)[PARAMS],kV(prnt)[CACHE_TREE]));
           } }
       if(grnt)cd(prnt); else grnt=prnt; // XXX
     }
