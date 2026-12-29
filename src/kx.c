@@ -474,8 +474,8 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_MAX=128, IR_CHAIN_MAX=6};
-enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_COMPOSE_LONG=-45, IR_COMPOSE_WORD=-46, IR_NATIVE_STAGED=-47, IR_MAX=128, IR_CHAIN_MAX=6};
+enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32,IR_LIVE_WRITES=64};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -566,7 +566,7 @@ Z I irChainDecode(I code,V *w){
 
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
-Z I irTopValue(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
+Z I irValueExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 
 // The native control evaluator calls ex1 for each condition/arm.
 // Its single-word terminal and separator transitions also apply inside
@@ -574,7 +574,7 @@ Z I irTopValue(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 Z I irControlExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   I word=b->top && n==1,guard=word && bk(w[n]);
   if(guard && !irEmit(b,IR_ERROR_ENTER,0))R 0;
-  if(!irTopValue(b,fw,w,n,depth,allowReturn))R 0;
+  if(!irValueExpr(b,fw,w,n,depth,allowReturn))R 0;
   if(word && !irEmit(b,IR_TOP_WORD,guard!=0))R 0;
   R !guard || irEmit(b,IR_ERROR_EXIT,0);
 }
@@ -700,7 +700,7 @@ Z I irArguments(IRBuilder *b,K args,I depth,I holes,I *argc){
     I start=end;while(start>0 && !bk(kW(args)[start-1]))start--;
     if(start==end){if(!irEmit(b,holes?IR_HOLE:IR_NIL,0))R 0;}
     else {
-      if(!irTopValue(b,args,kW(args)+start,end-start,depth+1,0))R 0;
+      if(!irValueExpr(b,args,kW(args)+start,end-start,depth+1,0))R 0;
       if(b->top && end-start==1 && !irEmit(b,IR_TOP_WORD,end!=n))R 0;
     }
     (*argc)++;
@@ -802,57 +802,80 @@ Z I irTopLiteral(IRBuilder *b,K entry){
 
 // A materialized word evaluated by ex_, before any single-word
 // terminal/separator context transition. A raw verb is not a noun.
-Z I irTopRaw(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard){
+// Brace bodies can load their initialized frame or late-bound global;
+// only a one-shot entry may borrow a raw parser-owned brace literal.
+Z I irRawValue(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard){
   if((UI)word<=DT_SIZE || depth>=IR_MAX)R 0;
+  I slot=irSlot(b,word);
+  if(slot>=0)R b->initialized[slot] && irEmit(b,IR_TARGET_LOAD,slot);
   I index=irGlobalIndex(b,fw,word);
   if(index>=0){b->roles[index]|=16;R irEmit(b,IR_GLOBAL,index);}
   K locals=kV(fw)[LOCALS];
   DO(locals->n,if(word==EVP(DI(locals,i))){
     K x=EV(DI(locals,i));
-    if(x && xt==7 && xn==3)R irTopLiteral(b,DI(locals,i));
+    if(x && xt==7 && xn==3)R b->top && irTopLiteral(b,DI(locals,i));
     break;
   })
   R irOperand(b,fw,word,depth,allowReturn,guard);
 }
 
-// A verb-ending ex1 piece is a native type-7 word function. Pack up
-// to six raw word indices, using 255 for an evaluated noun. Nouns are
-// evaluated right to left; raw verb/adverb words are not evaluated.
+// A verb-ending ex1 piece is a native type-7 word function. Short
+// pieces keep their packed dispatch indices. Longer pieces have verified
+// inline word records (never K objects or parser pointers in bytecode).
+// 255 denotes an evaluated noun, not a native dispatch index.
 #define IR_COMPOSE_NOUN 255
+Z I irComposeWord(UI word){
+  if(word==IR_COMPOSE_NOUN)R 1;
+  V w=(V)word;
+  R w!=offsetColon && (adverbClass(w) ||
+     (word>=DT_VERB_OFFSET && word<DT_SPECIAL_VERB_OFFSET));
+}
 Z I irComposeCode(I code,V *words,I *nouns){
   I start=irChainDecode(code,words);
   if(start<0 || start>=IR_CHAIN_MAX-1)R -1;
   *nouns=0;
   for(I i=start;i<IR_CHAIN_MAX;i++){
     UI word=(UI)words[i];
-    if(word==IR_COMPOSE_NOUN){(*nouns)++;continue;}
-    if(words[i]==offsetColon || (!adverbClass(words[i]) &&
-       (word<DT_VERB_OFFSET || word>=DT_SPECIAL_VERB_OFFSET)))R -1;
+    if(!irComposeWord(word))R -1;
+    if(word==IR_COMPOSE_NOUN)(*nouns)++;
   }
   if((UI)words[IR_CHAIN_MAX-1]==IR_COMPOSE_NOUN)R -1;
   R start;
 }
+Z I irComposeLong(I *code,I available,I n,I *nouns){
+  if(n<=IR_CHAIN_MAX || n>=IR_MAX || available<n)R 0;
+  *nouns=0;
+  DO(n,I word=code[2*i+1];
+    if(code[2*i]!=IR_COMPOSE_WORD || word<=0 || word>IR_COMPOSE_NOUN ||
+       !irComposeWord((UI)word))R 0;
+    if(word==IR_COMPOSE_NOUN)(*nouns)++;
+  )
+  R code[2*n-1]!=IR_COMPOSE_NOUN;
+}
 Z I irCompose(IRBuilder *b,K fw,V *w,I n,I depth){
-  V words[IR_CHAIN_MAX+1];I nouns=0;
-  if(n<2 || n>IR_CHAIN_MAX || adverbClass(*w) || !VA(w[n-1]))R 0;
+  V words[IR_MAX];
+  if(n<2 || n>=IR_MAX || adverbClass(*w) || !VA(w[n-1]))R 0;
   DO(n,if((UI)w[i]>DT_SIZE)words[i]=(V)(L)IR_COMPOSE_NOUN;
-    else {if(!VA(w[i]) || w[i]==offsetColon)R 0;words[i]=w[i];})
-  I code=irChainEncode(words,n);
-  if(!code || irComposeCode(code,words,&nouns)<0)R 0;
+    else {if(!VA(w[i]) || (UI)w[i]>=IR_COMPOSE_NOUN || !irComposeWord((UI)w[i]))R 0;words[i]=w[i];})
+  I code=n<=IR_CHAIN_MAX?irChainEncode(words,n):0;
+  if(n<=IR_CHAIN_MAX && !code)R 0;
+  b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
   for(I i=n-1;i>=0;i--){
-    if((UI)w[i]>DT_SIZE){if(!irTopRaw(b,fw,w[i],depth+1,0,0))R 0;}
+    if((UI)w[i]>DT_SIZE){if(!irRawValue(b,fw,w[i],depth+1,0,0))R 0;}
     else {
       if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
       if(verbsChar(w[i])=='_')b->underscores++;
     }
   }
-  b->general=1;
-  R irEmit(b,IR_COMPOSE,code);
+  if(code)R irEmit(b,IR_COMPOSE,code);
+  if(!irEmit(b,IR_COMPOSE_LONG,n))R 0;
+  DO(n,if(!irEmit(b,IR_COMPOSE_WORD,(I)(UI)words[i]))R 0;)
+  R 1;
 }
 
 // Only ex1 constructs verb-ending compositions. Do not treat raw
 // verb pieces in an ex2 operand as an ordinary primitive value.
-Z I irTopValue(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
+Z I irValueExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(b->top && n>=1 && depth<IR_MAX){
     if(n==1 && (UI)*w<=DT_SIZE){
       I op=(I)(UI)*w;
@@ -861,12 +884,16 @@ Z I irTopValue(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
       b->general=1;R irEmit(b,IR_VERB,op);
     }
     if(n==1 && (UI)*w>DT_SIZE)
-      R irTopRaw(b,fw,*w,depth,allowReturn,bk(w[n]));
-    if(n>1 && VA(w[n-1])){
-      // Assignment has its own ex1 RHS; do not capture its destination.
-      I colon=0;DO(n,if(w[i]==offsetColon)colon=1)
-      if(!colon)R irCompose(b,fw,w,n,depth);
-    }
+      R irRawValue(b,fw,*w,depth,allowReturn,bk(w[n]));
+  }
+  if(n>1 && n<IR_MAX && depth<IR_MAX && VA(w[n-1])){
+    // Assignment has its own ex1 RHS; do not capture its destination.
+    I colon=0,derived=1;DO(n,if(w[i]==offsetColon)colon=1)
+    for(I i=1;i<n;i++)if(!adverbClass(w[i]))derived=0;
+    // Keep the existing brace-body specialization for short derived
+    // targets (including independent/capturing raw literal templates).
+    if(!colon && (b->top || !derived || n>IR_CHAIN_MAX))
+      R irCompose(b,fw,w,n,depth);
   }
   R irExpr(b,fw,w,n,depth,allowReturn);
 }
@@ -1086,9 +1113,9 @@ Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
 
 Z I irStagedLeftOp(I op){
   R op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST
-    || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE
+    || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE || op==IR_NATIVE_STAGED
     || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
-    || op==IR_LITERAL_CALLABLE || op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_ADVERB1 || op==IR_ADVERB2
+    || op==IR_LITERAL_CALLABLE || op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD || op==IR_ADVERB1 || op==IR_ADVERB2
     || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN
     || op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_JZ || op==IR_JUMP || op==IR_TOP_WORD;
 }
@@ -1160,7 +1187,7 @@ Z I irIndexedStore(IRBuilder *b,K fw,V *w,I n,I depth,I verb,I rhs){
   // empty path on a vector is whole-value amendment.
   if(!irEmit(b,argc?IR_PATH:IR_EMPTY_PATH,argc?argc:slot) || !irEmit(b,IR_BEGIN_STORE,0))R 0;
   if(DT[verb].arity!=1){
-    if(!irTopValue(b,fw,w+rhs,n-rhs,depth+1,0))R 0;
+    if(!irValueExpr(b,fw,w+rhs,n-rhs,depth+1,0))R 0;
     if(b->top && n==rhs+1 && !irEmit(b,IR_TOP_WORD,bk(w[n])!=0))R 0;
   }
   R irEmit(b,IR_AMEND,slot*DT_SIZE+verb);
@@ -1169,19 +1196,19 @@ Z I irIndexedStore(IRBuilder *b,K fw,V *w,I n,I depth,I verb,I rhs){
 // The right operand of ex2, unlike a raw left word, performs the
 // native single-word terminal/separator transition. Do this before
 // evaluating the left operand, not during a reconstructed ex2 call.
-Z I irTopRight(IRBuilder *b,K fw,V *w,I n,I depth){
+Z I irNativeRight(IRBuilder *b,K fw,V *w,I n,I depth){
   if(n!=1)R irExpr(b,fw,w,n,depth,0);
-  R irTopRaw(b,fw,*w,depth,0,bk(w[n])!=0) && irEmit(b,IR_TOP_WORD,bk(w[n])!=0);
+  R irRawValue(b,fw,*w,depth,0,bk(w[n])!=0) && irEmit(b,IR_TOP_WORD,bk(w[n])!=0);
 }
-Z I irTopNative(IRBuilder *b,K fw,V *w,I n,I depth,I arity){
+Z I irNativeExpr(IRBuilder *b,K fw,V *w,I n,I depth,I arity){
   V verb=w[arity-1];
   b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
   if(verbsChar(verb)=='_')b->underscores++;
-  if(!irTopRight(b,fw,w+arity,n-arity,depth+1))R 0;
-  if(arity==2 && !irTopRaw(b,fw,*w,depth+1,0,0))R 0;
-  R irEmit(b,IR_NATIVE,(I)(UI)verb);
+  if(!irNativeRight(b,fw,w+arity,n-arity,depth+1))R 0;
+  if(arity==2 && !irRawValue(b,fw,*w,depth+1,0,0))R 0;
+  R irEmit(b,IR_NATIVE_STAGED,(I)(UI)verb);
 }
-// Preserve the fast array path unless a direct word can be callable.
+// Preserve the top-level fast array path unless a direct word can be callable.
 Z I irTopCallableWord(IRBuilder *b,K fw,V word){
   if((UI)word<=DT_SIZE)R 0;
   I index=irGlobalIndex(b,fw,word);
@@ -1191,6 +1218,21 @@ Z I irTopCallableWord(IRBuilder *b,K fw,V word){
   }
   K locals=kV(fw)[LOCALS];
   DO(locals->n,if(word==EVP(DI(locals,i))){K x=EV(DI(locals,i));R x && xt==7 && xn==3;})
+  R 0;
+}
+
+// These structural verbs accept callable values as data. For an
+// argument that can materialize a callable, stage the context, then
+// use the direct native kernel for ordinary data or dv_ex for callables.
+Z I irCallableDataVerb(IRBuilder *b,V word,I arity){
+  C c=verbsChar(word);
+  R c && stringHasChar(arity==1?"#,@":b->top?",#~":",#",c);
+}
+Z I irMaybeCallableWord(IRBuilder *b,K fw,V word){
+  if((UI)word<=DT_SIZE)R 0;
+  if(irSlot(b,word)>=0 || irGlobalIndex(b,fw,word)>=0)R 1;
+  K locals=kV(fw)[LOCALS];
+  DO(locals->n,if(word==EVP(DI(locals,i))){K x=EV(DI(locals,i));R x && xt==7;})
   R 0;
 }
 
@@ -1245,7 +1287,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     // terminal/separator behavior. Restrict new capture values to direct
     // local assignments; nested argument/return contexts remain on words.
     if(!(depth==0 && slot<IR_MAX && n==3 && irCaptureOperand(b,fw,w[2],bk(w[n])))
-       && !irTopValue(b,fw,w+2,n-2,depth+1,0))R 0;
+       && !irValueExpr(b,fw,w+2,n-2,depth+1,0))R 0;
     if(b->top && n==3 && !irEmit(b,IR_TOP_WORD,bk(w[n])!=0))R 0;
     if(!irEmit(b,IR_STORE,slot))R 0;
     if(slot<IR_MAX)b->initialized[slot]=1;
@@ -1268,7 +1310,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
     if(!irEmit(b,IR_PATH,0) || !irEmit(b,IR_BEGIN_STORE,0))R 0;
     if(arity==2){
-      if(!irTopValue(b,fw,w+3,n-3,depth+1,0))R 0;
+      if(!irValueExpr(b,fw,w+3,n-3,depth+1,0))R 0;
       if(b->top && n==4 && !irEmit(b,IR_TOP_WORD,bk(w[n])!=0))R 0;
     }
     if(verbsChar(w[1])=='_')b->underscores++;
@@ -1298,13 +1340,16 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(n==4 && irGlobalIndex(b,fw,w[1])>=0 && irDirectCandidate(b,fw,w[0]) && irDirectCandidate(b,fw,w[3]))R irCallableAdverb(b,fw,w,n,2);
     R irInfix(b,fw,w,n,depth);
   }
-  if(b->top && irOrdinary(*w,1) && (!irArrayVerb(*w,1) ||
-       (n==2 && irTopCallableWord(b,fw,w[1]))))
-    R irTopNative(b,fw,w,n,depth,1);
-  if(b->top && n>=3 && irOrdinary(w[1],2) && (UI)*w>DT_SIZE &&
-       (!irArrayVerb(w[1],2) || irTopCallableWord(b,fw,*w) ||
-        (n==3 && irTopCallableWord(b,fw,w[2]))))
-    R irTopNative(b,fw,w,n,depth,2);
+  if(irOrdinary(*w,1) && (!irArrayVerb(*w,1) ||
+       (irCallableDataVerb(b,*w,1) && (n>2 || irMaybeCallableWord(b,fw,w[1]))) ||
+       (b->top && n==2 && irTopCallableWord(b,fw,w[1]))))
+    R irNativeExpr(b,fw,w,n,depth,1);
+  if(n>=3 && irOrdinary(w[1],2) && (UI)*w>DT_SIZE &&
+       (!irArrayVerb(w[1],2) ||
+        (irCallableDataVerb(b,w[1],2) && (n>3 || irMaybeCallableWord(b,fw,*w) || irMaybeCallableWord(b,fw,w[2]))) ||
+        (b->top && (irTopCallableWord(b,fw,*w) ||
+         (n==3 && irTopCallableWord(b,fw,w[2]))))))
+    R irNativeExpr(b,fw,w,n,depth,2);
   if(irArrayVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
   if(n>=3 && irArrayVerb(w[1],2))
@@ -1337,7 +1382,7 @@ Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(guard && !irEmit(b,IR_ERROR_ENTER,0))R 0;
     if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
     else if(!(depth==0 && end-start==1 && irCaptureOperand(b,fw,w[start],end!=n))
-            && !irTopValue(b,fw,w+start,end-start,depth,allowReturn))R 0;
+            && !irValueExpr(b,fw,w+start,end-start,depth,allowReturn))R 0;
     if(word && !irEmit(b,IR_TOP_WORD,end!=n))R 0;
     if(guard && !irEmit(b,IR_ERROR_EXIT,0))R 0;
     if(!b->reachable || end==n)R 1;
@@ -1368,7 +1413,7 @@ Z I irVerify(IRBuilder *b){
   DO(IR_MAX+1,states[i].sp=-1)
   if(!irReach(0,initial,b->n,states,queue,&end))R 0;
   for(I i=0;i<end;i++){
-    I pc=queue[i],need=0,delta=0;
+    I pc=queue[i],need=0,delta=0,next=pc+1;
     IRState state=states[pc];
     if(pc==b->n){if(state.sp!=1 || state.stores || state.scopes || state.prepared)R 0;continue;}
     I op=b->code[2*pc],arg=b->code[2*pc+1];
@@ -1378,7 +1423,9 @@ Z I irVerify(IRBuilder *b){
     SW(op){
       CSR(IR_LOAD,) CSR(IR_TARGET_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
       CSR(IR_CAPTURE_BREAK,) CSR(IR_CAPTURE,) CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
-      CS(IR_COMPOSE,{V w[IR_CHAIN_MAX+1];if(!b->top || irComposeCode(arg,w,&need)<0)R 0;delta=1-need;})
+      CS(IR_COMPOSE,{V w[IR_CHAIN_MAX+1];if(irComposeCode(arg,w,&need)<0)R 0;delta=1-need;})
+      CS(IR_COMPOSE_LONG,if(!irComposeLong(b->code+2*(pc+1),b->n-pc-1,arg,&need))R 0;delta=1-need;next+=arg)
+      CS(IR_COMPOSE_WORD,R 0)
       CS(IR_TOP_LITERAL,if(!b->top || arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
       CS(IR_VERB,if(arg<DT_VERB_OFFSET || arg>=DT_SPECIAL_VERB_OFFSET)R 0;delta=1)
       CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
@@ -1390,7 +1437,7 @@ Z I irVerify(IRBuilder *b){
       CSR(IR_STORE,) CS(IR_MODIFY,need=1;state.stores--)
       CS(IR_AMEND,need=DT[arg%DT_SIZE].arity==1?1:2;delta=1-need;state.stores--)
       CS(IR_EMPTY_PATH,if(arg<0 || arg>=2*IR_MAX)R 0;delta=1)
-      CS(IR_NATIVE,if(!irOrdinary((V)(L)arg,1) && !irOrdinary((V)(L)arg,2))R 0;need=DT[arg].arity;delta=1-need)
+      CSR(IR_NATIVE_STAGED,) CS(IR_NATIVE,if(!irOrdinary((V)(L)arg,1) && !irOrdinary((V)(L)arg,2))R 0;need=DT[arg].arity;delta=1-need)
       CS(IR_DERIVE,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);if(start<1 || start>=IR_CHAIN_MAX)R 0;
         for(I j=start;j<IR_CHAIN_MAX;j++)if(!adverbClass(w[j]))R 0;need=1;})
       CSR(IR_ADVERB1,) CS(IR_ADVERB2,
@@ -1431,7 +1478,7 @@ Z I irVerify(IRBuilder *b){
     }
     if(state.sp<need || (protected && state.sp-need<protected))R 0;
     state.sp+=delta;
-    if(!irReach(pc+1,state,b->n,states,queue,&end))R 0;
+    if(!irReach(next,state,b->n,states,queue,&end))R 0;
   }
   R 1;
 }
@@ -1532,7 +1579,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
          op==IR_PATH || op==IR_EMPTY_PATH || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
          op==IR_JZ || op==IR_JUMP || op==IR_DO_ENTER || op==IR_DO_NEXT ||
          op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE ||
-         op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_NATIVE ||
+         op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD || op==IR_NATIVE || op==IR_NATIVE_STAGED ||
          op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_PREFIX ||
          op==IR_INFIX || op==IR_PREP_INFIX || op==IR_FINISH_INFIX)continue;
       if(op==IR_STORE){if(arg<IR_MAX)R 0;continue;}
@@ -1571,22 +1618,23 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
       R 0;
     }
   }
-  // Function programs retain their previous qualified-write restriction.
-  // At top level compare actual parser-resolved ancestor slots, not the
+  // Compare actual parser-resolved ancestor slots, not the
   // spelling of relative, absolute or attribute paths. Sibling and
   // independent bindings are safe even with calls. Reject a source entry
   // that explicitly accesses and overwrites overlapping paths; runtime
   // accesses always resolve the live namespace again after calls.
+  I liveWrites=0;
   if(b->globalStore){
     I qualified=0;
     DO(b->ng,if(strchr(b->globals[i],'.'))qualified=1)
     if(qualified){
-      if(!top)R 0;
+      liveWrites=1;b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
       for(I i=0;i<b->n;i++){
         I op=b->code[2*i],slot=b->code[2*i+1];
         if(op==IR_AMEND || op==IR_MODIFY)slot/=DT_SIZE;
         else if(op!=IR_STORE)continue;
-        if(slot<IR_MAX || slot>=IR_MAX+b->ng)R 0;
+        if(slot<IR_MAX)continue;
+        if(slot>=IR_MAX+b->ng)R 0;
         S name=b->globals[slot-IR_MAX];
         K *dest=irGlobalSlot(b->context,name);
         if(!dest || dest==&KTREE)R 0;
@@ -1602,7 +1650,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
     }
   }
   if(top)b->hasCalls|=IR_DYNAMIC_CALL;
-  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasChain && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0);
+  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasChain && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0) | (liveWrites?IR_LIVE_WRITES:0);
   R 1;
 }
 
@@ -1655,7 +1703,7 @@ Z I irBindingsReady(IRProgram *p,K f,K **globals){
      }
      if((role&8) && (*slot)->t!=6 && !irNumeric(*slot))R 0;
      if((role&1) && !irNumeric(*slot) && (!(p->flags&IR_GENERAL) || (*slot)->t==7))R 0;
-     if((role&2) && ((*slot)->t==7 && ((*slot)->n<1 || (*slot)->n>3)))R 0;
+     if((role&(2|16)) && ((*slot)->t==7 && ((*slot)->n<1 || (*slot)->n>3)))R 0;
      if((role&4) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
      globals[i]=(p->flags&IR_CALL_MASK)?0:slot)
   R 1;
@@ -1899,7 +1947,7 @@ Z K *irRunGlobal(IRProgram *p,K f,K **globals,I index){
 // entry for that operation, not the namespace dictionary (which would
 // change its copy-on-write semantics). Resolve again at every later use.
 Z K *irAmendGlobal(IRProgram *p,K f,K **globals,I index,K *owner){
-  if(!(p->flags&IR_TOP_DATA))R irRunGlobal(p,f,globals,index);
+  if(!(p->flags&IR_CALL_MASK))R irRunGlobal(p,f,globals,index);
   K entry=0;K *slot=irGlobalPath(kV(f)[CONTeXT],p->names[index],0,0,&entry);
   if(slot && entry)*owner=ci(entry);
   R slot;
@@ -2000,22 +2048,30 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }
-    if(op==IR_COMPOSE){
-      V words[IR_CHAIN_MAX+1];I nouns=0,start=irComposeCode(arg,words,&nouns);
-      I n=IR_CHAIN_MAX-start,base=sp-nouns,next=base;
+    if(op==IR_COMPOSE || op==IR_COMPOSE_LONG){
+      V words[IR_CHAIN_MAX+1];I nouns=0,start=0,n=arg;
+      I *payload=p->code+pc+2;
+      if(op==IR_COMPOSE){start=irComposeCode(arg,words,&nouns);n=IR_CHAIN_MAX-start;}
+      else {DO(n,if(payload[2*i+1]==IR_COMPOSE_NOUN)nouns++);pc+=2*n;}
+      I base=sp-nouns,next=base;
       K verb=Kv(),code=newK(-4,n+1);
       if(!verb || !code){cd(verb);cd(code);goto cleanup;}
       kV(verb)[CODE]=code;kW(verb)[n]=0;
+      K locals=kV(verb)[LOCALS];
+      if(nouns){
+        locals=newK(5,nouns);if(!locals){cd(verb);goto cleanup;}
+        memset(kK(locals),0,nouns*sizeof(K));
+        KSET(kV(verb)[LOCALS],locals);
+      }
       for(I j=n-1;j>=0;j--){
-        V word=words[start+j];
+        V word=op==IR_COMPOSE?words[start+j]:(V)(L)payload[2*j+1];
         if((UI)word==IR_COMPOSE_NOUN){
           K entry=newK(0,3);
           if(!entry){cd(verb);goto cleanup;}
           kK(entry)[0]=Ks(LS);kK(entry)[1]=ci(stack[next++]);kK(entry)[2]=_n();
-          if(!kK(entry)[0] || !kap((K*)kV(verb)+LOCALS,&entry)){
-            cd(entry);cd(verb);goto cleanup;
-          }
-          word=EVP(entry);cd(entry);
+          if(!kK(entry)[0]){cd(entry);cd(verb);goto cleanup;}
+          kK(locals)[next-base-1]=entry;
+          word=EVP(entry);
         }
         kW(verb)[j]=word;
       }
@@ -2054,12 +2110,19 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       K path=emptyAmendPath(*slot);if(!path)goto cleanup;
       stack[sp++]=path;continue;
     }
-    if(op==IR_NATIVE){
+    if(op==IR_NATIVE || op==IR_NATIVE_STAGED){
       V verb=(V)(L)arg;I arity=DT[arg].arity;
       a=arity==2?stack[--sp]:0;b=stack[--sp];
       V words[4]={&a,verb,&b,0};
       I oldstk=stk,oldstk1=stk1;
-      if(topData){
+      if(op==IR_NATIVE_STAGED && irArrayVerb(verb,arity) && b && b->t!=7 && (!a || a->t!=7)){
+        // Same native fast path as a positive opcode. Context staging
+        // is a no-op on materialized data; no temporary argument list.
+        if(arity==2){
+          fnc=DT[arg].text;if(fnci<127)fncp[fnci++]=verb;
+          z=((K(*)(K,K))DT[arg].func)(a,b);
+        }else z=((K(*)(K))DT[arg].func)(b);
+      }else if(op==IR_NATIVE_STAGED){
         if(arity==2)dyadicContext(a);
         // Match ex2's special dot application of a derived each.
         if(verb==offsetDot && a && a->t==7 && a->n==1 &&
@@ -2167,7 +2230,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       K *slot=arg<IR_MAX?frame[arg]:irRunGlobal(p,f,globals,arg-IR_MAX);
       if(!slot || !*slot){VLE;goto cleanup;}
       a=stack[sp-1];
-      if(topData && !irNumeric(a) && a->t!=6){
+      if((topData || ((p->flags&IR_LIVE_WRITES) && arg>=IR_MAX)) && !irNumeric(a) && a->t!=6){
         K owner=0,path=newK(0,0);if(!path)goto cleanup;
         if(arg>=IR_MAX)slot=irAmendGlobal(p,f,globals,arg-IR_MAX,&owner);
         if(!slot || !*slot){cd(path);cd(owner);VLE;goto cleanup;}
@@ -2193,7 +2256,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       // A sequence can change the type of its destination after entry.
       // Do not restart the statement: use the native empty-path amend
       // with the already evaluated RHS. Numeric loops retain the fast path.
-      if(topData && (!irNumeric(*slot) || !irNumeric(stack[sp-1]))){
+      if((topData || ((p->flags&IR_LIVE_WRITES) && index>=IR_MAX)) && (!irNumeric(*slot) || !irNumeric(stack[sp-1]))){
         K owner=0,path=newK(0,0);if(!path)goto cleanup;
         if(index>=IR_MAX)slot=irAmendGlobal(p,f,globals,index-IR_MAX,&owner);
         if(!slot || !*slot){cd(path);cd(owner);VLE;goto cleanup;}

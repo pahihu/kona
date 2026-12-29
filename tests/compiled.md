@@ -757,3 +757,35 @@ execution. Remaining gaps include longer compositions, arbitrary
 callable operands of fast paths, explicit overlapping writes, qualified
 function-body writes and special/system forms. No top-level cache or
 new array kernel has been introduced.
+
+
+## Reusable qualified writes, longer compositions and staged operands
+
+Noncaptured brace-body programs can now store and amend independent
+qualified paths, including dictionary entries, attributes and indexed
+data. They retain interned names, not parser addresses. Qualified stores
+force live binding resolution, even after nested calls; global native
+amendment retains its chosen entry only for the operation. Explicit
+overlapping paths and callable-valued destinations at entry remain
+conservative. DEBUG tests remove CACHE_WD before warm calls, check
+program identity and clone an existing compiled function. A compiled-only
+test exercises replacement of the destination namespace during a RHS
+(the old evaluator can dereference a stale parser word), and another
+checks a missing destination stops after the RHS without replay.
+
+Verb-ending compositions now work inside ordinary reusable brace bodies
+as well as one-shot entries. Beyond six words, IR_COMPOSE_LONG uses
+verified inline word records within the existing instruction budget.
+The verifier counts noun operands and skips the inline payload; a
+payload word is not an executable opcode. Nouns are evaluated right to
+left and the native descriptor allocates its owning LOCALS once. Test
+conditional construction, escape from a function, warm reuse, and
+over-budget fallback.
+
+IR_NATIVE_STAGED extends the existing native ex2 bridge to ordinary
+brace bodies. It stages the terminal RHS context before evaluating the
+left word, including for callable-valued arguments of count, type,
+enlist, join and take. Data-only operands continue to use the native
+array kernels directly with no argument-list construction. No top-level
+cache, replacement array kernel or general closure engine is introduced.
+Captured-layout restrictions and unsupported raw/system forms remain.

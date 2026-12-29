@@ -689,24 +689,34 @@ when their semantics and context are identical to the general application.
   relative and absolute aliases, attributes, and native calls. Check
   explicit ancestor/descendant overlap using parser-resolved slot identity,
   not textual prefixes. Overlapping explicit source paths remain on words;
-  cached function programs continue to reject qualified writes.
-  Re-resolve every top-level binding by symbol at use. If a call replaces
+  independent qualified writes are eligible in reusable noncaptured
+  brace bodies (IR_LIVE_WRITES). Such programs retain names only and
+  re-resolve bindings after calls, including native global amendments.
+  Re-resolve every top-level and dynamic function binding by symbol at use. If a call replaces
   a destination namespace, use its current live entry after the RHS;
   a missing entry fails without replay or dereferencing the old parser
   pointer. For a native amendment, retain the selected entry for the
   duration of that operation only (not its containing namespace).
-- IR_COMPOSE implements verb-ending ex1 pieces of up to six words with
+- IR_COMPOSE implements short verb-ending ex1 pieces with
   native type-7 descriptors. Encode raw dispatch indices and a sentinel
   for each evaluated noun, evaluate nouns right to left, and retain them
   in owned local entries in native order. Do not treat raw verb words in
-  arbitrary ex2 operands as evaluated functions. Preserve the existing
-  interpreter for longer pieces and special/system forms.
-- Unbracketed ordinary native verbs use IR_NATIVE with ex2 staging at
-  top level: perform the single-word RHS context transition before
+  arbitrary ex2 operands as evaluated functions. IR_COMPOSE_LONG uses
+  inline IR_COMPOSE_WORD payloads beyond six words, bounded by IR_MAX.
+  Verify each raw index, count nouns, skip payload on fallthrough and
+  reject branch entry into it. Allocate the descriptor LOCALS once.
+  Reusable ordinary brace bodies can compose initialized slots and
+  globals, keeping short derived/literal templates on their existing
+  path. Special/system forms and unhandled raw literals stay on words.
+- Unbracketed ordinary native verbs use IR_NATIVE_STAGED with ex2
+  staging at top level and in ordinary reusable bodies: perform the single-word RHS context transition before
   evaluation of the left word, then native dyadic context and dv_ex
   (including the existing dot/each special case). Do not reconstruct
   an ex2 call that repeats a callable RHS's transition. Keep the existing
-  direct array primitive path for ordinary data. Private dictionary text
+  direct array primitive path for ordinary data, including the staged
+  count, type, enlist, join and take paths when operands are not
+  callables. Keep arbitrary callable operands of other fast paths
+  conservative. Private dictionary text
   evaluation remains on its own evaluator, not exTop.
 - The transient top-level program uses the verified builder arrays and
   borrows constants from the live parsed expression. Cached brace
@@ -719,6 +729,8 @@ when their semantics and context are identical to the general application.
   only reusable function bodies and their existing literal/layout memos
   retain compiled programs. Focus on compilation coverage and streamlined
   native array dispatch, not caching one-shot expressions.
-- Next: remaining arbitrary callable operands and longer compositions;
-  explicit overlapping namespace changes, qualified stores in reusable
-  brace programs, system forms and general closure support.
+- Next: remaining arbitrary callable operands, explicit overlapping
+  namespace changes, callable-valued qualified destinations, system
+  forms and general closure support. Do not retain native parser
+  pointers in cached bytecode or broaden captured-layout eligibility
+  without preserving its context and ownership invariants.

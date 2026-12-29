@@ -427,6 +427,22 @@ Z void testsIR(){
   irCheck("missing replaced destination fails without stale access",fer>0&&irTopHits==hits+1);cd(result);
   fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
   result=X("c");irCheck("namespace replacement failure does not replay",result&&result->t==1&&*kI(result)==1);cd(result);
+  struct {S source,expected;} longCases[]={
+    {"p:++++++++;p[3;4]","7"},
+    {"p:10+-+-+-+-;p[3;4]","11"},
+    {"$(+-+-+-+-)","\"+-+-+-+-\""},
+    {"p::[1;10+-+-+-+-;20+-+-+-+-];p[3;4]","11"},
+    {"p::[0;10+-+-+-+-;20+-+-+-+-];p[3;4]","21"},
+    {"c:0;fresh:{c::10*c+x;x};p:fresh[1]+fresh[2]*+-+-+-+-;c","210"},
+    {"maker:{[a] {x+a}};ls:,maker[2];#ls","1"},
+  };
+  DO(AE(longCases),
+    I before=irTopHits;
+    K actual=X(longCases[i].source);I ran=irTopHits==before+1;
+    K expected=X(longCases[i].expected);
+    irCheck(longCases[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
   // Repeat the same shape with fresh literals and names, without caching.
   result=X("planx:10;planx+2");cd(result);
   hits=irTopHits;
@@ -795,6 +811,69 @@ Z void testsIR(){
     irCheck(moreApplications[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
           && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   )
+  // The reusable program must keep only names and inline composition
+  // records, not pointers into the parser. Exercise the same program
+  // after eviction of the entire parsed word list.
+  struct {S cold,warm,cv,wv;} qualifiedAndComposed[]={
+    {".k.qa.a:1;f:{.k.qa.a::x;.k.qa.a};f[4]","f[7]","4","7"},
+    {".k.qa.a:1;f:{.k.qa.a:x;.k.qa.a};f[4]","f[7]","4","7"},
+    {".k.qa.a:1;f:{.k.qa.a+:x;.k.qa.a};f[4]","f[3]","5","8"},
+    {".k.qa.v:1 2 3;f:{.k.qa.v[x]:y;.k.qa.v};f[1;7]","f[2;8]","1 7 3","1 7 8"},
+    {".k.qa.v:1 2 3;f:{.k.qa.v[x]+:y;.k.qa.v};f[1;7]","f[0;4]","1 9 3","5 9 3"},
+    {".k.qa.v:1 2 3;f:{.k.qa.v[]+:x;.k.qa.v};f[4]","f[1]","5 6 7","6 7 8"},
+    {".k.qa.d:`a`b!1 2;f:{.k.qa.d[`a]+:x;.k.qa.d[`a]};f[4]","f[2]","5","7"},
+    {".k.qa.a:1;f:{.k.qa.a..note::x;.k.qa.a..note};f[4]","f[5]","4","5"},
+    {"f:{.k.qfresh.a::x;.k.qfresh.a};f[8]","f[9]","8","9"},
+    {"qa:`a`b!1 2;f:{qa.a::x;qa.a};f[5]","qa:`a`b!10 20;f[8]","5","8"},
+    {".k.qa.a:1;.k.qb.b:2;f:{.k.qa.a+:x;.k.qb.b::x;.k.qa.a+.k.qb.b};f[4]","f[3]","9","11"},
+    {".k.qa.a:1;f:{.k.qa.a::x;.k.qa.a};f[\"abc\"]","f[\"xyz\"]","\"abc\"","\"xyz\""},
+    {"f:{p:x+;p[y]};f[10;3]","f[20;4]","13","24"},
+    {"f:{p:x*+;p[y;z]};f[2;3;4]","f[3;4;5]","14","27"},
+    {"f:{p:++++++++;p[x;y]};f[3;4]","f[5;6]","7","11"},
+    {"f:{p:x+-+-+-+-;p[y;z]};f[2;3;4]","f[10;3;4]","3","11"},
+    {"f:{p::[x;10+-+-+-+-;20+-+-+-+-];p[y;z]};f[1;3;4]","f[0;3;4]","11","21"},
+    {"f:{p:x+y*+-+-+-+-;p[z;2]};f[1;2;3]","f[2;3;4]","-1","-4"},
+    {"f:{x+};p:f[10];p[3]","q:f[20];(p[3];q[4])","13","13 24"},
+    {"f:{p:x+-+-+-+-;p};p:f[2];p[3;4]","q:f[10];(p[3;4];q[3;4])","3","3 11"},
+    {"g:{x+1};f:{g@x};f[4]","g:10 20;f[0]","5","10"},
+    {"g:{x+1};f:{g . ,x};f[4]","g:{x*2};f[5]","5","10"},
+    {"g:{x+1};f:{$g};f[]","g:{x*2};f[]","\"{x+1}\"","\"{x*2}\""},
+    {"g:{x+1};f:{p:g x +;p[y;z]};f[{x*2};3;4]","f[{x*3};3;4]","7","7"},
+    {"f:{#x};f[{x+1}]","f[1 2 3]","1","3"},
+    {"f:{@x};f[{x+1}]","f[{x*2}]","1","1"},
+    {"f:{,x};ls:f[{x+1}];ls[0][3]","ls:f[{x*2}];ls[0][4]","4","8"},
+    {"f:{x,y};ls:f[{x+1};{x*2}];(ls[0][3];ls[1][3])","ls:f[{x+2};{x*3}];(ls[0][3];ls[1][3])","4 6","5 9"},
+    {"f:{x#y};ls:f[2;{x+1}];ls[1][3]","ls:f[3;{x*2}];ls[2][4]","4","8"},
+  };
+  DO(AE(qualifiedAndComposed),
+    x=X(qualifiedAndComposed[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(qualifiedAndComposed[i].cv);
+    irCheck(qualifiedAndComposed[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(qualifiedAndComposed[i].warm);expected=X(qualifiedAndComposed[i].wv);
+    irCheck(qualifiedAndComposed[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  // A called RHS may replace a qualified destination's entire parent
+  // dictionary. No native word address may survive in compiled code.
+  x=X(".k.qa.a:1;h:{.k.qa::`a`b!3 4;x};f:{.k.qa.a::h[x];.k.qa.a};f[9]");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("qualified body RHS replaces namespace",x&&x->t==1&&*kI(x)==9&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f[12]");
+  irCheck("warm qualified body after namespace replacement",x&&x->t==1&&*kI(x)==12&&ir&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  c=kclone(f);arg=Ki(15);result=c?dot(c,arg):0;
+  irCheck("cloned qualified program resolves live destination",c&&kV(c)[CACHE_IR]==ir&&result&&result->t==1&&*kI(result)==15&&!kV(c)[CACHE_WD]);
+  cd(result);cd(arg);cd(c);cd(f);
+  x=X("c:0;h:{c+:1;.k.qa::`a`b!3 4;x};f:{.k.qa.a::h[x];c::99;.k.qa.a};f[7]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("c:0;h:{c+:1;.k.qa::`b! ,3;x};f[8]");
+  irCheck("qualified body missing destination stops after RHS",fer>0&&ir&&ir->t==0&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("c");irCheck("qualified body failure is not replayed",x&&x->t==1&&*kI(x)==1);cd(x);cd(f);
+  x=X(".k.qa.a:1;f:{if[0;.k.qa::x];.k.qa.a};f[9]");f=X("f");
+  irCheck("explicit overlapping paths in brace body stay on words",x&&x->t==1&&*kI(x)==1&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   // Raw inline literals and computed application targets are recreated
   // from owning templates/stack operands, not parsed dictionary entries.
   struct {S cold,warm,cv,wv;} targets[]={

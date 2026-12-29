@@ -349,6 +349,58 @@ def test_top_native():
     print("Qualified destination re-resolution after namespace replacement: PASS")
 
 
+def test_qualified_bodies():
+    # Separate calls exercise the same owning bytecode with new frame
+    # values and live global bindings. C tests assert CACHE_IR identity
+    # after discarding the parsed-word cache, not just output equivalence.
+    cases = [
+        ".k.qa.a:1;f:{.k.qa.a::x;.k.qa.a};r:f[4];s:f[7];(r;s)",
+        ".k.qa.a:1;f:{.k.qa.a:x;.k.qa.a};r:f[4];s:f[7];(r;s)",
+        ".k.qa.v:1 2 3;f:{.k.qa.v[]+:x;.k.qa.v};r:f[4];s:f[1];(r;s)",
+        ".k.qa.d:`a`b!1 2;f:{.k.qa.d[`a]+:x;.k.qa.d[`a]};r:f[4];s:f[2];(r;s)",
+        ".k.qa.a:1;f:{.k.qa.a..note::x;.k.qa.a..note};r:f[4];s:f[5];(r;s)",
+        "f:{.k.qfresh.a::x;.k.qfresh.a};r:f[8];s:f[9];(r;s)",
+        "qa:`a`b!1 2;f:{qa.a::x;qa.a};r:f[5];qa:`a`b!10 20;s:f[8];(r;s)",
+        '.k.qa.a:1;f:{.k.qa.a::x;.k.qa.a};r:f["abc"];s:f["xyz"];(r;s)',
+        "f:{p:x+;p};p:f[10];q:f[20];(p[3];q[4])",
+        "f:{p:x+-+-+-+-;p};p:f[2];q:f[10];(p[3;4];q[3;4])",
+        "f:{p::[x;10+-+-+-+-;20+-+-+-+-];p[y;z]};r:f[1;3;4];s:f[0;3;4];(r;s)",
+        "c:0;fresh:{c::10*c+x;x};p:fresh[1]+fresh[2]*+-+-+-+-;c",
+        "g:{x+1};f:{g@x};r:f[4];g:10 20;s:f[0];(r;s)",
+        "g:{x+1};f:{g . ,x};r:f[4];g:{x*2};s:f[5];(r;s)",
+        "g:{x+1};f:{$g};r:f[];g:{x*2};s:f[];(r;s)",
+        "f:{#x};r:f[{x+1}];s:f[1 2 3];(r;s)",
+        "f:{@x};r:f[{x+1}];s:f[{x*2}];(r;s)",
+        "f:{,x};ls:f[{x+1}];ls[0][3]",
+        "f:{x,y};ls:f[{x+1};{x*2}];(ls[0][3];ls[1][3])",
+        "f:{x#y};ls:f[2;{x+1}];ls[1][3]",
+        "maker:{[a] {x+a}};ls:,maker[2];ls[0][4]",
+        ".k.qa.a:1;f:{if[0;.k.qa::x];.k.qa.a};f[9]",
+        "$(" + "+"*130 + ")",  # exceeds inline program budget
+    ]
+    for n in range(7, 33):
+        words = ("+-"*n)[:n]
+        cases += [f"p:{words};p[3;4]", f"f:{{p:x{words};p[y;z]}};f[2;3;4]"]
+    rng = random.Random(529011)
+    for _ in range(40):
+        a,b,c = (rng.randrange(1, 50) for _ in range(3))
+        cases += [
+            f".k.qa.a:{a};f:{{.k.qa.a+:x;.k.qa.a}};r:f[{b}];s:f[{c}];(r;s)",
+            f".k.qa.v:{a} {b} {c};f:{{.k.qa.v[x]+:y;.k.qa.v}};r:f[1;{c}];s:f[0;{b}];(r;s)",
+            f"f:{{p:x+-+-+-+-;p[y;z]}};r:f[{a};{b};{c}];s:f[{c};{a};{b}];(r;s)",
+            f"f:{{x@y}};r:f[{{x+{a}}};{b}];s:f[{a} {b} {c};1];(r;s)",
+        ]
+    for expression in cases:
+        compare(expression)
+    # Legacy evaluator has a dangling parser word in this case; only
+    # test the compiled path. The DEBUG suite confirms real dispatch.
+    output, _ = run(".k.qa.a:1;h:{.k.qa::`a`b!3 4;x};f:{.k.qa.a::h[x];.k.qa.a};"
+                    "r:f[9];s:f[12];(r;s;.k.qa.b)", True)
+    assert output == (b"9 12 4\n", b""), output
+    print(f"Qualified body / long composition / callable operand differential tests: {len(cases)} PASS")
+    print("Reusable qualified destination re-resolution: PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -992,5 +1044,6 @@ if __name__ == "__main__":
     test_top_callables()
     test_top_values()
     test_top_native()
+    test_qualified_bodies()
     if "--bench" in sys.argv[2:]:
         bench()
