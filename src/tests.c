@@ -98,6 +98,73 @@ Z void irCheck(S name,I ok){
 Z void testsIR(){
   I enabled=KONA_IR;KONA_IR=1;
   kreci=0;KTREE=Kd();
+  {
+  // Explicit top-level entry, no synthetic brace frame. Assert actual
+  // dispatch rather than only comparing final values.
+  struct {S source,expected;} topCases[]={
+    {"1+2*3","7"},
+    {"(+/1 2 3)+2","8"},
+    {"a:10 20 30","10 20 30"},
+    {"a+2","12 22 32"},
+    {"a+:1","11 21 31"},
+    {"a[1]","21"},
+    {"a[0 2]","11 31"},
+    {"(+/a)","63"},
+    {"b:a+1","12 22 32"},
+    {"a:4","4"},
+    {"(a;b)","(4;12 22 32)"},
+    {"+[2;3]","5"},
+  };
+  DO(AE(topCases),
+    I hits=irTopHits;
+    K result=X(topCases[i].source);I ran=irTopHits==hits+1;
+    K expected=X(topCases[i].expected);
+    irCheck(topCases[i].source,result&&expected&&matchI(result,expected)&&ran);
+    cd(result);cd(expected);
+  )
+  K result=X("g:{x+3}");cd(result);
+  I hits=irTopHits;
+  result=X("g[4]");irCheck("top-level named bracket application",result&&result->t==1&&*kI(result)==7
+        &&irTopHits==hits+1);cd(result);
+  hits=irTopHits;
+  result=X("g 5");irCheck("top-level named prefix application",result&&result->t==1&&*kI(result)==8
+        &&irTopHits==hits+1);cd(result);
+  hits=irTopHits;
+  result=X("g[1]+g[2]");irCheck("multiple dynamic calls stay on native words",result&&result->t==1&&*kI(result)==9
+        &&irTopHits==hits);cd(result);
+  hits=irTopHits;
+  result=X("a:7;a+2");irCheck("multiple top-level statements stay on native words",result&&result->t==1&&*kI(result)==9
+        &&irTopHits==hits);cd(result);
+  hits=irTopHits;
+  result=X("a:1 2+1 2 3");irCheck("failed top-level RHS executes only once",result&&result->t==6&&fer>0
+        &&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("a");irCheck("failed top-level assignment leaves previous binding",result&&result->t==1&&*kI(result)==7);cd(result);
+  result=X("c:0;g:{c+:1;x+1}");cd(result);
+  hits=irTopHits;
+  result=X("g[9]");irCheck("top-level application executes side effects once",result&&result->t==1&&*kI(result)==10
+        &&irTopHits==hits+1);cd(result);
+  result=X("c");irCheck("top-level application side effect count",result&&result->t==1&&*kI(result)==1);cd(result);
+  // Ordinary dictionary-string evaluation has its own namespace and
+  // must not use the top-level program entry.
+  hits=irTopHits;
+  result=X("(.((`a;99);(`b;0))) @ \"a+1\"");
+  irCheck("private dictionary expression",result&&result->t==1&&*kI(result)==100&&irTopHits==hits);cd(result);
+  S topContext=d_;
+  d_=sp(".k.toptest");
+  hits=irTopHits;
+  result=X("a:12");irCheck("top-level assignment in current namespace",result&&result->t==1&&*kI(result)==12&&irTopHits==hits+1);cd(result);
+  hits=irTopHits;
+  result=X("a+3");irCheck("relative top-level namespace read",result&&result->t==1&&*kI(result)==15&&irTopHits==hits+1);cd(result);
+  d_=topContext;
+  hits=irTopHits;
+  result=X(".k.toptest.a+3");irCheck("qualified top-level namespace read",result&&result->t==1&&*kI(result)==15&&irTopHits==hits+1);cd(result);
+  result=X("v:10 20 30");cd(result);
+  result=X("alias:v");cd(result);
+  result=X("v+:1");cd(result);
+  result=X("alias");irCheck("top-level numeric amendment preserves aliases",result&&result->t==-1&&result->n==3&&*kI(result)==10);cd(result);
+  cd(KTREE);KTREE=Kd();
+  }
   K x=X("f:{x-y*z};f[10;2;3]"),f=X("f");
   K ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
   irCheck("cold execution and code creation",x&&x->t==1&&*kI(x)==4&&ir&&ir->t==0);

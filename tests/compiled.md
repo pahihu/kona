@@ -553,5 +553,32 @@ context-sensitive callable adverbs remain conservative.
 Native Djoin builds the final private dictionary in one allocation,
 using exactly the prior left kcopy and right retain-or-clone
 semantics. No mutation is moved into bytecode array loops.
-Top-level compilation remains a separate next stage; no synthetic
+The initial top-level entry is described below; no synthetic
 brace wrapper is introduced.
+
+## Top-level expression entry
+
+`exTop` compiles an eligible single source statement directly from its
+parsed words, with no synthetic brace function and no activation frame.
+`wdTop` records namespace-name metadata only at an idle source entry;
+private dictionary text evaluation and debugger stepping remain native.
+The existing compiler, verifier, bytecode stack and array primitives
+handle arithmetic, structural primitives, primitive adverbs, lists,
+relative/qualified namespace reads, direct simple replacement and
+numeric augmented assignment, and one final native bracket or plain
+prefix application. The program and its constants are released at the
+end of the entry. No code or namespace slot is cached across lines.
+
+The debug tests assert actual top-level bytecode hits, not just results,
+including new and existing bindings, numeric indexing, named calls,
+namespace changes, copy-on-write aliases, assignment failure without
+replay, and exactly-once call effects. The differential suite also
+runs independent `-x` expressions and a script with separate source
+lines and persistent bindings. `KONA_NO_IR=1` retains the native entry
+(the debug IR fixtures enable IR explicitly to test the compiler).
+
+Multiple statements, control forms, indexed/qualified writes, arbitrary
+capture values, system commands and compositions of dynamic calls or
+calls with stores stay on native words. This tier is a correctness
+foundation, not a claim that one-shot compilation saves parsing time;
+only cached brace programs amortize compilation today.

@@ -578,3 +578,32 @@ when their semantics and context are identical to the general application.
   enclosing brace or attempt to cache mutable global pointers.
   Broaden capture environments (including inner locals and implicit
   params) only with dedicated native-context regression coverage.
+
+### One-shot top-level bytecode entry
+
+- Route explicit source entry (X/KX and interactive/script lines) through
+  exTop. Only an idle evaluator may use wdTop to collect namespace-name
+  metadata. Keep debugger stepping, private dictionary text evaluation,
+  nested evaluations and function word fallback on their existing paths.
+  The waiting word list supplies the defining namespace, not a synthetic
+  brace or local frame. Failed parsing must not increment nfam.
+- Compile a single statement using the existing builder/verifier and a
+  zero-slot frame. Admit native array primitives/adverbs, parenthesized
+  lists, namespace loads, simple direct namespace STORE and numeric
+  MODIFY, and a single final bracket or plain prefix application (or
+  whitelisted primitive bracket). A simple destination can start as nil;
+  a numeric amendment requires numeric data. Resolve names against the
+  parsed entries and validate current bindings before execution. No
+  mutable global addresses survive the one-shot program.
+- Use the native top-level fam rule, statement depth, terminal single-word
+  brace transition and exFinish. Once bytecode starts, return its result
+  or error; never retry the statement. Preserve copy-on-write and the
+  native assignment failure convention. No multi-statement program,
+  arbitrary dynamic call sequence, call plus store, indexed/qualified
+  assignment, control form, raw capturing literal or system command in
+  this initial tier. Unsupported cases stay on the original words.
+- Top-level programs are ephemeral; unlike cached brace programs they
+  do not yet avoid parsing or amortize compilation. Measure array-sized
+  workloads rather than asserting a speedup. Next: reduce one-shot
+  build/materialization cost; broaden statement sequencing and general
+  assignments/applications with explicit error and context coverage.

@@ -5,6 +5,7 @@ import random
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 
 exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./k")
@@ -27,6 +28,41 @@ def compare(expression):
     a, _ = run(expression, False)
     b, _ = run(expression, True)
     assert a == b, (expression, a, b)
+
+
+def test_top():
+    # Each expression is parsed as a separate source entry, not a brace
+    # body. Observe binding changes and errors with an ordinary K script.
+    lines = [
+        "a:10 20 30", "b:a", "a+:1", "a+2", "a[0 2]",
+        "r:+/a", "s:(a;b)", "g:{x+3}", "c:g[4]",
+        "d:g 5", "e:g[1]+g[2]", "a:4",
+        "p:a", "v:!100000", "w:+/2+v",
+    ]
+    # Use -x for independent expressions, including a representative
+    # vector operation; use a script for actual persistent bindings.
+    for expression in ["1+2*3", "(+/1 2 3)+2", "+[2;3]", "(1;2 3)",
+                       "1 2+1 2 3", "+/2+!100000", "a:10 20 30",
+                       "{x+1}[5]", "{x+1} 5", "3 4[0]", "(1;2)[1]"]:
+        compare(expression)
+    with tempfile.TemporaryDirectory() as temp:
+        path = os.path.join(temp, "top.k")
+        with open(path, "w") as f:
+            # Loader executes source lines individually; explicit output
+            # avoids relying on whether stdin is a terminal.
+            f.write("\n".join(lines + ['`0:,5:(a;b;r;s;c;d;e;p;w)']) + "\n")
+        outputs = []
+        for compiled in (False, True):
+            e = dict(env)
+            if not compiled:
+                e["KONA_NO_IR"] = "1"
+            p = subprocess.run([exe, "-q", path], env=e, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30)
+            assert p.returncode == 0, (path, p)
+            outputs.append((p.stdout, p.stderr))
+        assert outputs[0] == outputs[1], outputs
+        assert b"5000150000" in outputs[0][0] and b"10 20 30" in outputs[0][0], outputs
+    print("Top-level expressions and persistent script bindings: PASS")
 
 
 def test():
@@ -668,5 +704,6 @@ def bench():
 
 if __name__ == "__main__":
     test()
+    test_top()
     if "--bench" in sys.argv[2:]:
         bench()

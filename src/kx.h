@@ -14,6 +14,7 @@ extern C errmsg[256];
 I bk(V p);
 K wd_(S s,int n,K *dict,K func);
 K ex(K a);
+K exTop(S source,I n);
 K DI(K d,I i);
 K dot_tetradic(K a,K b,K c,K y);
 K at_tetradic(K a,K b,K c,K y);
@@ -50,5 +51,5 @@ K builtin_script(S s);
 
 extern I KONA_IR;
 #ifdef DEBUG
-extern __thread I irRawWarmHits;
+extern __thread I irRawWarmHits,irTopHits;
 #endif

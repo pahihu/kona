@@ -483,7 +483,7 @@ typedef struct {
   S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I noStore,globalStore,hasCalls,reachable,scans,underscores,hasChain,hasStore,general;
+  I noStore,globalStore,hasCalls,reachable,scans,underscores,hasChain,hasStore,general,top;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -629,6 +629,7 @@ Z I irControl(IRBuilder *b,K fw,V *w,I n,I depth,I kind,I allowReturn){
 }
 
 Z I irSlot(IRBuilder *b,V word){
+  if(!b->tree)R -1;
   DO(b->tree->n,if(word==EVP(DI(b->tree,i)))R i)
   R -1;
 }
@@ -735,6 +736,7 @@ Z I irIndependentLiteral(K x){
 // compiler independently decides whether the body can execute as IR.
 // Implicit x/y/z enclosing-parameter linkage is deliberately excluded.
 Z I irCaptureLiteral(IRBuilder *b,K x){
+  if(!b->tree)R 0;
   K source=kV(x)[CODE],params=kV(x)[PARAMS];
   if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
   S p=kC(source);
@@ -1101,7 +1103,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     if(slot<0){
       I global=irGlobalIndex(b,fw,*w);
       if(global<0)R irIndexedStore(b,fw,w,n,depth,(I)(UI)offsetColon,2);
-      slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
+      slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=b->top?8:1;
     }
     if(!irEmit(b,IR_BEGIN_STORE,0))R 0;
     // The assignment RHS is evaluated by ex1, including its single-word
@@ -1332,25 +1334,26 @@ Z I irAttachCapture(K f,K template){
   R 1;
 }
 
-Z K irCompile(K f,K fw,K tree){
+Z K irCompile(K f,K fw,K tree,S source,I top){
   // The parser materializes system names such as _t into LOCALS; those
   // must not be frozen as literals. Leave these bodies on the word path.
-  K src=kVC(f),c=fw?kVC(fw):0;
+  K c=fw?kVC(fw):0;
+  if(!top)source=kC(kVC(f));
   if(!c || c->t!=-4)R _n();
-  I scans=0;for(S u=kC(src);*u;u++)if(*u=='\\')scans++;
+  I scans=0;for(S u=source;*u;u++)if(*u=='\\')scans++;
   I underscores=0;
-  for(S u=kC(src);*u;u++)if(*u=='_'){
+  for(S u=source;*u;u++)if(*u=='_'){
     if(u[1]=='f' && !isalnum((UC)u[2]) && u[2]!='_')continue;
     if(isalnum((UC)u[1]) || u[1]=='_')R _n();
     underscores++;
   }
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=b.scans=b.underscores=b.hasChain=b.hasStore=b.general=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
+  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=b.scans=b.underscores=b.hasChain=b.hasStore=b.general=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];b.top=top;
   memset(b.initialized,0,sizeof(b.initialized));
-  K params=kV(f)[PARAMS];b.arity=params->n;
-  memset(b.initialized,1,params->n);
-  I captured=irCaptureFrame(f,tree);
+  K params=kV(f)[PARAMS];b.arity=top?0:params->n;
+  memset(b.initialized,1,b.arity);
+  I captured=!top && irCaptureFrame(f,tree);
   // Captured availability is a runtime property. A shared layout must
   // not specialize to one instance's values (including NULL entries).
   if(captured)memset(b.initialized+params->n,1,tree->n-params->n);
@@ -1358,7 +1361,36 @@ Z K irCompile(K f,K fw,K tree){
   // never compile a debugger/system backslash or an unrecognized form.
   // Likewise standalone underscores must become floor/drop/cut; names
   // such as _t must never be treated as captured numeric literals.
-  if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
+  if(top){
+    // One source statement, no synthetic function/frame. The initially
+    // supported application is a single final native bracket or prefix
+    // call; no stores or late namespace reads across that call.
+    if(!n)R _n();
+    DO(n,if(bk(kW(fw)[i]))R _n())
+    if(!irExpr(&b,fw,kW(fw),n,0,0) || b.n<2)R _n();
+    I stores=0,applications=0;
+    for(I i=0;i<b.n;i++){
+      I op=b.code[2*i],arg=b.code[2*i+1];
+      if(op>0 || op==IR_CONST || op==IR_GLOBAL || op==IR_NIL || op==IR_LIST ||
+         op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN)continue;
+      if(op==IR_BEGIN_STORE){if(i || ++stores!=1)R _n();continue;}
+      if(op==IR_STORE || op==IR_MODIFY){
+        I slot=op==IR_MODIFY?arg/DT_SIZE:arg;
+        if(slot<IR_MAX || i!=b.n-1 || stores!=1)R _n();
+        continue;
+      }
+      if(op==IR_APPLY || (op==IR_PREFIX && !arg) ||
+         (op==IR_PRIMITIVE && irArrayVerb((V)(L)(arg/IR_MAX),arg%IR_MAX))){
+        if(i!=b.n-1 || ++applications!=1 || stores || n>2)R _n();
+        continue;
+      }
+      R _n();
+    }
+    // Top-level assignments to qualified names and applications whose
+    // source contains other dynamic operations remain on native words.
+    if(stores && b.hasCalls)R _n();
+  }else if(!irSequence(&b,fw,kW(fw),n,0,1))R _n();
+  if(b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
   // Captured layouts may combine numeric binding amendments and
   // explicit bracket calls. The activation pins each referenced entry
   // across native calls; the whitelist excludes other context-sensitive
@@ -1405,6 +1437,8 @@ Z I irGlobalsReady(K ir,K f,K **globals){
   DO(names->n,K *slot=irGlobalSlot(kV(f)[CONTeXT],kS(names)[i]);
      if(!slot || !*slot)R 0;
      I role=kI(kK(ir)[3])[i];
+     // Role 8: one-shot simple namespace destination (may be newly nil).
+     if((role&8) && (*slot)->t!=6 && !irNumeric(*slot))R 0;
      if((role&1) && !irNumeric(*slot) && (!(kI(kK(ir)[3])[names->n]&IR_GENERAL) || (*slot)->t==7))R 0;
      if((role&2) && ((*slot)->t==7 && ((*slot)->n<1 || (*slot)->n>3)))R 0;
      if((role&4) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
@@ -2252,7 +2286,7 @@ K vf_ex(V q, K g)
       if(KONA_IR && !ir && !otree && irExecutableFrame(f,tree) &&
          (!memo || (!fsf && !encp && !cls && !fer && !fCheck &&
                       !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s")))){
-        ir=irCompile(f,fw,tree);
+        ir=irCompile(f,fw,tree,0,0);
         if(!ir)goto clear_args;
         // A shared program is only valid for independent instances.
         // Never publish a program resolving globals or capture-specific
@@ -2346,10 +2380,56 @@ K builtin_script(S s)
   R z;
 }
 
+#ifdef DEBUG
+__thread I irTopHits=0;
+#endif
+
+// Explicit entry for a source line parsed in the current namespace.
+// Internal ex(wd_(...)) (including dictionary evaluation and function
+// word fallback) must not enter this path. Decline before any bytecode
+// executes; NULL after execution is an error, never a fallback signal.
+Z I irTopEligible(){
+  R KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
+     && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
+}
+K exTop(S source,I n){
+  if(!irTopEligible() || !source || *source=='\\')R ex(wd(source,n));
+  K a=wdTop(source,n);
+  if(!irTopEligible() || !a || a->t!=7 || a->n || kV(a)[CONJ])R ex(a);
+  K c=kVC(a);
+  if(!c || c->t!=-4)R ex(a);
+  K ir=irCompile(a,a,0,source,1);
+  if(!ir){cd(a);R 0;}
+  K *globals[IR_MAX];
+  if(ir->t!=0 || !irGlobalsReady(ir,a,globals)){cd(ir);R ex(a);}
+  // Amendment destinations must be numeric at entry, even if a
+  // general data operand enabled the wider global read policy.
+  K ops=kK(ir)[0];
+  if(kI(ops)[ops->n-2]==IR_MODIFY){
+    I index=kI(ops)[ops->n-1]/DT_SIZE-IR_MAX;
+    if(!irNumeric(*globals[index])){cd(ir);R ex(a);}
+  }
+  I ofam=fam;nfam++;frg++;
+  if(c->n>2 && kV(c)[1]==offsetColon && kV(c)[2]!=offset3m)fam=0;
+  K stack[IR_MAX];
+  #ifdef DEBUG
+  irTopHits++;
+  #endif
+  K z=irRun(ir,a,0,globals,stack);
+  // A single native word (including a bracket application) uses the
+  // terminal brace-value transition on its result.
+  if(!kW(a)[1] && z && fer<=0)z=braceValueContext(z);
+  frg--;
+  if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}
+  cd(ir);cd(a);
+  R exFinish(z,ofam);
+}
+
 K ex(K a) {   //Input is (usually, but not always) 7-0 type from wd()
-  I ofam=fam;nfam++;
   VCHK(a);
-  U(a); if(a->t==7 && kVC(a)>(K)DT_SIZE && 7==kVC(a)->t && 6==kVC(a)->n)fwh=1;
+  U(a);
+  I ofam=fam;nfam++;
+  if(a->t==7 && kVC(a)>(K)DT_SIZE && 7==kVC(a)->t && 6==kVC(a)->n)fwh=1;
   if(a->t==7){
     K ac0de=kK(a)[CODE];
     if(ac0de->n>2 && kV(ac0de)[1]==offsetColon && kV(ac0de)[2]!=offset3m) fam=0;

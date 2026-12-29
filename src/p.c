@@ -362,7 +362,19 @@ I mark(I*m,I k,I t){DO(k, m[i]=i?t:-t) R k;}
 //      this rule doesn't apply to function argument lists, eg: f:{  [a] 1} is ok. however f: {\n\n  [a;b;d]  1+1} not ok
 //      so the check probably has to do with whether some useful symbol occurred on the line already
 //other errors: syntax error
-K wd(S s, int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameD(&KTREE,d_,1),0);}
+// Only wd's actual namespace (and its nested argument expressions) is
+// eligible for top-level name metadata. Implicit parameter discovery and
+// dictionary-string evaluation use other dictionaries.
+Z __thread K *wdTopDict=0;
+K wd(S s,int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameD(&KTREE,d_,1),0);}
+K wdTop(S s,int n){
+  lineA=s; fdc=0;WHERE;
+  K *dict=denameD(&KTREE,d_,1),*saved=wdTopDict;
+  wdTopDict=dict;
+  K z=wd_(s,n,dict,0);
+  wdTopDict=saved;
+  R z;
+}
 K wd_(S s, int n, K*dict, K func) //parse: s input string, n length ;
                                 //assumes: s does not contain a }])([{ mismatch, s is a "complete" expression
 {
@@ -734,7 +746,8 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
                            oerr(); O("%s\n%c\n",u,'^');
                            #endif
                            R err;}
-          		KDBG(O("\n%s:%d fdc=%lld ",__FILE__,__LINE__,fdc);) z=denameD(dict,u,fll&&fdc); }
+                        KDBG(O("\n%s:%d fdc=%lld ",__FILE__,__LINE__,fdc);) z=denameD(dict,u,fll&&fdc);
+                        if(dict==wdTopDict)captureGlobal(names,u,z); }
       )
     CS(MARK_VERB   ,  // "+" "4:" "_bin"  ;  grab "+:", "4::"
                       if(s[k]=='\\'){z=(V)0x7c; break;}   //trace or scan

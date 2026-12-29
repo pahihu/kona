@@ -313,7 +313,7 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
   if(pthread_mutex_lock(&execute_mutex)){
     perror("Lock mutex in line()"); abort();}
 
-  RTIME(d,k=ex(wd(*a,*n)))
+  RTIME(d,k=exTop(*a,*n))
 
   if(pthread_mutex_unlock(&execute_mutex)){
     perror("Unlock mutex in line()"); abort();}
