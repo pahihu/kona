@@ -258,6 +258,30 @@ def test():
         "f:{(+/x)+y};(f[1 2;3];f[4 5;6])",
         "g:10;f:{g+/x};f 1 2;g:20;f 3 4",
         "g:0;l:{g+:1;g};r:{g+:10;g};f:{l[x]+/r[x]};f 0;g",
+        # Compound array expressions; keep reduction and scan kernels native.
+        "f:{+/'x};(f (1 2;3 4 5);f (7;8 9);f 4 5)",
+        r"f:{+\'x};(f (1 2;3 4 5);f (4 5;6 7))",
+        "f:{+/''x};f ((1 2;3 4);(5 6;7 8))",
+        "f:{+/'x};(f[()];f (1 2;!0);f (1.5 2.5;3.5 4.5))",
+        "f:{+/'(2 3#x)};(f 1 2 3 4 5 6;f 2 3 4 5 6 7)",
+        "f:{+/'(+:2 3#x)};(f 1 2 3 4 5 6;f 2 3 4 5 6 7)",
+        "f:{+/'(x*/:y)};(f[1 2;3 4];f[2 3;4 5])",
+        "f:{,/'(2 2 2#x)};f 1 2 3 4 5 6 7 8",
+        "f:{_ x};(f 2.5 3.7 -1.2;f 0.5 -0.5)",
+        "f:{x _ y};(f[2;1 2 3 4];f[-2;1 2 3 4];f[0 2;1 2 3 4])",
+        "f:{+/'(x _ y)};(f[0 2;1 2 3 4];f[0 2 4;1 2 3 4 5 6])",
+        "f:{+/'(x _ y)};@[f[;1 2 3];0 4;:]",
+        "g:10;f:{g+ +/'x};f (1 2;3 4);g:20;f (5 6;7 8)",
+        "f:{x#y};(f[3;1 2];f[-3;1 2];f[2 3;1 2 3])",
+        "f:{x,y};(f[1 2;3 4];f[1;2.5 3.5])",
+        "f:{<:x};(f 3 1 2;f 3 3 2 1)",
+        "f:{>:x};(f 3 1 2;f 3 3 2 1)",
+        "f:{=:x};(f 3 1 3;f 5 5 5;f 1.5 2.5 1.5)",
+        'f:{+/\'x};r:@[f;(1 2;(1;"a"));:];(r;f (4 5;6 7))',
+        "g:0;f:{g+:1;+/'x};f (1 2;3 4);g",
+        "f:{+/'x};f (1 2;3 4);f \"ab\";f (5 6;7 8)",
+        "f:{+/'x};f (1 2;3 4);g:f[;];g (5 6;7 8)",
+        "f:{[x;y] +/'(x#y)};f[2 3;1 2 3 4 5 6]",
     ]
     rng = random.Random(4711)
 
@@ -316,6 +340,19 @@ def test():
             if adv in ("/", "\\", "':") or rng.randrange(2):
                 a = str(rng.randrange(1, 8))
             expressions.append(f"f:{{x{op}{adv}y}};(f[{a};{b}];f[2;3 4])")
+    for _ in range(60):
+        # Array-oriented expressions with varying matrix shape and data.
+        rows, cols = rng.randrange(1, 6), rng.randrange(1, 8)
+        a = " ".join(str(rng.randrange(1, 9)) for _ in range(rows*cols))
+        a = "," + a if rows*cols == 1 else a
+        b = " ".join(str(rng.randrange(1, 9)) for _ in range(rows*cols))
+        b = "," + b if rows*cols == 1 else b
+        op = rng.choice(["+", "*", "|", "&", "-"])
+        adv = rng.choice(["/'", "\\'"])
+        shape = f"{rows} {cols}#x"
+        if rng.randrange(2):
+            shape = "+:" + shape
+        expressions.append(f"f:{{{op}{adv}({shape})}};(f[{a}];f[{b}])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -340,15 +377,20 @@ def bench():
         ("Primitive reduction", "f:{+/x+1 2 3 4};+/f'!100000"),
         ("Primitive scan", r"f:{a:+\x+1 2 3 4;a[3]};+/f'!100000"),
         ("Primitive each", "f:{+/(-:'x+1 2 3 4)};+/f'!100000"),
+        # Array-sized workloads (repeat calls only for timing resolution).
+        ("Row reductions 10x100 / 10000 calls", "f:{+/'(10 100#x)};d:!1000;f[d];r:f'10000#,d;+/ ,/r"),
+        ("Row reductions 100x1000 / 1000 calls", "f:{+/'(100 1000#x)};d:!100000;f[d];r:f'1000#,d;+/ ,/r"),
+        ("Column reductions 10x100 / 5000 calls", "f:{+/'(+:10 100#x)};d:!1000;f[d];r:f'5000#,d;+/ ,/r"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")
     for name, expression in cases:
         measurements = {False: [], True: []}
         result = None
-        for _ in range(5):
-            for compiled in (False, True):
+        for i in range(5):
+            for compiled in ((False, True) if i % 2 == 0 else (True, False)):
                 output, elapsed = run(expression, compiled)
+                assert output[0].strip() and not output[1], (expression, output)
                 if result is None:
                     result = output
                 assert output == result, (expression, output, result)

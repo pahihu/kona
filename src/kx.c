@@ -470,7 +470,8 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_INDEX_STORE=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_MAX=128};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_MAX=128, IR_CHAIN_MAX=6};
+enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -478,13 +479,15 @@ typedef struct {
   S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I noStore,globalStore,hasCalls,reachable,scans;
+  I noStore,globalStore,hasCalls,reachable,scans,underscores,hasChain,hasStore;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
 
 Z I irEmit(IRBuilder *b,I op,I operand){
   if(b->n==IR_MAX)R 0;
+  if(op==IR_BEGIN_STORE)b->hasStore=1;
+  if(op>=DT_VERB_OFFSET && op<DT_SPECIAL_VERB_OFFSET && verbsChar((V)(L)op)=='_')b->underscores++;
   b->code[2*b->n]=op;b->code[2*b->n+1]=operand;b->n++;
   R 1;
 }
@@ -499,21 +502,54 @@ Z I irVerb(V w,I arity){
   R c && stringHasChar(arity==1?"-*%|&~@#":"+-*%|&^!<>=~",c);
 }
 
+// Structural array verbs are safe to dispatch directly. In particular,
+// do not lower enumerate (!), which can run a shell command for strings,
+// or overloaded @ . ? dyads that can call functions.
+Z I irArrayVerb(V w,I arity){
+  if(irVerb(w,arity))R 1;
+  UI op=(UI)w;
+  if(op>=DT_SPECIAL_VERB_OFFSET || op<DT_VERB_OFFSET || DT[op].arity!=arity)R 0;
+  C c=verbsChar(w);
+  R c && stringHasChar(arity==1?"+,<>=_":",#_",c);
+}
+
 // A single adverb on a whitelisted primitive. Prefix over/scan/eachpair
 // use a dyadic primitive without a seed; prefix each uses a monad.
-// A monadic over/scan can iterate a predicate/function, so leave that
-// and chains of adverbs to the word evaluator for now.
+// Monadic over/scan can iterate a predicate/function and remain interpreted.
 Z I irAdverb(V verb,V adv,I arity){
   if(adv==(V)offsetOver || adv==(V)offsetScan || adv==(V)offsetEachpair)
-    R irVerb(verb,2);
-  if(adv==(V)offsetEach)R irVerb(verb,arity);
+    R irArrayVerb(verb,2);
+  if(adv==(V)offsetEach)R irArrayVerb(verb,arity);
   if(adv==(V)offsetEachright || adv==(V)offsetEachleft)
-    R arity==2 && irVerb(verb,2);
+    R arity==2 && irArrayVerb(verb,2);
   R 0;
 }
 Z I irEmitAdverb(IRBuilder *b,V verb,V adv,I arity){
   if(adv==(V)offsetScan || adv==(V)offsetEachleft)b->scans++;
+  if(verbsChar(verb)=='_')b->underscores++;
   R irEmit(b,arity==1?IR_ADVERB1:IR_ADVERB2,(I)(UI)verb*DT_SIZE+(I)(UI)adv);
+}
+
+// Pack a primitive and short chain into byte-sized native dispatch indices.
+// Only outer each is admitted: e.g. +/' and +\\' apply native reduction/scan
+// to each subarray. No derived functions or word-list objects are built.
+// Six indices fit in a K integer, even on a 32-bit host.
+Z I irChainValid(V *w,I n){
+  if(n<3 || n>IR_CHAIN_MAX || !irAdverb(w[0],w[1],1))R 0;
+  for(I i=2;i<n;i++)if(w[i]!=(V)offsetEach)R 0;
+  R 1;
+}
+Z I irChainEncode(V *w,I n){
+  I code=0;
+  DO(n,if(!(UI)w[i] || (UI)w[i]>255)R 0;code=(code<<8)|(I)(UI)w[i])
+  R code;
+}
+// Write the chain backwards into a fixed local array. The verifier
+// validates it once; execution only unpacks immutable verified code.
+Z I irChainDecode(I code,V *w){
+  I start=IR_CHAIN_MAX;w[start]=0;
+  while(code>0 && start){w[--start]=(V)(L)(code&255);code>>=8;}
+  R code?-1:start;
 }
 
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
@@ -658,7 +694,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   if(index<IR_MAX)b->roles[index]|=2;
   // Local values may come from calls; conservatively treat local bracket
   // application like a named call for global-slot and recursion safety.
-  b->hasCalls|=index==IR_MAX?1:2;
+  b->hasCalls|=index==IR_MAX?IR_SELF_CALL:IR_DYNAMIC_CALL;
   R irEmit(b,IR_CALL,index*IR_MAX+argc);
 }
 
@@ -775,14 +811,23 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1,0)
       && irEmit(b,IR_MODIFY,slot*DT_SIZE+op);
   }
+  if(n>=4 && (irArrayVerb(w[0],1) || irArrayVerb(w[0],2)) && adverbClass(w[1]) && adverbClass(w[2])){
+    I len=1;while(len<n && adverbClass(w[len]))len++;
+    if(len>=n || !irChainValid(w,len))R 0;
+    I code=irChainEncode(w,len);if(!code)R 0;
+    if(w[1]==(V)offsetScan)b->scans++;
+    if(verbsChar(w[0])=='_')b->underscores++;
+    b->hasChain=1;
+    R irExpr(b,fw,w+len,n-len,depth+1,0) && irEmit(b,IR_EACH_CHAIN,code);
+  }
   if(n>=3 && irAdverb(w[0],w[1],1))
     R irExpr(b,fw,w+2,n-2,depth+1,0) && irEmitAdverb(b,w[0],w[1],1);
   if(n>=4 && irAdverb(w[1],w[2],2))
     R irExpr(b,fw,w+3,n-3,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmitAdverb(b,w[1],w[2],2);
-  if(irVerb(*w,1))
+  if(irArrayVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
-  if(n>=3 && irVerb(w[1],2))
+  if(n>=3 && irArrayVerb(w[1],2))
     R irExpr(b,fw,w+2,n-2,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmit(b,(I)(UI)w[1],0);
   R 0;
@@ -835,6 +880,8 @@ Z I irVerify(IRBuilder *b){
       CSR(IR_ADVERB1,) CS(IR_ADVERB2,
         need=op==IR_ADVERB1?1:2;delta=1-need;
         if(arg<0 || !irAdverb((V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),need))R 0;)
+      CS(IR_EACH_CHAIN,V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);need=1;
+        if(start<0 || !irChainValid(w+start,IR_CHAIN_MAX-start))R 0;)
       CS(IR_POP,need=1;delta=-1)
       CS(IR_CALL,need=arg%IR_MAX;delta=1-need)
       CS(IR_RETURN,if(state.sp<1 || state.stores)R 0;continue;)
@@ -869,16 +916,23 @@ Z K irCompile(K f,K fw,K tree){
   K src=kVC(f),c=fw?kVC(fw):0;
   if(!c || c->t!=-4)R _n();
   I scans=0;for(S u=kC(src);*u;u++)if(*u=='\\')scans++;
-  for(S u=kC(src);*u;u++)if(*u=='_' && (u[1]!='f' || isalnum((UC)u[2]) || u[2]=='_'))R _n();
+  I underscores=0;
+  for(S u=kC(src);*u;u++)if(*u=='_'){
+    if(u[1]=='f' && !isalnum((UC)u[2]) && u[2]!='_')continue;
+    if(isalnum((UC)u[1]) || u[1]=='_')R _n();
+    underscores++;
+  }
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=b.scans=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
+  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=b.scans=b.underscores=b.hasChain=b.hasStore=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
   memset(b.initialized,0,sizeof(b.initialized));
   K params=kV(f)[PARAMS];b.arity=params->n;
   memset(b.initialized,1,params->n);
   // A raw backslash must actually have lowered to scan or each-left;
   // never compile a debugger/system backslash or an unrecognized form.
-  if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || !irVerify(&b))R _n();
+  // Likewise standalone underscores must become floor/drop/cut; names
+  // such as _t must never be treated as captured numeric literals.
+  if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
   // A store may replace a namespace that owns a different global slot.
   // Until general path amendments are supported, only use direct names
   // (all in this function's context) in a program containing global stores.
@@ -888,7 +942,7 @@ Z K irCompile(K f,K fw,K tree){
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
   DO(b.nc,kK(constants)[i]=ci(b.constants[i]))
   memcpy(kS(globals),b.globals,b.ng*sizeof(S));
-  memcpy(kI(roles),b.roles,b.ng*sizeof(I));kI(roles)[b.ng]=b.hasCalls;
+  memcpy(kI(roles),b.roles,b.ng*sizeof(I));kI(roles)[b.ng]=b.hasCalls | (b.hasChain && !b.hasCalls && !b.hasStore?IR_LIST_ARGS:0);
   kK(ir)[0]=ops;kK(ir)[1]=constants;kK(ir)[2]=globals;kK(ir)[3]=roles;
   R ir;
 }
@@ -900,7 +954,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
      I role=kI(kK(ir)[3])[i];
      if((role&1) && !irNumeric(*slot))R 0;
      if((role&2) && !irNumeric(*slot) && ((*slot)->t!=7 || (*slot)->n!=3))R 0;
-     globals[i]=kI(kK(ir)[3])[names->n]?0:slot)
+     globals[i]=(kI(kK(ir)[3])[names->n]&IR_CALL_MASK)?0:slot)
   R 1;
 }
 
@@ -908,7 +962,10 @@ Z I irReady(K ir,K f,K tree,K **globals){
   if(!KONA_IR || !ir || ir->t!=0 || !irFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
-  DO(p->n,if(!irNumeric(*EVP(DI(tree,i))))R 0)
+  // Pure primitive chains may consume already materialized nested arrays.
+  // Check only the top-level type; native kernels own element validation.
+  I lists=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_LIST_ARGS;
+  DO(p->n,K x=*EVP(DI(tree,i));if(!irNumeric(x) && !(lists && x && x->t==0))R 0)
   R irGlobalsReady(ir,f,globals);
 }
 
@@ -961,7 +1018,7 @@ Z K *irRunGlobal(K ir,K f,K **globals,I index){
   K names=kK(ir)[2];
   // Calls may replace entire namespaces. Never keep a borrowed slot
   // across a call; re-resolve by name even for a store's destination.
-  if(kI(kK(ir)[3])[names->n])R irGlobalSlot(kV(f)[CONTeXT],kS(names)[index]);
+  if(kI(kK(ir)[3])[names->n]&IR_CALL_MASK)R irGlobalSlot(kV(f)[CONTeXT],kS(names)[index]);
   R globals[index];
 }
 
@@ -980,7 +1037,7 @@ Z K irSelf(K ir,K f,K args){
   #endif
   K p=kV(f)[PARAMS],s=kV(f)[LOCALS];
   K names=kK(ir)[2];
-  if(kI(kK(ir)[3])[names->n]&2 || args->n!=p->n)R irInvoke(f,args,1);
+  if(kI(kK(ir)[3])[names->n]&IR_DYNAMIC_CALL || args->n!=p->n)R irInvoke(f,args,1);
   DO(args->n,if(!irNumeric(kK(args)[i]))R irInvoke(f,args,1))
   // Recursion may be deep on a small Windows thread stack. Heap frames
   // keep the large fixed-size slot, global and operand arrays off it.
@@ -1102,6 +1159,16 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
         else {a=newK(1,1);if(!a)goto cleanup;*kI(a)=yes;stack[sp++]=a;}
       }else if(!yes)pc=2*arg-2;
       continue;
+    }
+    if(op==IR_EACH_CHAIN){
+      V words[IR_CHAIN_MAX+1];irChainDecode(arg,words);
+      b=stack[--sp];
+      if(!grnt)grnt=ci(prnt);
+      z=dv_ex(0,words+IR_CHAIN_MAX-1,b);
+      if(prnt==grnt)KSET(grnt,0)
+      cd(b);
+      if(!z || fer>0)goto cleanup;
+      stack[sp++]=z;z=0;continue;
     }
     if(op==IR_ADVERB1 || op==IR_ADVERB2){
       V words[3]={(V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),0};

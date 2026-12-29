@@ -422,8 +422,58 @@ Z void testsIR(){
   x=X("f 3 4");expected=X("1 1");
   irCheck("numeric each resumes compiled execution",x&&expected&&matchI(x,expected)
           &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
-  x=X("f:{+/'x};f 1 2 3");f=X("f");
-  irCheck("stacked adverbs retain word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  // Array shapes are native primitives; chained each delegates each
+  // subarray to its original native reduction or scan.
+  struct {S cold,warm,cv,wv;} arrays[]={
+    {"f:{+/'x};f 1 2 3","f (1 2;3 4 5)","1 2 3","3 12"},
+    {"f:{+/'x};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
+    {"f:{+\\'x};f (1 2;3 4 5)","f (4 5;6 7)","(1 3;3 7 12)","(4 9;6 13)"},
+    {"f:{+/''''x};f 1 2 3","f 4 5 6","1 2 3","4 5 6"},
+    {"f:{+/''x};f ((1 2;3 4);(5 6;7 8))","f ((2 3;4 5);(6 7;8 9))","(3 7;11 15)","(5 9;13 17)"},
+    {"f:{+/'(x*/:y)};f[1 2;3 4]","f[2 3;4 5]","9 12","20 25"},
+    {"f:{+/'(2 3#x)};f 1 2 3 4 5 6","f 2 3 4 5 6 7","6 15","9 18"},
+    {"f:{+/'(+:2 3#x)};f 1 2 3 4 5 6","f 2 3 4 5 6 7","5 7 9","7 9 11"},
+    {"f:{x,y};f[1 2;3 4]","f[5;6 7]","1 2 3 4","5 6 7"},
+    {"f:{,:x};f 1 2","f 3 4","(,1 2)","(,3 4)"},
+    {"f:{<:x};f 3 1 2","f 4 2 3","1 2 0","1 2 0"},
+    {"f:{>:x};f 3 1 2","f 4 2 3","0 2 1","0 2 1"},
+    {"f:{=:x};f 3 1 3","f 4 2 4","(0 2;,1)","(0 2;,1)"},
+    {"f:{x#y};f[2 3;1 2 3 4 5 6]","f[2 2;4 5 6 7]","(1 2 3;4 5 6)","(4 5;6 7)"},
+    {"f:{_ x};f 2.5 3.7 -1.2","f 4.5 -2.7","2 3 -2","4 -3"},
+    {"f:{x _ y};f[2;1 2 3 4]","f[-2;1 2 3 4]","3 4","1 2"},
+    {"f:{+/'(x _ y)};f[0 2;1 2 3 4]","f[0 2 4;1 2 3 4 5 6]","3 7","3 7 11"},
+    {"g:10;f:{g+ +/'x};f (1 2;3 4)","g:20;f (5 6;7 8)","13 17","31 35"},
+    {"f:{,/'(2 2 2#x)};f 1 2 3 4 5 6 7 8","f 2 3 4 5 6 7 8 9","(1 2 3 4;5 6 7 8)","(2 3 4 5;6 7 8 9)"},
+  };
+  DO(AE(arrays),
+    x=X(arrays[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(arrays[i].cv);
+    irCheck(arrays[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(arrays[i].warm);expected=X(arrays[i].wv);
+    irCheck(arrays[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("f:{+/'x};f (1 2;3 4)");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f;(1 2;(1;\"a\"));:]");
+  irCheck("chain element error without fallback",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f:{x+_t};f 1");f=X("f");
+  irCheck("system underscore still declines compilation",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("g:0;f:{g+:1;+/'x};f 1 2");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f (1 2;3 4)");expected=X("3 7");
+  irCheck("chain with stores keeps list-argument fallback",x&&expected&&matchI(x,expected)
+          &&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(expected);cd(x);
+  x=X("g");irCheck("list fallback executes store once",x&&x->t==1&&*kI(x)==2);cd(x);cd(f);
+  x=X("f:{+/'''''x};f 1 2 3");f=X("f");
+  irCheck("oversized chain retains word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("f:{+/\\x};f 1 2 3");f=X("f");
+  irCheck("non-each outer chain retains word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   x=X("f:{x-:/y};f[2;5]");f=X("f");
   irCheck("monadic iteration retains word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   cd(KTREE);

@@ -91,6 +91,14 @@
 
 ## Compiled functions
 
+- K obtains its performance primarily from native array primitives, not
+  scalar looping. The bytecode compiler exists to avoid reparsing and
+  streamline execution/dispatch. Preserve the native vector, array and
+  adverb implementations (including alternate optimized kernels). Do not
+  scalarize an array operation, replace it with a bytecode loop, or assume
+  that scalar-loop benchmark speedups represent typical K performance.
+  Benchmark representative array expressions and report workload sizes.
+
 - The type-7 brace function retains its source and legacy word cache. Its
   optional CACHE_IR slot owns an immutable program (instruction vector,
   constant pool, global-name symbol vector, and global role/call-kind flags); nil means the compiler declined the body. The program
@@ -198,7 +206,7 @@
   native index evaluation can fail before the RHS. More general indexed
   paths, holes, and qualified writes remain on the word path.
 - ADVERB1/ADVERB2 pack native primitive and adverb indices. Lower only
-  a single adverb on the existing numeric-verb whitelist: dyadic
+  a single adverb on the numeric/structural-verb whitelist: dyadic
   over/scan/each-pair with optional seed, explicit monadic each,
   dyadic each/each-right/each-left. Evaluate right before left and
   reuse dv_ex with a temporary word array (including native each
@@ -207,8 +215,28 @@
   preserve debugger/system fallback. Own and release stack operands
   and partially constructed native adverb results on all error paths;
   never replay a caller after execution begins.
-- Next: callable/chained adverbs and monadic iteration (reuse native
-  valence semantics); extend indexed paths and argument types where
+- Native structural primitives now lower directly: flip, enlist, join,
+  grade up/down, group, take/reshape, floor, drop/cut. Their single
+  adverbs reuse the same whitelist. Augmented stores retain the narrower
+  existing whitelist. A standalone source underscore must lower to its
+  native primitive; reserved/system names and unrecognized underscores
+  still decline (the _f exception is unchanged).
+- EACH_CHAIN encodes a primitive and up to five adverbs as checked
+  byte-sized dispatch indices in a K integer, with at least two adverbs and
+  outer each only (e.g. +/' or +\' and nested each). Unpack a short
+  local array and call dv_ex once; retain native reduction and scan
+  kernels, not loops in bytecode. The last roles entry now contains
+  call-kind bits and a separate list-entry bit; mask the call-kind bits
+  when deciding whether global slots can be borrowed.
+- For programs with a primitive each chain, no calls and no stores,
+  accept top-level general-list parameters as well as numeric data.
+  Do not traverse or validate the contents before running: the native
+  array primitives handle element types. Other programs retain the
+  previous preflight. Programs with list input and stores/calls decline
+  before execution, and remain eligible for numeric compiled calls.
+- Next: callable adverbs (preserve legacy parent/grandparent/closure
+  state, not just valence), other chains, monadic iteration, extend
+  indexed paths and argument types where
   proven safe; nested functions/
   closures (explicit lifetime/environment ownership, no captured frame
   pointers in shared code).

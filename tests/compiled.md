@@ -153,8 +153,8 @@ exercise reads and writes with randomized index shapes and values.
 
 ## Primitive adverbs
 
-The compiler now handles a single adverb attached to a primitive from
-the existing numeric-verb whitelist:
+The compiler handles a single adverb attached to a primitive from
+the numeric and structural-verb whitelist:
 
 - Unseeded and seeded reduction (`+/x`, `x+/y`).
 - Unseeded and seeded scan (`+\x`, `x+\y`).
@@ -173,11 +173,42 @@ constructed results if an element operation fails.
 
 Only source backslashes actually lowered to scan or each-left are
 accepted: debugger/system backslashes, or unrecognized backslash
-syntax, still decline compilation. Chained adverbs, monadic
-over/scan iteration/convergence, named/anonymous callable adverbs and
-other unsupported primitive forms remain on the legacy path.
-The numeric argument preflight still applies; an incompatible argument
-can fall back for that invocation without discarding valid IR.
+syntax, still decline compilation.
+
+## Structural arrays and each chains
+
+The bytecode compiler avoids reparsing and unnecessary dispatch; it
+does not scalarize array operations. In addition to existing numeric
+verbs, flip, enlist, join, grade up/down, group, take/reshape, floor and
+drop/cut use the native dispatch table directly. These verbs also
+participate in the permitted single-adverb forms. Augmented assignment
+retains its previous whitelist. Standalone source underscores must
+lower to floor/drop/cut; reserved/system names (other than the existing
+self-call spelling `_f`) are still excluded.
+
+`EACH_CHAIN` handles a prefix primitive followed by two to five adverbs,
+where the first is an eligible unseeded primitive adverb and every
+outer adverb is each. Examples:
+
+- `{+/'x}`: sum each row of a nested array.
+- `{+\'x}`: scan each row.
+- `{+/''x}`: apply row reduction within another nesting level.
+- `{+/'(2 3#x)}`: reshape a vector and reduce rows.
+- `{+/'(+:2 3#x)}`: reshape, transpose and reduce columns.
+
+It packs native dispatch indices into one instruction operand (checked
+for range and maximum chain length), reconstructs a small stack-local word array, and calls
+`dv_ex()` without creating or reparsing a derived function. The native
+adverb machinery still decides how to traverse the array and selects
+optimized inner kernels.
+
+For a program with an each chain and no calls or stores, the preflight
+also admits type-0 general-list arguments. This is a shallow type
+check, not a traversal or validation pass over the array; the native
+operations retain their element semantics. Incompatible argument
+types still fall back without invalidating the program. Other chains,
+monadic over/scan iteration/convergence, named/anonymous callable
+adverbs and other unsupported forms remain on the legacy path.
 
 The C tests assert cold compilation and warm execution without CACHE_WD,
 including native element and length errors, empty vectors, global
@@ -186,8 +217,9 @@ both modes for fixed and randomized operand shapes.
 
 Unsupported bodies (including other system names, unsupported adverbs and nested
 functions)
-retain the existing evaluator. Non-numeric arguments and incompatible
-environments also fall back before execution begins. The compiler limits
+retain the existing evaluator. Arguments outside the supported numeric/
+general-list entry cases and incompatible environments also fall back
+before execution begins. The compiler limits
 a program to 128 instructions, frame slots and compiler recursion levels;
 larger expressions fall back.
 
