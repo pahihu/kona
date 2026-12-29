@@ -347,3 +347,29 @@ fast paths. Qualified writes and nested closure construction remain on
 the word path. Debug tests require cold compilation and cache-evicted warm
 execution for the new forms; differential tests also cover rebinding,
 aliasing and error paths.
+
+### Independent nested literals and computed target continuation
+
+LITERAL_CALLABLE places an independent, unactivated brace template in
+the immutable constant pool and clones it on each execution. The raw
+target can participate in bracket calls, two-word prefix calls, prefix
+and direct-left infix adverbs, and construction of derived callables.
+The native bridge retains projection binding and the existing context
+rules. The independent-literal subset accepts parameter-only numeric
+primitive expressions; free-name capture, standalone brace values,
+nested literal bodies and complex closures remain interpreted. This is
+not general lexical closure conversion. Fresh nested instances may
+still compile/parse their own bodies.
+
+Computed prefix targets, including projections returned by bracket
+application and parenthesized derived primitives, are evaluated after
+the RHS. Arbitrary computed infix targets and computed left operands
+still decline compilation.
+
+Single-index numeric-vector APPLY now calls the same native at_verb
+kernel that of() would use, skipping construction and collapse of the
+singleton argument list. No vector elements are evaluated in bytecode.
+Debug tests assert cold compilation and cache-evicted warm execution,
+including escaped projections, numeric index shape, a trapped index
+error and subsequent successful execution. Dynamic capture cases stay
+on the legacy path; the existing reference-release assertion remains.

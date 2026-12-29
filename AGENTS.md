@@ -221,8 +221,8 @@ when their semantics and context are identical to the general application.
   expression is supported; explicit holes share the native projection
   machinery. PREFIX handles two-word juxtaposition and prefix adverb
   chains on resolved local/global targets, including computed RHS.
-  Ambiguous longer juxtaposition and inline closure literals remain
-  interpreted.
+  Ambiguous longer juxtaposition and capturing closure literals remain
+  interpreted (see independent-literal tier below).
 - Control statements use backward JUMP (while) or DO_ENTER/DO_NEXT
   (do), with a private owning integer counter on the operand stack for
   each active counted loop. Evaluate the count once; negative/zero counts
@@ -305,8 +305,8 @@ when their semantics and context are identical to the general application.
   for a cold parent whose actual cache was subsequently invalidated.
   General PREFIX/INFIX forms cover computed RHS, local targets and
   bounded adverb chains. INFIX loads only a direct left operand;
-  computed left operands and inline callable literals remain on the
-  word path because legacy context setup precedes their evaluation. Verify repeated callable application,
+  computed left operands remain on the word path because legacy context
+  setup precedes their evaluation; independent raw literals are described below. Verify repeated callable application,
   dynamic rebinding, captured locals, projections and errors without
   replay, including with the outer word cache removed.
 - Next: eliminate remaining argument-mode restrictions without changing
@@ -323,3 +323,35 @@ when their semantics and context are identical to the general application.
   aliases, noneligible arguments, cold/warm caches, and reference release.
   Update tests/compiled.md and this roadmap with actual coverage and
   remaining fallback cases. Deliver a numbered git-am patch and test log.
+
+### Independent callable templates and single-index application
+
+- LITERAL_CALLABLE refers to a private, unactivated type-7 brace template
+  in the constant pool. Clone it at execution, so its CACHE_TREE, CACHE_WD
+  and projection state never belong to the immutable outer program.
+  Do not lower single-word brace returns or assignments as raw targets:
+  ex2 performs additional parent/grandparent transitions there.
+- The initial literal subset is deliberately independent: explicit or
+  implicit parameters, numeric/primitive expressions, no free names,
+  local bindings, nested literals, system names or control forms.
+  Preserve fallback for dynamic capture (including earlier calls in a
+  zero-argument parent). A literal's activation still uses the native
+  application bridge, and its own body can compile or interpret normally.
+  The fresh literal can still require parsing its own body; sharing
+  nested programs across independent instantiations is future work.
+- Use irTarget for named, computed and inline targets where applicable.
+  Prefix accepts computed waiting expressions and independent literals;
+  explicit infix adverbs accept independent literal or named targets
+  with direct left operands. Keep arbitrary computed infix targets and
+  computed left operands on words until native target-context setup can
+  be staged separately. Do not equate standalone brace-value semantics
+  with raw bracket/prefix target semantics.
+- Numeric vector APPLY with one evaluated non-hole index and no enclosing
+  context uses at_verb directly: of(vector;enlist index) calls that same
+  kernel and collapses the singleton outer list. Preserve scalar, vector,
+  empty, nested-list and nil selectors, index errors and native kernels.
+  Other targets, arities and projection holes use the existing bridge.
+- Test independent inline bracket/prefix/adverb calls, partial application
+  and computed prefix projections with CACHE_WD evicted, plus dynamic
+  capture fallback, errors and reference release. Do not broaden closure
+  support merely because basic arithmetic examples agree.

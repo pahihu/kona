@@ -470,7 +470,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_MAX=128, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16};
 I KONA_IR=1;
 typedef struct {
@@ -699,6 +699,55 @@ Z I irNamedTarget(IRBuilder *b,K fw,V word){
   R irEmit(b,IR_GLOBAL,global);
 }
 
+// A raw application target is evaluated by ex_, not single-word ex2.
+// A brace literal in this position does not itself execute the latter's
+// parent/grandparent transitions. Keep an unactivated template, then
+// instantiate a fresh function for each evaluation, never a cached frame.
+// Only independent brace bodies are admitted in this tier. A literal
+// which reads free names or mutates a binding may have legacy dynamic
+// linkage beyond the immediate call. Its enclosing body stays on words.
+Z I irIndependentLiteral(K x){
+  K source=kV(x)[CODE],params=kV(x)[PARAMS];
+  if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
+  S p=kC(source);
+  if(*p=='['){p=strchr(p,']');if(!p)R 0;p++;}
+  if(!*p)R 0;
+  while(*p){
+    if(isalpha((UC)*p)){
+      S end=p+1;while(isalnum((UC)*end) || *end=='_')end++;
+      if(!DE(params,spn(p,end-p)))R 0;
+      p=end;
+    }else{
+      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()",*p))R 0;
+      p++;
+    }
+  }
+  R 1;
+}
+
+enum {IR_TARGET_BRACKET,IR_TARGET_PREFIX,IR_TARGET_INFIX};
+Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
+  I slot=irSlot(b,word),global=slot<0?irGlobalIndex(b,fw,word):-1;
+  if(slot>=0 || global>=0)R irNamedTarget(b,fw,word);
+  K locals=kV(fw)[LOCALS];
+  DO(locals->n,if(word==EVP(DI(locals,i))){
+    K e=DI(locals,i);K x=EV(e);
+    if(x && xt==7 && xn==3){
+      if(*kS(kK(e)[0])==sp("_f") || kV(x)[CONJ] ||
+         kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irIndependentLiteral(x) || b->nc==IR_MAX)R 0;
+      b->constants[b->nc]=x;
+      b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
+      R irEmit(b,IR_LITERAL_CALLABLE,b->nc++);
+    }
+    // A computed word list may evaluate to a callable or an indexable
+    // value. Its normal operand lowering owns the result on the stack.
+    if(mode==IR_TARGET_BRACKET || (mode==IR_TARGET_PREFIX && x && xt==7 && xn==0))
+      R irOperand(b,fw,word,depth,0,0);
+    R 0;
+  })
+  R 0;
+}
+
 // General bracket application: arguments first, then target. The target
 // can be a binding, a computed value or a primitive. _f retains its
 // dedicated fast activation for full-arity recursion.
@@ -721,7 +770,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
     }else{
       I slot=irSlot(b,callee),global=slot<0?irGlobalIndex(b,fw,callee):-1;
       if(slot>=0 || global>=0){if(!irNamedTarget(b,fw,callee))R 0;}
-      else if(!irOperand(b,x,callee,depth+1,0,0))R 0;
+      else if(!irTarget(b,x,callee,depth+1,IR_TARGET_BRACKET))R 0;
       code=irChainEncode(kW(x)+1,len-1);
       if(!code || !irEmit(b,IR_DERIVE,code))R 0;
     }
@@ -750,7 +799,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   }else{
     I global=irGlobalIndex(b,fw,callee);
     if(global>=0){b->roles[global]|=2;if(!irEmit(b,IR_GLOBAL,global))R 0;}
-    else if(!irOperand(b,x,callee,depth+1,0,0))R 0;
+    else if(!irTarget(b,x,callee,depth+1,IR_TARGET_BRACKET))R 0;
   }
   b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
   R irEmit(b,IR_APPLY,argc);
@@ -817,13 +866,7 @@ Z I irPrefix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=1;while(len<n && adverbClass(w[len]))len++;
   if(len>=n || len>IR_CHAIN_MAX || (len==1 && n!=2))R 0;
   if(len==1 && (UI)w[1]<=DT_SIZE)R 0;
-  I slot=irSlot(b,*w),global=-1;
-  if(slot<0)global=irGlobalIndex(b,fw,*w);
-  if(slot<0 && global<0)R 0;
-  if(slot>=0 && !b->initialized[slot])R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0))R 0;
-  if(slot>=0){if(!irEmit(b,IR_LOAD,slot))R 0;}
-  else {b->roles[global]|=2;if(!irEmit(b,IR_GLOBAL,global))R 0;}
+  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,*w,depth+1,IR_TARGET_PREFIX))R 0;
   I code=len>1?irChainEncode(w+1,len-1):0;
   if(len>1 && !code)R 0;
   for(I i=1;i<len;i++)if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
@@ -870,7 +913,7 @@ Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
 Z I irInfix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=2;while(len<n && adverbClass(w[len]))len++;
   if(len<3 || len>=n || len>IR_CHAIN_MAX+1)R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irNamedTarget(b,fw,w[1])
+  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,w[1],depth+1,IR_TARGET_INFIX)
      || !irDirectOperand(b,fw,*w))R 0;
   I code=irChainEncode(w+2,len-2);if(!code)R 0;
   for(I i=2;i<len;i++)if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
@@ -937,9 +980,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(n>1 && n<=IR_CHAIN_MAX && (UI)*w>DT_SIZE){
     I i=1;while(i<n && adverbClass(w[i]))i++;
     if(i==n){
-      I slot=irSlot(b,*w),global=slot<0?irGlobalIndex(b,fw,*w):-1;
-      if(slot>=0 || global>=0){if(!irNamedTarget(b,fw,*w))R 0;}
-      else if(!irOperand(b,fw,*w,depth+1,0,0))R 0;
+      if(!irTarget(b,fw,*w,depth+1,IR_TARGET_BRACKET))R 0;
       I code=irChainEncode(w+1,n-1);if(!code)R 0;
       for(I j=1;j<n;j++)if(w[j]==(V)offsetScan || w[j]==(V)offsetEachleft)b->scans++;
       b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
@@ -1071,6 +1112,7 @@ Z I irVerify(IRBuilder *b){
     I op=b->code[2*pc],arg=b->code[2*pc+1];
     SW(op){
       CSR(IR_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
+      CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
       CS(IR_VERB,if(arg<DT_VERB_OFFSET || arg>=DT_SPECIAL_VERB_OFFSET)R 0;delta=1)
       CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
         if(start<0 || start>=IR_CHAIN_MAX-1 || (UI)w[start]<DT_VERB_OFFSET || (UI)w[start]>=DT_SPECIAL_VERB_OFFSET)R 0;
@@ -1158,7 +1200,8 @@ Z K irCompile(K f,K fw,K tree){
   K ir=newK(0,4);U(ir)
   K ops=newK(-1,2*b.n),constants=newK(0,b.nc),globals=newK(-4,b.ng),roles=newK(-1,b.ng+1);M(ir,ops,constants,globals,roles)
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
-  DO(b.nc,kK(constants)[i]=ci(b.constants[i]))
+  DO(b.nc,K x=b.constants[i];kK(constants)[i]=xt==7?kclone(x):ci(x);
+     if(!kK(constants)[i]){cd(ir);cd(ops);cd(constants);cd(globals);cd(roles);R 0;})
   memcpy(kS(globals),b.globals,b.ng*sizeof(S));
   memcpy(kI(roles),b.roles,b.ng*sizeof(I));kI(roles)[b.ng]=b.hasCalls | (b.general?IR_GENERAL:0) | (b.hasChain && !b.hasCalls && !b.hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0);
   kK(ir)[0]=ops;kK(ir)[1]=constants;kK(ir)[2]=globals;kK(ir)[3]=roles;
@@ -1404,6 +1447,16 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_APPLY || op==IR_PRIMITIVE){
       K target=op==IR_APPLY?stack[--sp]:0;
       I argc=op==IR_APPLY?arg:arg%IR_MAX;
+      // of(vector;enlist index) is exactly at_verb(vector;index).
+      // Avoid allocating/collapsing the singleton argument list, but
+      // retain the same native kernel and all its index-shape semantics.
+      if(target && (target->t==-1 || target->t==-2) && argc==1 &&
+         stack[sp-1] && !encf && !encp){
+        K index=stack[--sp];
+        z=at_verb(target,index);cd(index);cd(target);
+        if(!z || fer>0)goto cleanup;
+        stack[sp++]=z;z=0;continue;
+      }
       K args=argc?irTakeArgs(stack,&sp,argc):_n();if(!args){cd(target);goto cleanup;}
       if(op==IR_PRIMITIVE){
         V words[2]={(V)(L)(arg/IR_MAX),0};
@@ -1417,6 +1470,10 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       cd(target);cd(args);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
+    }
+    if(op==IR_LITERAL_CALLABLE){
+      K literal=kclone(kK(constants)[arg]);if(!literal)goto cleanup;
+      stack[sp++]=literal;continue;
     }
     if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
     if(op==IR_NIL){stack[sp++]=_n();continue;}

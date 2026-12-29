@@ -441,6 +441,45 @@ Z void testsIR(){
     irCheck(moreApplications[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
           && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   )
+  // Raw inline literals and computed application targets are recreated
+  // from owning templates/stack operands, not parsed dictionary entries.
+  struct {S cold,warm,cv,wv;} targets[]={
+    {"f:{{x+1}[x]};f 2","f 4","3","5"},
+    {"f:{{[a;b]a+b}[x;y]};f[2;3]","f[4;5]","5","9"},
+    {"f:{{x+y}[x;]};p:f 3;p 10","q:f 5;q 10","13","15"},
+    {"f:{{x+1} x};f 2","f 4","3","5"},
+    {"f:{{x+1}'x};f 1 2","f 3 4","2 3","4 5"},
+    {"f:{x {x+y}/y};f[10;1 2]","f[20;3 4]","13","27"},
+    {"f:{p:{x+1}';p[x]};f 1 2","f 3 4","2 3","4 5"},
+    {"f:{(+/) x};f 1 2","f 3 4","3","7"},
+    {"g:{x+y};f:{(g[x;]) y};f[2;3]","f[4;5]","5","9"},
+    {"g:{x+y};f:{(g[x;])'y};f[2;3 4]","f[4;5 6]","5 6","9 10"},
+    {"f:{x[y]};f[10 20 30;1]","f[1.5 2.5 3.5;,2]","20",",3.5"},
+    {"f:{x[y]};f[10 20 30;0 2]","f[4 5 6;!0]","10 30","!0"},
+    {"f:{x[y]};f[10 20 30;(0;1 2)]","f[4 5 6;(2;0 1)]","(10;20 30)","(6;4 5)"},
+  };
+  DO(AE(targets),
+    x=X(targets[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(targets[i].cv);
+    irCheck(targets[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(targets[i].warm);expected=X(targets[i].wv);
+    irCheck(targets[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("f:{a:x;{x+a}[2]};f 3");f=X("f");K captureExpected=X("5");
+  irCheck("free-name literal retains native closure context",x&&captureExpected&&matchI(x,captureExpected)
+          &&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(captureExpected);cd(f);
+  x=X("f:{x[y]};f[10 20 30;0]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[10 20 30;];3;:]");
+  irCheck("single vector index error without fallback",x&&x->t==0&&x->n==2
+          &&kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f[10 20 30;2]");captureExpected=X("30");
+  irCheck("single vector index resumes warm",x&&captureExpected&&matchI(x,captureExpected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(captureExpected);cd(f);
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},
