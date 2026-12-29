@@ -133,8 +133,8 @@ Z void testsIR(){
   result=X("g[1]+g[2]");irCheck("multiple dynamic calls stay on native words",result&&result->t==1&&*kI(result)==9
         &&irTopHits==hits);cd(result);
   hits=irTopHits;
-  result=X("a:7;a+2");irCheck("multiple top-level statements stay on native words",result&&result->t==1&&*kI(result)==9
-        &&irTopHits==hits);cd(result);
+  result=X("a:7;a+2");irCheck("multiple top-level statements compile",result&&result->t==1&&*kI(result)==9
+        &&irTopHits==hits+1);cd(result);
   hits=irTopHits;
   result=X("a:1 2+1 2 3");irCheck("failed top-level RHS executes only once",result&&result->t==6&&fer>0
         &&irTopHits==hits+1);cd(result);
@@ -163,6 +163,74 @@ Z void testsIR(){
   result=X("alias:v");cd(result);
   result=X("v+:1");cd(result);
   result=X("alias");irCheck("top-level numeric amendment preserves aliases",result&&result->t==-1&&result->n==3&&*kI(result)==10);cd(result);
+  // Every admitted control form or amendment must actually enter IR.
+  struct {S source,expected;} sequences[]={
+    {"seq:7;seq+2","9"},
+    {"seq:1;;seq+2","3"},
+    {"seq:0;if[1;seq:9];seq","9"},
+    {"seq:0;if[0;seq:9];seq","0"},
+    {"seq:0;:[1;seq:3;seq:9];seq","3"},
+    {"seq:0;:[0;seq:3;seq:9];seq","9"},
+    {"seq:0;do[5;seq+:2];seq","10"},
+    {"seq:0;do[0;seq+:2];seq","0"},
+    {"seq:0;while[seq<5;seq+:1];seq","5"},
+    {"seq:0;do[3;do[2;seq+:1]];seq","6"},
+    {"seq:10 20 30;seq[1]:99;seq","10 99 30"},
+    {"seq:10 20 30;seq[1]+seq[2]","50"},
+    {"seq:10 20 30;seq[0]:seq[1]+5;seq","25 20 30"},
+    {"seq:(1 2;3 4);seq[1;0]+seq[0;1]","5"},
+    {"seq:1 2 3;do[2;seq[0]+:seq[1]];seq","5 2 3"},
+    {"seq:1 2 3;while[seq[0]<5;seq[0]+:2];seq","5 2 3"},
+    {"seq:10 20 30;seq[0 2]+:1;seq","11 20 31"},
+    {"seq:10 20 30;seq[1]+:5","25"},
+    {"seq:10 20 30;seq[]+:1;seq","11 21 31"},
+    {"seq:(1 2;3 4);seq[1;0]:9;seq","(1 2;9 4)"},
+    {"seq:10 20 30;oldseq:seq;seq[1]:5;oldseq","10 20 30"},
+    {"seq:(1 2;3 4);oldseq:seq;seq[1;0]:9;oldseq","(1 2;3 4)"},
+    {"seq:1;seq:(1 2;3 4);seq+:1;seq","(2 3;4 5)"},
+    {"seq:1;:[1;seq+3;1 2+1 2 3]","4"},
+  };
+  DO(AE(sequences),
+    // Reset each independent case to the numeric entry domain.
+    K reset=X("seq:0");cd(reset);
+    I before=irTopHits;
+    K actual=X(sequences[i].source);I ran=irTopHits==before+1;
+    K expected=X(sequences[i].expected);
+    irCheck(sequences[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
+  // The new tier may construct lists but does not inspect arbitrary
+  // pre-existing nested objects to prove they are free of callables.
+  result=X("seq:(1 2;3 4)");cd(result);
+  hits=irTopHits;
+  result=X("seq:7;seq+2");irCheck("preexisting nested operand stays native",result&&result->t==1&&*kI(result)==9&&irTopHits==hits);cd(result);
+  hits=irTopHits;
+  result=X("dictseq:1 2!3 4;dictseq");
+  irCheck("numeric dictionary construction stays native",result&&result->t==5&&result->n==2&&irTopHits==hits);cd(result);
+  hits=irTopHits;
+  result=X("seq:0;g[4];seq:7");
+  irCheck("top mixed callable/store stays native",result&&result->t==1&&*kI(result)==7&&irTopHits==hits);cd(result);
+  result=X("c");irCheck("native mixed sequence calls target once",result&&result->t==1&&*kI(result)==2);cd(result);
+  hits=irTopHits;
+  result=X(".k.toptest.a:8;.k.toptest.a");
+  irCheck("qualified sequence write stays native",result&&result->t==1&&*kI(result)==8&&irTopHits==hits);cd(result);
+  // Earlier side effects must survive an error exactly once, and later
+  // statements must not run. No retry through native words is allowed.
+  hits=irTopHits;
+  result=X("seq:0;seq+:1;seq:1 2+1 2 3;seq:99");
+  irCheck("top-level sequence failed RHS",result&&result->t==6&&fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("seq");irCheck("top sequence stops after error",result&&result->t==1&&*kI(result)==1);cd(result);
+  hits=irTopHits;
+  result=X("seq:10 20 30;seq[9]:3;seq:0");
+  irCheck("top indexed error stops sequence",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("seq");irCheck("top indexed error leaves binding",result&&result->t==-1&&result->n==3&&*kI(result)==10);cd(result);
+  hits=irTopHits;
+  result=X("seq:0;do[3;seq+:1;:[seq=2;1 2+1 2 3;0]];seq:99");
+  irCheck("top-level loop error unwinds once",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("seq");irCheck("top loop stops on second iteration",result&&result->t==1&&*kI(result)==2);cd(result);
   cd(KTREE);KTREE=Kd();
   }
   K x=X("f:{x-y*z};f[10;2;3]"),f=X("f");

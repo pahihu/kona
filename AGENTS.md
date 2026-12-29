@@ -607,3 +607,37 @@ when their semantics and context are identical to the general application.
   workloads rather than asserting a speedup. Next: reduce one-shot
   build/materialization cost; broaden statement sequencing and general
   assignments/applications with explicit error and context coverage.
+
+### Top-level sequences, controls and data amendments
+
+- Use irSequence with returns disabled to lower a whole source entry,
+  verifying all statements and branches before starting it. The extended
+  IR_TOP_DATA tier accepts numeric scalar/vector and nil constants and
+  namespace bindings on entry (including parser-created nil destinations).
+  Lists constructed by the program are allowed, but do not assume an
+  arbitrary pre-existing nested object is free of callables. No function
+  literal, dynamic callable, system verb, qualified write or raw return.
+- Conditional, if, while and do use the existing verified branches,
+  counted-loop counters, error scopes and statement cleanup. Do not retry
+  any statement after a failed execution, including a failed loop body or
+  indexed RHS. Keep the native top-level fam rule and final cleanup.
+- Full explicit bracket applications in this tier are data indexing;
+  allow them in expressions, indices, RHSs and loop tests. Exclude holes,
+  empty bracket applications, prefix calls and primitive projections.
+  The existing APPLY bridge retains conservative global re-resolution.
+  Dyadic ! can construct dictionaries even from numeric vectors, so
+  reject it in this tier (also under adverbs or as an amendment verb).
+  This preserves the closed numeric/nil/list data domain; arbitrary
+  callable applications still use the old single-final-application tier
+  or native words. No data-domain check traverses array contents.
+- Indexed replacement and numeric dyadic amendment use the already
+  evaluated native path and RHS, including empty paths and multiple
+  indices. Preserve COW and native errors. Numeric whole-binding MODIFY
+  remains fast; if a prior statement changed that binding to a nonnumeric
+  constructed value, use irAmend on the evaluated RHS and empty path,
+  not a body restart. The helper also serves the existing IR_AMEND.
+- Test explicit dispatch, new nil destinations, control loop errors and
+  no replay, copy-on-write, data indexing combined with mutation, and
+  fallback on callable/pre-existing nested/namespace-producing operands.
+  Next: broaden mixed call/store and callable top-level sequencing with
+  explicit native statement context, and reduce one-shot allocation cost.

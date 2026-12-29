@@ -38,6 +38,7 @@ def test_top():
         "r:+/a", "s:(a;b)", "g:{x+3}", "c:g[4]",
         "d:g 5", "e:g[1]+g[2]", "a:4",
         "p:a", "v:!100000", "w:+/2+v",
+        "u:10 20 30;u[0]:u[1]+1;do[2;u[2]+:u[0]];u",
     ]
     # Use -x for independent expressions, including a representative
     # vector operation; use a script for actual persistent bindings.
@@ -45,12 +46,46 @@ def test_top():
                        "1 2+1 2 3", "+/2+!100000", "a:10 20 30",
                        "{x+1}[5]", "{x+1} 5", "3 4[0]", "(1;2)[1]"]:
         compare(expression)
+    # New call-free sequence tier: compare controls, aliasing, native
+    # amendment results, failure propagation and right-to-left RHSs.
+    sequences = [
+        "a:7;a+2", "a:1;;a+1", "a:1;a:2;", "a:0;do[5;a+:2];a",
+        "a:0;do[0;a+:2];a", "a:0;while[a<5;a+:1];a",
+        "a:0;while[a<0;a+:1];a", "a:0;do[3;do[2;a+:1]];a",
+        "a:0;if[1;a:9];a", "a:0;if[0;a:9];a",
+        "a:0;:[1;a:3;a:9];a", "a:0;:[0;a:3;a:9];a",
+        "a:2;:[1;a+3;1 2+1 2 3]", "a:2;:[0;a+3;1 2+1 2 3]",
+        "a:1;while[1 2;a+:1];a", "a:1;a:1 2+1 2 3;a:8",
+        "a:10 20 30;a[1]:99;a", "a:10 20 30;a[0 2]+:1;a",
+        "a:10 20 30;a[1]+:5", "a:10 20 30;a[]+:1;a",
+        "a:(1 2;3 4);a[1;0]:9;a", "a:10 20 30;b:a;a[1]:5;b",
+        "a:1;a:(1 2;3 4);a+:1;a", "a:10 20 30;a[9]:3;a",
+        "a:10 20 30;a[1]+a[2]", "a:10 20 30;a[0]:a[1]+5;a",
+        "a:(1 2;3 4);a[1;0]+a[0;1]", "a:1 2 3;do[2;a[0]+:a[1]];a",
+        "a:1 2 3;while[a[0]<5;a[0]+:2];a", "a:1 2 3;a[9]+a[0]",
+        "a:1 2 3;a[];a", "a:1 2 3;a[;];a",
+        "d:1 2!3 4;#d", "a:0;do[3;a+:1;:[a=2;1 2+1 2 3;0]];a:99",
+        "a:1;:a;a:2", "a:1;a:1.5;a+:2;a", "a:1;b:a;a+:2;b",
+        "a:1;a:b:2;a+b", "a:0;do[3;a+:1;a*:2];a",
+        "a:0;if[1;a:1;a+:2];a", "a:10 20 30;a[0 2]:7 8;a",
+        "a:10 20 30;a[0 2]+:1 2;a", "a:1;a+:1 2 3;a",
+    ]
+    rng = random.Random(8342)
+    for _ in range(60):
+        x,y,n = rng.randrange(1,20),rng.randrange(1,20),rng.randrange(0,8)
+        sequences.extend([f"a:{x};do[{n};a+:{y}];a",
+                          f"a:{x};while[a<{x+y*n};a+:{y}];a",
+                          f"a:{x} {y} {n};b:a;a[0 2]+:{x};(a;b)",
+                          f"a:{x};:[a>{y};a+:{n};a-:{n}];a"])
+    for expression in sequences:
+        compare(expression)
+    print(f"Top-level sequence/control/amendment differential tests: {len(sequences)} PASS")
     with tempfile.TemporaryDirectory() as temp:
         path = os.path.join(temp, "top.k")
         with open(path, "w") as f:
             # Loader executes source lines individually; explicit output
             # avoids relying on whether stdin is a terminal.
-            f.write("\n".join(lines + ['`0:,5:(a;b;r;s;c;d;e;p;w)']) + "\n")
+            f.write("\n".join(lines + ['`0:,5:(a;b;r;s;c;d;e;p;w;u)']) + "\n")
         outputs = []
         for compiled in (False, True):
             e = dict(env)
@@ -61,7 +96,7 @@ def test_top():
             assert p.returncode == 0, (path, p)
             outputs.append((p.stdout, p.stderr))
         assert outputs[0] == outputs[1], outputs
-        assert b"5000150000" in outputs[0][0] and b"10 20 30" in outputs[0][0], outputs
+        assert b"5000150000" in outputs[0][0] and b"10 20 30" in outputs[0][0] and b"21 20 72" in outputs[0][0], outputs
     print("Top-level expressions and persistent script bindings: PASS")
 
 

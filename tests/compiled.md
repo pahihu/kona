@@ -577,8 +577,43 @@ runs independent `-x` expressions and a script with separate source
 lines and persistent bindings. `KONA_NO_IR=1` retains the native entry
 (the debug IR fixtures enable IR explicitly to test the compiler).
 
-Multiple statements, control forms, indexed/qualified writes, arbitrary
-capture values, system commands and compositions of dynamic calls or
-calls with stores stay on native words. This tier is a correctness
+In the initial tier, multiple statements, control forms, indexed/qualified
+writes, arbitrary capture values, system commands and compositions of
+dynamic calls or calls with stores stayed on native words. See the extension
+below. This tier is a correctness
 foundation, not a claim that one-shot compilation saves parsing time;
 only cached brace programs amortize compilation today.
+
+## Top-level statement sequences and data indexing/amendment
+
+The one-shot entry now invokes the existing sequence builder with return
+lowering disabled, admitting direct numeric namespace statements,
+conditionals, `if`, `while` and `do`, including nested controls and empty
+statements. All bytecode is verified and all referenced bindings are
+checked before executing the first statement. The extended `IR_TOP_DATA`
+tier checks that each initial binding and constant is numeric or nil;
+new parser-created nil destinations are allowed. Lists may be produced
+by the program, but pre-existing nested objects remain conservative.
+Dyadic `!` is excluded from this tier because even numeric arrays can
+construct dictionaries. Qualified writes and arbitrary user functions,
+raw closures, holes, empty application brackets, primitive projections
+and prefix applications remain outside the extended tier.
+
+Full bracket applications can index data inside a sequence, expression,
+control test, index or mutation RHS. Use the existing native application
+bridge and resolve names conservatively across applications. Indexed
+replacement and numeric dyadic amendments delegate to the native
+amendment helper, preserving path evaluation order and alias/COW
+semantics. Numeric whole-binding updates keep the direct primitive path;
+if a previous statement changed a binding to a nonnumeric constructed
+value, use the same amendment helper on the already evaluated RHS.
+Never restart a partially executed sequence on the native words.
+
+The debug suite checks actual dispatch for all control forms, nested
+loops, single/vector/multidimensional updates, indexing inside mutation
+and control flow, list-producing programs, aliases, and error unwinding
+with prior bindings intact. It verifies fallback for dictionary creation
+and pre-existing nested inputs. The differential suite includes generated
+numeric control and array cases, invalid tests/indices, and a persistent
+script with a mixed indexing/amendment sequence. Top-level bytecode is
+still ephemeral and has no persistent source cache.
