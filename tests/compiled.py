@@ -39,6 +39,21 @@ def test_top():
         "d:g 5", "e:g[1]+g[2]", "a:4",
         "p:a", "v:!100000", "w:+/2+v",
         "u:10 20 30;u[0]:u[1]+1;do[2;u[2]+:u[0]];u",
+        "counter:0;step:{counter+:1;x+1}",
+        "m:step[1];m+:step[2];n:step[m];m",
+        "prefix:step 5;prefix+:step 6;primitive:+[2;3];prefix+:primitive",
+        "v:10 20 30;v[1]:step[4];old:v;v[0]+:step[0]",
+        "before:counter;twice:step[1]+step[2];after:counter",
+        "late:{x+1};rebind:{late::{x+3};x}",
+        "first:rebind[1];second:late[2]",
+        "maker:{[a] {x+a}}", "closure:maker[2];closureResult:closure[4]",
+        "dict:`a`b!10 20;original:dict;dict[`a]+:3;dict[`c]:7",
+        "dictResult:(dict[`a];dict[`c];original[`a])",
+        'chars:"abcd";chars[1]:"z";charsResult:chars',
+        ".k.topns.a:8;.k.topns.b:2;qualified:.k.topns.a",
+        ".k.topns.a+:2;.k.topns.b+:4",
+        "qualifiedResult:(.k.topns.a;.k.topns.b)",
+
     ]
     # Use -x for independent expressions, including a representative
     # vector operation; use a script for actual persistent bindings.
@@ -64,6 +79,9 @@ def test_top():
         "a:(1 2;3 4);a[1;0]+a[0;1]", "a:1 2 3;do[2;a[0]+:a[1]];a",
         "a:1 2 3;while[a[0]<5;a[0]+:2];a", "a:1 2 3;a[9]+a[0]",
         "a:1 2 3;a[];a", "a:1 2 3;a[;];a",
+        "d:`a`b!1 2;d[`a]+:10;d[`a]", "d:`a`b!1 2;d[`c]:9;d[`c]",
+        "d:`a`b!1 2;e:d;d[`a]:9;e[`a]", "d:`a`b!1 2;d[]+:10;d",
+        's:"abcd";s[1]:"z";s', 's:"abc";t:s;s[0]:"z";t',
         "d:1 2!3 4;#d", "a:0;do[3;a+:1;:[a=2;1 2+1 2 3;0]];a:99",
         "a:1;:a;a:2", "a:1;a:1.5;a+:2;a", "a:1;b:a;a+:2;b",
         "a:1;a:b:2;a+b", "a:0;do[3;a+:1;a*:2];a",
@@ -85,7 +103,7 @@ def test_top():
         with open(path, "w") as f:
             # Loader executes source lines individually; explicit output
             # avoids relying on whether stdin is a terminal.
-            f.write("\n".join(lines + ['`0:,5:(a;b;r;s;c;d;e;p;w;u)']) + "\n")
+            f.write("\n".join(lines + ['`0:,5:(a;b;r;s;c;d;e;p;w;u;m;n;old;v;before;twice;after;first;second;closureResult;dictResult;charsResult;qualifiedResult;prefix)']) + "\n")
         outputs = []
         for compiled in (False, True):
             e = dict(env)

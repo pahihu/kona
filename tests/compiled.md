@@ -617,3 +617,34 @@ and pre-existing nested inputs. The differential suite includes generated
 numeric control and array cases, invalid tests/indices, and a persistent
 script with a mixed indexing/amendment sequence. Top-level bytecode is
 still ephemeral and has no persistent source cache.
+
+## Mixed top-level sequences, general data and allocation reduction
+
+The straight-line tier now supports named explicit bracket and plain
+prefix applications mixed with mutations, including multiple calls in
+one expression, calls on assignment RHSs and indexed amendments.
+Materialized character/symbol arrays, lists and dictionaries use the
+same native primitives; the control-flow tier deliberately retains its
+previous numeric/nil entry restrictions. Call-free qualified writes can
+target sibling bindings in one namespace, but ancestor/descendant
+replacement and qualified writes mixed with calls remain on words.
+No partially executed source entry is retried.
+
+Top-level bytecode uses a borrowed view of the verified compiler
+builder, whose constants belong to the still-live parsed word list.
+This eliminates the five temporary owning K allocations (program,
+instruction vector, constant pool, name vector and role vector).
+Cached brace bytecode still uses its existing immutable owning format.
+A bounded thread-local memo retains the most recent verified top-level
+instruction shape; matching instructions and pool sizes reuse validation,
+not literal values, namespace entries or parsing. Fresh names and
+constants are resolved before every entry and bindings are re-resolved
+during execution.
+
+Dispatch tests check call and mutation results, exactly-once effects,
+dictionary aliasing and indexed updates, character amendments, qualified
+sibling writes, and reuse of a verified shape with different constants
+and destinations. Persistent script differential tests exercise dynamic
+rebinding, function-returning calls, mixed prefix/bracket applications,
+native arrays and dictionaries. No generalized source cache or
+performance claim is made.

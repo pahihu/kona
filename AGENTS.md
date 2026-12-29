@@ -641,3 +641,42 @@ when their semantics and context are identical to the general application.
   fallback on callable/pre-existing nested/namespace-producing operands.
   Next: broaden mixed call/store and callable top-level sequencing with
   explicit native statement context, and reduce one-shot allocation cost.
+
+### Mixed top-level statements and transient verified plans
+
+- Straight-line top-level entries admit explicit full bracket calls,
+  unadorned prefix calls, full whitelisted primitive brackets, and their
+  combination with direct/augmented/indexed namespace mutation. All
+  statements are lowered before execution. Preserve single-word terminal
+  and separator context for statements and assignment RHSs, top-level
+  statement-boundary enclosing-context cleanup, and error unwinding.
+  The native bridge owns evaluated operands and uses late-bound targets.
+  Native callees can interpret independently; never replay a caller.
+- Straight-line entries admit materialized data including character and
+  symbol arrays, lists and dictionaries; user callables are admitted at
+  entry only in application-target bindings. Dictionary construction,
+  indexing and amendment use the original kernels. Use native whole-value
+  amendment for nonnumeric general operands. Controls retain the
+  previous closed numeric/nil/list domain, including the dyadic ! ban.
+  Callable control flow, arbitrary adverb chains, raw callable literals,
+  projections/holes and empty application brackets remain conservative.
+- Qualified writes may compile in call-free entries restricted to sibling
+  namespace bindings (including a single qualified binding). Mixed
+  namespace paths, ancestor replacement and call-bearing qualified
+  mutations remain interpreted. Re-resolve every top-level binding
+  by symbol at use, never keep an entry pointer across calls or stores.
+- The transient top-level program uses the verified builder arrays and
+  borrows constants from the live parsed expression. Cached brace
+  programs retain the original owning four-K representation; both
+  execute the same IRProgram view. No K program, code vector, pools or
+  role vector need allocation for an eligible top-level entry.
+- One bounded thread-local verified instruction-shape memo reuses the
+  verifier result for an identical instruction stream, constant count
+  and name count. It owns no K references, source string, names or
+  namespace identities. Rebuild and preflight fresh operands and
+  bindings each time. This is not a source/parse cache; the evaluator
+  executes the builder stream so even reentrancy cannot overwrite
+  running instructions.
+- Next: structured callable control flow and projections, broader
+  qualified mutation with explicit destination identity, and a reusable
+  parsed-source/program ownership design if profiling justifies it.

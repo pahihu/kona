@@ -130,8 +130,8 @@ Z void testsIR(){
   result=X("g 5");irCheck("top-level named prefix application",result&&result->t==1&&*kI(result)==8
         &&irTopHits==hits+1);cd(result);
   hits=irTopHits;
-  result=X("g[1]+g[2]");irCheck("multiple dynamic calls stay on native words",result&&result->t==1&&*kI(result)==9
-        &&irTopHits==hits);cd(result);
+  result=X("g[1]+g[2]");irCheck("multiple dynamic calls compile",result&&result->t==1&&*kI(result)==9
+        &&irTopHits==hits+1);cd(result);
   hits=irTopHits;
   result=X("a:7;a+2");irCheck("multiple top-level statements compile",result&&result->t==1&&*kI(result)==9
         &&irTopHits==hits+1);cd(result);
@@ -199,21 +199,67 @@ Z void testsIR(){
     irCheck(sequences[i].source,actual&&expected&&matchI(actual,expected)&&ran);
     cd(actual);cd(expected);
   )
-  // The new tier may construct lists but does not inspect arbitrary
-  // pre-existing nested objects to prove they are free of callables.
+  // Straight-line programs now accept materialized data and calls.
   result=X("seq:(1 2;3 4)");cd(result);
   hits=irTopHits;
-  result=X("seq:7;seq+2");irCheck("preexisting nested operand stays native",result&&result->t==1&&*kI(result)==9&&irTopHits==hits);cd(result);
+  result=X("seq:7;seq+2");irCheck("preexisting nested operand compiles",result&&result->t==1&&*kI(result)==9&&irTopHits==hits+1);cd(result);
   hits=irTopHits;
   result=X("dictseq:1 2!3 4;dictseq");
-  irCheck("numeric dictionary construction stays native",result&&result->t==5&&result->n==2&&irTopHits==hits);cd(result);
+  irCheck("numeric dictionary construction compiles",result&&result->t==5&&result->n==2&&irTopHits==hits+1);cd(result);
   hits=irTopHits;
   result=X("seq:0;g[4];seq:7");
-  irCheck("top mixed callable/store stays native",result&&result->t==1&&*kI(result)==7&&irTopHits==hits);cd(result);
-  result=X("c");irCheck("native mixed sequence calls target once",result&&result->t==1&&*kI(result)==2);cd(result);
+  irCheck("top mixed callable/store compiles",result&&result->t==1&&*kI(result)==7&&irTopHits==hits+1);cd(result);
+  result=X("c");irCheck("compiled mixed sequence calls target once",result&&result->t==1&&*kI(result)==2);cd(result);
   hits=irTopHits;
   result=X(".k.toptest.a:8;.k.toptest.a");
-  irCheck("qualified sequence write stays native",result&&result->t==1&&*kI(result)==8&&irTopHits==hits);cd(result);
+  irCheck("qualified sequence write compiles",result&&result->t==1&&*kI(result)==8&&irTopHits==hits+1);cd(result);
+  struct {S source,expected;} mixed[]={
+    {"seq:g[4];seq+:2;seq","7"},
+    {"seq:g 4;seq+:2;seq","7"},
+    {"seq:+[2;3];seq+:1;seq","6"},
+    {"seq:10 20 30;seq[1]:g[4];seq","10 5 30"},
+    {"seq:1;g[seq];seq:g[seq];seq","2"},
+    {"seq:`a`b!10 20;seq[`b]","20"},
+    {"seq:`a`b!10 20;seq[`b]+:3;seq[`b]","23"},
+    {"seq:`a`b!10 20;oldseq:seq;seq[`a]:99;oldseq[`a]","10"},
+    {"seq:\"abcd\";seq[1]:\"z\";seq","\"azcd\""},
+    {".k.toptest.a+:2;.k.toptest.a","10"},
+    {".k.toptest.a:3;.k.toptest.b:5;.k.toptest.a+.k.toptest.b","8"},
+  };
+  DO(AE(mixed),
+    I before=irTopHits;
+    K actual=X(mixed[i].source);I ran=irTopHits==before+1;
+    K expected=X(mixed[i].expected);
+    irCheck(mixed[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
+  result=X("c:0;seq:0");cd(result);
+  hits=irTopHits;
+  result=X("g[3];seq:g[4];seq:1 2+1 2 3;g[9]");
+  irCheck("mixed sequence error stops once",result&&result->t==6&&fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("c");irCheck("mixed sequence preserves effects",result&&result->t==1&&*kI(result)==2);cd(result);
+  result=X("late:{x+1};rebind:{late::{x+3};x}");cd(result);
+  hits=irTopHits;
+  result=X("seq:rebind[1];seq:late[2];seq");
+  irCheck("mixed sequence re-resolves rebound callable",result&&result->t==1&&*kI(result)==5&&irTopHits==hits+1);cd(result);
+  result=X("maker:{[a] {x+a}}");cd(result);
+  hits=irTopHits;
+  result=X("closure:maker[2];closure[4]");
+  irCheck("mixed sequence applies returned callable",result&&result->t==1&&*kI(result)==6&&irTopHits==hits+1);cd(result);
+  result=X("c:0;bad:{c+:1;1 2+x}");cd(result);
+  hits=irTopHits;
+  result=X("bad[1 2 3];c:99");
+  irCheck("failed nonterminal call is not replayed",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("c");irCheck("failed nonterminal call stops subsequent store",result&&result->t==1&&*kI(result)==1);cd(result);
+  // The verifier's reusable top-level plan owns no values or names.
+  // The same shape must execute with the new constants and destinations.
+  result=X("planx:10;planx+2");cd(result);
+  I planHits=irTopPlanHits;
+  result=X("plany:30;plany+4");
+  irCheck("top-level verified plan reuse",result&&result->t==1&&*kI(result)==34&&irTopPlanHits==planHits+1);cd(result);
+  result=X("planx");irCheck("reused plan did not retain old binding",result&&result->t==1&&*kI(result)==10);cd(result);
   // Earlier side effects must survive an error exactly once, and later
   // statements must not run. No retry through native words is allowed.
   hits=irTopHits;
