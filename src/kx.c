@@ -173,15 +173,15 @@ Z K scanDyad(K a, V *p, K b) //k4 has 1 +\ 2 3 yield 3 6 instead of 1 3 6
      && !(*o<(V)DT_SIZE || 7==(*(K*)*o)->t)    //f is NOT a function
      && 3==(*(K*)*o)->t) R csplit(*(K*)*o,b);
 
-  K u=0; K y=a?join(u=enlist(a),b):ci(b); cd(u); //oom
+  K u=0; K y=a?join(u=enlist(a),b):ci(b); cd(u); U(y)
   if(yt  > 0 || yn == 0) R y;
 
-  K z=newK(0,yn),c,d;
-  kK(z)[0] = first(y);
+  K z=newK(0,yn),c,d; M(z,y)
+  kK(z)[0] = first(y); M(kK(z)[0],z,y)
 
   K g;
-  if( 0 >yt) DO(yn-1, d=kK(z)[i]; g=newK(ABS(yt),1); memcpy(g->k,((V)y->k)+(i+1)*bp(yt),bp(yt)); c=dv_ex(d,p-1,g); cd(g); U(c) kK(z)[i+1]=c) //TODO: err/mmo  cd(y) - oom-g
-  if( 0==yt) DO(yn-1, d=kK(z)[i]; c=dv_ex(d,p-1,kK(y)[i+1]); U(c) kK(z)[i+1]=c  ) //TODO: err/mmo  cd(y)
+  if( 0 >yt) DO(yn-1, d=kK(z)[i]; g=newK(ABS(yt),1); M(g,z,y) memcpy(g->k,((V)y->k)+(i+1)*bp(yt),bp(yt)); c=dv_ex(d,p-1,g); cd(g); M(c,z,y) kK(z)[i+1]=c)
+  if( 0==yt) DO(yn-1, d=kK(z)[i]; c=dv_ex(d,p-1,kK(y)[i+1]); M(c,z,y) kK(z)[i+1]=c)
   cd(y);
 
   //This was to fix (there may be a better refactoring):  11+\1 -> 12 (1 K) but  11+\1 2 -> 11 12 14 (3 K)
@@ -326,10 +326,10 @@ Z K eachright2(K a, V *p, K b)
   VCHK(a);VCHK(b);
   I bt=b->t, bn=b->n;
   if(bt > 0) R dv_ex(a,p-1,b);
-  K z = newK(0,bn), d;
+  K z = newK(0,bn), d; U(z)
   K g;
-  if(0 >bt) DO(bn, g=newK(ABS(bt),1); memcpy(g->k,((V)b->k)+i*bp(bt),bp(bt)); d=dv_ex(a,p-1,g); cd(g); U(d) kK(z)[i]=d) //TODO: err/mmo oom-g
-  if(0==bt) DO(bn, d=dv_ex(a,p-1,kK(b)[i]); U(d) kK(z)[i]=d)
+  if(0 >bt) DO(bn, g=newK(ABS(bt),1); M(g,z) memcpy(g->k,((V)b->k)+i*bp(bt),bp(bt)); d=dv_ex(a,p-1,g); cd(g); M(d,z) kK(z)[i]=d)
+  if(0==bt) DO(bn, d=dv_ex(a,p-1,kK(b)[i]); M(d,z) kK(z)[i]=d)
   R demote(z);
 }
 
@@ -339,10 +339,10 @@ Z K eachleft2(K a, V *p, K b)
   if(!a) R VE;
   I at=a->t, an=a->n;
   if(at > 0) R dv_ex(a,p-1,b);
-  K z = newK(0,an),d;
+  K z = newK(0,an),d; U(z)
   K g;
-  if(0 >at) DO(an, g=newK(ABS(at),1); memcpy(g->k,((V)a->k)+i*bp(at),bp(at)); d=dv_ex(g,p-1,b); cd(g); U(d) kK(z)[i]=d) //TODO: err/mmo oom-g
-  if(0==at) DO(an, d=dv_ex(kK(a)[i],p-1,b); U(d) kK(z)[i]=d) //TODO: err/mmo
+  if(0 >at) DO(an, g=newK(ABS(at),1); M(g,z) memcpy(g->k,((V)a->k)+i*bp(at),bp(at)); d=dv_ex(g,p-1,b); cd(g); M(d,z) kK(z)[i]=d)
+  if(0==at) DO(an, d=dv_ex(kK(a)[i],p-1,b); M(d,z) kK(z)[i]=d)
   R demote(z);
 }
 
@@ -366,18 +366,18 @@ Z K eachpair2(K a, V *p, K b)  //2==k necessary?
 
   K z = newK(0,bn-1),d=0; U(z)
   K g,h;
-  if(0 >bt)DO(bn-1, h=newK(ABS(bt),1); g=newK(ABS(bt),1); memcpy(h->k,((V)b->k)+(i)*bp(bt),bp(bt)); memcpy(g->k,((V)b->k)+(i+1)*bp(bt),bp(bt)); d=dv_ex(g,p-1,h); cd(g);cd(h);U(d) kK(z)[i]=d) //TODO: err/mmo - cd(z) - oom-g-h
-  if(0==bt)DO(bn-1, d=dv_ex(kK(b)[i+1],p-1,kK(b)[i]); U(d) kK(z)[i]=d) //TODO: err/mmo - cd(z)
+  if(0 >bt)DO(bn-1, h=newK(ABS(bt),1); M(h,z) g=newK(ABS(bt),1); M(g,h,z) memcpy(h->k,((V)b->k)+(i)*bp(bt),bp(bt)); memcpy(g->k,((V)b->k)+(i+1)*bp(bt),bp(bt)); d=dv_ex(g,p-1,h); cd(g);cd(h);M(d,z) kK(z)[i]=d)
+  if(0==bt)DO(bn-1, d=dv_ex(kK(b)[i+1],p-1,kK(b)[i]); M(d,z) kK(z)[i]=d)
 
-  z=demote(z);
+  z=demote(z); U(z)
 
   if(a)
   {
     K u,v,f,d;
-    f=first(b);M(f);
-    d=dv_ex(a,p-1,f);
+    f=first(b);M(f,z)
+    d=dv_ex(a,p-1,f); M(d,f,z)
     u=enlist(d);
-    M(u,z)
+    M(u,d,f,z)
     v=join(u,z);
     cd(u);cd(z);cd(f);cd(d);
     R v;
@@ -469,7 +469,8 @@ K dv_ex(K a, V *p, K b)
 // No code pointer into a dictionary or parsed word survives compilation.
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11,
-      IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_INDEX_STORE=-17, IR_MAX=128};
+      IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_INDEX_STORE=-17,
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_MAX=128};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -477,7 +478,7 @@ typedef struct {
   S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I noStore,globalStore,hasCalls,reachable;
+  I noStore,globalStore,hasCalls,reachable,scans;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -488,7 +489,7 @@ Z I irEmit(IRBuilder *b,I op,I operand){
   R 1;
 }
 
-// Do not compile overloaded verbs, adverbs or any primitive which
+// Do not compile overloaded verbs or any primitive which
 // can invoke K code. Keep the existing primitive implementations unchanged.
 Z I irVerb(V w,I arity){
   UI op=(UI)w;
@@ -496,6 +497,23 @@ Z I irVerb(V w,I arity){
      || DT[op].arity!=arity)R 0;
   C c=verbsChar(w);
   R c && stringHasChar(arity==1?"-*%|&~@#":"+-*%|&^!<>=~",c);
+}
+
+// A single adverb on a whitelisted primitive. Prefix over/scan/eachpair
+// use a dyadic primitive without a seed; prefix each uses a monad.
+// A monadic over/scan can iterate a predicate/function, so leave that
+// and chains of adverbs to the word evaluator for now.
+Z I irAdverb(V verb,V adv,I arity){
+  if(adv==(V)offsetOver || adv==(V)offsetScan || adv==(V)offsetEachpair)
+    R irVerb(verb,2);
+  if(adv==(V)offsetEach)R irVerb(verb,arity);
+  if(adv==(V)offsetEachright || adv==(V)offsetEachleft)
+    R arity==2 && irVerb(verb,2);
+  R 0;
+}
+Z I irEmitAdverb(IRBuilder *b,V verb,V adv,I arity){
+  if(adv==(V)offsetScan || adv==(V)offsetEachleft)b->scans++;
+  R irEmit(b,arity==1?IR_ADVERB1:IR_ADVERB2,(I)(UI)verb*DT_SIZE+(I)(UI)adv);
 }
 
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
@@ -757,6 +775,11 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
     R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1,0)
       && irEmit(b,IR_MODIFY,slot*DT_SIZE+op);
   }
+  if(n>=3 && irAdverb(w[0],w[1],1))
+    R irExpr(b,fw,w+2,n-2,depth+1,0) && irEmitAdverb(b,w[0],w[1],1);
+  if(n>=4 && irAdverb(w[1],w[2],2))
+    R irExpr(b,fw,w+3,n-3,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
+      && irEmitAdverb(b,w[1],w[2],2);
   if(irVerb(*w,1))
     R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
   if(n>=3 && irVerb(w[1],2))
@@ -809,6 +832,9 @@ Z I irVerify(IRBuilder *b){
       CS(IR_ERROR_EXIT,state.scopes--)
       CSR(IR_STORE,) CS(IR_MODIFY,need=1;state.stores--)
       CS(IR_INDEX_STORE,need=2;delta=-1;state.stores--)
+      CSR(IR_ADVERB1,) CS(IR_ADVERB2,
+        need=op==IR_ADVERB1?1:2;delta=1-need;
+        if(arg<0 || !irAdverb((V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),need))R 0;)
       CS(IR_POP,need=1;delta=-1)
       CS(IR_CALL,need=arg%IR_MAX;delta=1-need)
       CS(IR_RETURN,if(state.sp<1 || state.stores)R 0;continue;)
@@ -841,15 +867,18 @@ Z K irCompile(K f,K fw,K tree){
   // The parser materializes system names such as _t into LOCALS; those
   // must not be frozen as literals. Leave these bodies on the word path.
   K src=kVC(f),c=fw?kVC(fw):0;
-  if(!c || c->t!=-4 || strchr(kC(src),'\\'))R _n();
+  if(!c || c->t!=-4)R _n();
+  I scans=0;for(S u=kC(src);*u;u++)if(*u=='\\')scans++;
   for(S u=kC(src);*u;u++)if(*u=='_' && (u[1]!='f' || isalnum((UC)u[2]) || u[2]=='_'))R _n();
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
+  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=b.scans=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
   memset(b.initialized,0,sizeof(b.initialized));
   K params=kV(f)[PARAMS];b.arity=params->n;
   memset(b.initialized,1,params->n);
-  if(!irSequence(&b,fw,kW(fw),n,0,1) || !irVerify(&b))R _n();
+  // A raw backslash must actually have lowered to scan or each-left;
+  // never compile a debugger/system backslash or an unrecognized form.
+  if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || !irVerify(&b))R _n();
   // A store may replace a namespace that owns a different global slot.
   // Until general path amendments are supported, only use direct names
   // (all in this function's context) in a program containing global stores.
@@ -1073,6 +1102,18 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
         else {a=newK(1,1);if(!a)goto cleanup;*kI(a)=yes;stack[sp++]=a;}
       }else if(!yes)pc=2*arg-2;
       continue;
+    }
+    if(op==IR_ADVERB1 || op==IR_ADVERB2){
+      V words[3]={(V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),0};
+      a=op==IR_ADVERB2?stack[--sp]:0;b=stack[--sp];
+      // Same primitive/adverb dispatch and each-context handling as ex2.
+      I each=op==IR_ADVERB1 && words[1]==(V)offsetEach;
+      if(each && !grnt)grnt=ci(prnt);
+      z=dv_ex(a,words+1,b);
+      if(each && prnt==grnt)KSET(grnt,0)
+      cd(a);cd(b);
+      if(!z || fer>0)goto cleanup;
+      stack[sp++]=z;z=0;continue;
     }
     a=stack[--sp];
     if(DT[op].arity==2){

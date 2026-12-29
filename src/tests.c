@@ -363,6 +363,69 @@ Z void testsIR(){
   x=X("f:{if[x;a:1 2];a[y]};f[1;0]");f=X("f");
   irCheck("possibly uninitialized bracket target declines compilation",x&&x->t==1&&*kI(x)==1
           && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  // Every single-adverb instruction must be usable without the word cache.
+  struct {S cold,warm,cv,wv;} adverbs[]={
+    {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},
+    {"f:{+/x};f 1 2 3","f[!0]","6","0"},
+    {"f:{*/x};f 1 2 3","f[!0]","6","1"},
+    {"f:{-/x};f 10 2 3","f 20 3 4","5","13"},
+    {"f:{*/x};f 1 2 3","f 4 5 6","6","120"},
+    {"f:{|/x};f 1.5 2.5 0.5","f 4.5 1.5","2.5","4.5"},
+    {"f:{+\\x};f 1 2 3","f 4 5 6","1 3 6","4 9 15"},
+    {"f:{+\\x};f 1 2 3","f[!0]","1 3 6","!0"},
+    {"f:{-\\x};f 10 2 3","f 20 3 4","10 8 5","20 17 13"},
+    {"f:{x+/y};f[10;1 2 3]","f[2;4 5]","16","11"},
+    {"f:{x+\\y};f[10;1 2 3]","f[2;4 5]","10 11 13 16","2 6 11"},
+    {"f:{-:'x};f 1 2 3","f 4 5 6","-1 -2 -3","-4 -5 -6"},
+    {"f:{x+'y};f[10 20;1 2]","f[3;4 5]","11 22","7 8"},
+    {"f:{x*/:y};f[10 20;1 2]","f[3;4 5]","(10 20;20 40)","12 15"},
+    {"f:{x*\\:y};f[10 20;1 2]","f[3;4 5]","(10 20;20 40)","12 15"},
+    {"f:{-':x};f 1 4 9","f 5 6 7","3 5","1 1"},
+    {"f:{x-':y};f[10;1 4 9]","f[3;5 6 7]","9 3 5","-2 1 1"},
+    {"g:10;f:{g+/x};f 1 2 3","g:20;f 4 5","16","29"},
+    {"f:{a:0;do[x;a+: +/1 2 3];a};f 2","f 3","12","18"},
+    {"f:{(+/x)+y};f[1 2;3]","f[4 5;6]","6","15"},
+  };
+  DO(AE(adverbs),
+    x=X(adverbs[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(adverbs[i].cv);
+    irCheck(adverbs[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(adverbs[i].warm);expected=X(adverbs[i].wv);
+    irCheck(adverbs[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("g:0;f:{g+:1;x+'y};f[1 2;3 4]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[1 2;];3 4 5;:]");
+  irCheck("compiled each length error without fallback",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("g");irCheck("adverb error does not replay stores",x&&x->t==1&&*kI(x)==2);cd(x);
+  x=X("f[10 20;1 2]");K expected=X("11 22");
+  irCheck("warm each after error",x&&expected&&matchI(x,expected)&&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  x=X("f:{x!\\:y};f[1 2;3 4]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[;3 4];1.5 2.5;:]");
+  irCheck("compiled each-left element error without fallback",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f:{#:'x};f 1 2");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f \"ab\"");expected=X("1 1");
+  irCheck("nonnumeric each uses word evaluator",x&&expected&&matchI(x,expected)
+          &&ir&&ir->t==0&&kV(f)[CACHE_WD]);cd(expected);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("f 3 4");expected=X("1 1");
+  irCheck("numeric each resumes compiled execution",x&&expected&&matchI(x,expected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  x=X("f:{+/'x};f 1 2 3");f=X("f");
+  irCheck("stacked adverbs retain word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("f:{x-:/y};f[2;5]");f=X("f");
+  irCheck("monadic iteration retains word evaluator",x&&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   cd(KTREE);
   I leaks=0;DO(kreci,if(krec[i])leaks++)
   irCheck("release of code, literals and function clones",!leaks);

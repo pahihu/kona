@@ -146,12 +146,45 @@ store cannot trigger a replay of the caller. The usual direct-global-write
 restriction still applies to programs that amend a global.
 
 Multi-component indexed amendments, empty bracket slots, computed targets,
-non-numeric argument types at entry and adverbs are still fallback cases.
+and non-numeric argument types at entry are still fallback cases.
 The debug tests assert real compilation and warm execution with CACHE_WD
 removed, including alias and error cases, and the differential tests
 exercise reads and writes with randomized index shapes and values.
 
-Unsupported bodies (including other system names, adverbs and nested
+## Primitive adverbs
+
+The compiler now handles a single adverb attached to a primitive from
+the existing numeric-verb whitelist:
+
+- Unseeded and seeded reduction (`+/x`, `x+/y`).
+- Unseeded and seeded scan (`+\x`, `x+\y`).
+- Explicit monadic each (`-:'x`), dyadic each (`x+'y`), each-right
+  (`x*/:y`) and each-left (`x*\:y`).
+- Unseeded and seeded each-pair (`-':x`, `x-':y`).
+
+ADVERB1 and ADVERB2 encode the native primitive and adverb indices,
+evaluate operands right to left, then pass a short word array to
+the existing `dv_ex()` dispatcher. This retains optimized native
+reductions, scan seed conventions, scalar extension, empty-vector
+behavior, native errors and ordinary reference ownership. No separate
+numeric reduction algorithm or reassociation is introduced. Native
+scan, each-right, each-left and each-pair also release partially
+constructed results if an element operation fails.
+
+Only source backslashes actually lowered to scan or each-left are
+accepted: debugger/system backslashes, or unrecognized backslash
+syntax, still decline compilation. Chained adverbs, monadic
+over/scan iteration/convergence, named/anonymous callable adverbs and
+other unsupported primitive forms remain on the legacy path.
+The numeric argument preflight still applies; an incompatible argument
+can fall back for that invocation without discarding valid IR.
+
+The C tests assert cold compilation and warm execution without CACHE_WD,
+including native element and length errors, empty vectors, global
+rebinding, loops, and nonnumeric fallback. The Python suite compares
+both modes for fixed and randomized operand shapes.
+
+Unsupported bodies (including other system names, unsupported adverbs and nested
 functions)
 retain the existing evaluator. Non-numeric arguments and incompatible
 environments also fall back before execution begins. The compiler limits

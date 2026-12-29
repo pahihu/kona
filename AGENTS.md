@@ -197,8 +197,19 @@
   one. The assignment scope starts after evaluating the index, just as
   native index evaluation can fail before the RHS. More general indexed
   paths, holes, and qualified writes remain on the word path.
-- Next: adverbs (reuse native iteration and valence semantics); extend
-  indexed paths and argument types where proven safe; nested functions/
+- ADVERB1/ADVERB2 pack native primitive and adverb indices. Lower only
+  a single adverb on the existing numeric-verb whitelist: dyadic
+  over/scan/each-pair with optional seed, explicit monadic each,
+  dyadic each/each-right/each-left. Evaluate right before left and
+  reuse dv_ex with a temporary word array (including native each
+  context handling). The verifier checks the pair and stack effect.
+  Accept source backslashes only when each lowers to scan/each-left;
+  preserve debugger/system fallback. Own and release stack operands
+  and partially constructed native adverb results on all error paths;
+  never replay a caller after execution begins.
+- Next: callable/chained adverbs and monadic iteration (reuse native
+  valence semantics); extend indexed paths and argument types where
+  proven safe; nested functions/
   closures (explicit lifetime/environment ownership, no captured frame
   pointers in shared code).
 - For each stage extend testsIR with assertions that the function actually

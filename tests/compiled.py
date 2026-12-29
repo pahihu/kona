@@ -236,6 +236,28 @@ def test():
 
 
 
+        # Primitive adverbs, including seeds, empty vectors and dynamic fallback.
+        "f:{+/x};(f 1 2 3;f 5 6 7;f[!0])",
+        r"f:{+\x};(f 1 2 3;f 5 6 7;f[!0])",
+        "f:{*/x};(f 2 3 4;f[!0])",
+        "f:{-/x};(f 1 2 3;@[f;!0;:];f 4 5 6)",
+        "f:{x+/y};(f[10;1 2 3];f[2;4 5])",
+        r"f:{x+\y};(f[10;1 2 3];f[2;4 5];f[1;2])",
+        "f:{-:'x};(f 1 2 3;f 5)",
+        "f:{x+'y};(f[1 2;3 4];f[1;3 4];f[1 2;3])",
+        "f:{x*/:y};(f[1 2;3 4];f[2;3])",
+        r"f:{x*\:y};(f[1 2;3 4];f[2;3])",
+        "f:{-':x};(f 1 2 3;f 5 6 7)",
+        "f:{x-':y};(f[10;1 2 3];f[2;4 5])",
+        r"f:{x!\:y};@[f[;3 4];1.5 2.5;:]",
+        'f:{#:\'x};(f 1 2;f "ab";f 3 4)',
+        "g:0;f:{g+:1;x+'y};r:@[f[1 2;];3 4 5;:];(r;g)",
+        "f:{+/'x};f 1 2 3",
+        "f:{x-:/y};f[2;5]",
+        "f:{a:0;do[x;a+: +/1 2 3];a};f 2",
+        "f:{(+/x)+y};(f[1 2;3];f[4 5;6])",
+        "g:10;f:{g+/x};f 1 2;g:20;f 3 4",
+        "g:0;l:{g+:1;g};r:{g+:10;g};f:{l[x]+/r[x]};f 0;g",
     ]
     rng = random.Random(4711)
 
@@ -278,6 +300,22 @@ def test():
         # list would keep the function on the legacy path).
         body = f"a:x;b:a;a[y]{op}z;a+b"
         expressions.append(f"f:{{{body}}};r:@[f[{values};{idx};];{rhs};:];(r;f[{values};0;1])")
+    for _ in range(60):
+        # Small numbers keep products in range; vary operand shapes and
+        # seeds, including singleton vectors rather than just atoms.
+        def vector(n):
+            values = " ".join(str(rng.randrange(1, 8)) for _ in range(n))
+            return "," + values if n == 1 else values
+        op = rng.choice(["+", "-", "*"])
+        adv = rng.choice(["/", "\\", "':", "'", "/:", "\\:"])
+        n = rng.randrange(1, 6)
+        a, b = vector(n), vector(n)
+        if adv in ("/", "\\", "':") and rng.randrange(2):
+            expressions.append(f"f:{{{op}{adv}x}};(f[{a}];f[{b}])")
+        else:
+            if adv in ("/", "\\", "':") or rng.randrange(2):
+                a = str(rng.randrange(1, 8))
+            expressions.append(f"f:{{x{op}{adv}y}};(f[{a};{b}];f[2;3 4])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -299,6 +337,9 @@ def bench():
         ("While loop", "f:{a:0;while[a<x;a+:1];a};+/f'1000#20"),
         ("Vector indexing", "g:!100000;f:{g[x]};+/f'!100000"),
         ("Indexed amendment", "f:{a:1 2 3;a[1]+:x;a[1]};+/f'!100000"),
+        ("Primitive reduction", "f:{+/x+1 2 3 4};+/f'!100000"),
+        ("Primitive scan", r"f:{a:+\x+1 2 3 4;a[3]};+/f'!100000"),
+        ("Primitive each", "f:{+/(-:'x+1 2 3 4)};+/f'!100000"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")
