@@ -315,3 +315,35 @@ primitive/derived function values, general-list/dictionary indexing,
 multidimensional paths with nil selectors, and prefix application.
 Differential tests compare error cases, aliases and order of side effects
 with the original evaluator.
+
+
+### General application continuation
+
+Empty brackets now pass the native nil conjunction (not a single hole
+or an empty list) to the application bridge, including zero-parameter
+brace functions. Bracketed primitive and resolved-callable adverb chains
+build native descriptors and use APPLY, for both seeded and unseeded
+forms. DERIVE captures an evaluated target (including a projection)
+as an owning LOCALS entry, using the existing type-7 CODE representation.
+The descriptor does not retain a source binding pointer.
+
+NATIVE executes ordinary non-fast-path primitive expressions through
+ex2; this includes find, enumerate, distinct, formatting, at and dot.
+Mark these programs call-bearing so global slots are re-resolved when
+a native primitive can invoke K code. Existing positive dispatch
+instructions remain the optimized route. No array iteration was moved
+into bytecode. Explicit dyadic callable adverbs with direct left operands
+and a computed right operand, or with a local callable, use INFIX,
+sharing the PREFIX bridge and its owning temporary words. Computed left
+operands still require staged legacy context setup.
+
+The native amendEvaluated helper is shared by ex2 and IR, including COW,
+circular-reference protection and extraction of the amended value.
+AMEND accepts absence of RHS for monadic modification. Nonindexed
+non-fast-path modifiers use an empty path; indexed empty brackets
+snapshot the current dictionary keys before RHS (whole value for vectors).
+Numeric direct augmented stores and plain replacement retain existing
+fast paths. Qualified writes and nested closure construction remain on
+the word path. Debug tests require cold compilation and cache-evicted warm
+execution for the new forms; differential tests also cover rebinding,
+aliasing and error paths.

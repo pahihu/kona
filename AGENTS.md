@@ -253,9 +253,15 @@ when their semantics and context are identical to the general application.
 - General application programs accept materialized nonnumeric arguments
   and callable targets (but not waiting type-7 words). LIST makes
   parenthesized lists; VERB and DERIVED build native type-7 primitive
-  descriptors, including bounded static adverb chains. General data
-  reads admit nonfunction objects; dynamically captured function values
-  outside explicit application remain conservative. Numeric-only
+  descriptors, including bounded static adverb chains. DERIVE captures
+  a resolved/evaluated target in the descriptor's owning LOCALS entry,
+  not a binding pointer; later rebinding cannot change it. Bracketed
+  adverb chains build these descriptors and then APPLY. Empty bracket
+  applications pass native nil (distinct from a list of holes).
+  NATIVE delegates ordinary non-whitelisted primitives to ex2 with
+  already evaluated operands and marks the body call-bearing. General
+  data reads admit nonfunction objects; dynamically captured function
+  values outside explicit application remain conservative. Numeric-only
   specialized bodies retain their existing entry policy.
 - ADVERB1/ADVERB2 pack native primitive and adverb indices. Lower only
   a single adverb on the numeric/structural-verb whitelist: dyadic
@@ -297,16 +303,18 @@ when their semantics and context are identical to the general application.
   the logical word-cache presence and first-literal capture bit in the
   activation/program, not parsed word addresses. Never use that surrogate
   for a cold parent whose actual cache was subsequently invalidated.
-  General PREFIX forms now cover computed RHS, local targets and
-  global/local prefix chains separately; computed left operands and
-  inline callable literals remain on the word path. Verify repeated callable application,
+  General PREFIX/INFIX forms cover computed RHS, local targets and
+  bounded adverb chains. INFIX loads only a direct left operand;
+  computed left operands and inline callable literals remain on the
+  word path because legacy context setup precedes their evaluation. Verify repeated callable application,
   dynamic rebinding, captured locals, projections and errors without
   replay, including with the outer word cache removed.
 - Next: eliminate remaining argument-mode restrictions without changing
   legacy error/closure semantics; unify binding STORE/MODIFY/AMEND
-  where native behavior permits; generalize derived functions and
-  ambiguous juxtaposition, empty brackets, inline and nested functions/
-  closures (explicit ownership), and top-level expression compilation.
+  where native behavior permits; generalize dynamic juxtaposition,
+  computed left operands and remaining derived-function forms, inline
+  and nested functions/closures (explicit ownership), and top-level
+  expression compilation.
   Do not claim complete language coverage until warmed IR execution
   and differential tests demonstrate it.
 - For each stage extend testsIR with assertions that the function actually

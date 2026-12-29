@@ -401,6 +401,46 @@ Z void testsIR(){
     irCheck(applications[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
           && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   )
+  // Empty argument lists are nil for application, but empty indexed
+  // amendment has its own dictionary-key selection semantics.
+  struct {S cold,warm,cv,wv;} moreApplications[]={
+    {"f:{x[]};f 1 2 3","f 4 5","1 2 3","4 5"},
+    {"g:{[]42};f:{g[]};f[]","f[]","42","42"},
+    {"f:{@+[]};f[]","f[]","1","1"},
+    {"f:{a:x;a[]:y;a};f[1 2 3;7]","f[4 5;8]","7","8"},
+    {"f:{a:x;a[]+:y;a};f[1 2 3;7]","f[4 5;8]","8 9 10","12 13"},
+    {"f:{a:x;a[]:y;a[`b]};f[.((`a;1);(`b;2));7]","f[.((`a;3);(`b;4));9]","7","9"},
+    {"f:{a:x;a-:;a};f 1 2 3","f 4 5","-1 -2 -3","-4 -5"},
+    {"f:{a:x;a[1]-:;a};f 1 2 3","f 4 5","1 -2 3","4 -5"},
+    {"f:{a:x;a[]-:;a};f 1 2 3","f 4 5","-1 -2 -3","-4 -5"},
+    {"f:{a:x;a,:y;a};f[1 2;3 4]","f[5 6;7 8]","1 2 3 4","5 6 7 8"},
+    {"f:{a:x;a[0],:y;a};f[(1 2;3 4);5 6]","f[(7 8;9 10);11 12]","(1 2 5 6;3 4)","(7 8 11 12;9 10)"},
+    {"g:{x+1};f:{p:g';p[x]};f 1 2 3","g:{x*2};f 4 5","2 3 4","8 10"},
+    {"f:{p:x';p[y]};f[{x*2};1 2 3]","f[{x+4};3 4]","2 4 6","7 8"},
+    {"g:{x+y};f:{p:g/';p[x]};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
+    {"g:{x-y};f:{p:g[x;]';p[y]};f[9;1 2 3]","f[10;3 4]","8 7 6","7 6"},
+    {"f:{+/[x]};f 1 2 3","f 4 5","6","9"},
+    {"f:{+/[x;y]};f[10;1 2 3]","f[20;4 5]","16","29"},
+    {"f:{+/'[x]};f (1 2;3 4)","f (5 6;7 8)","3 7","11 15"},
+    {"g:{x+y};f:{g/[x]};f 1 2 3","f 4 5","6","9"},
+    {"f:{x'[y]};f[{x+1};1 2 3]","f[{x*2};3 4]","2 3 4","6 8"},
+    {"f:{x?y};f[1 2 3;2]","f[3 4 5;5]","1","2"},
+    {"f:{!x};f 3","f 4","0 1 2","0 1 2 3"},
+    {"f:{?x};f 1 1 2 3","f 4 4 5","1 2 3","4 5"},
+    {"f:{x@y};f[1 2 3;1]","f[{x+1};3]","2","4"},
+    {"f:{x . y};f[{x+y};(2;3)]","f[(1 2;3 4);1 0]","5","3"},
+    {"f:{x y'z};f[1 2;{x+y};3 4]","f[3;{x*y};4 5]","4 6","12 15"},
+    {"g:{x+y};f:{x g/y+1};f[10;1 2]","f[20;3 4]","15","29"},
+  };
+  DO(AE(moreApplications),
+    x=X(moreApplications[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(moreApplications[i].cv);
+    irCheck(moreApplications[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(moreApplications[i].warm);expected=X(moreApplications[i].wv);
+    irCheck(moreApplications[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},
