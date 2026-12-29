@@ -470,7 +470,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_MAX=128, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16};
 I KONA_IR=1;
 typedef struct {
@@ -692,7 +692,7 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard);
 
 Z I irNamedTarget(IRBuilder *b,K fw,V word){
   I slot=irSlot(b,word);
-  if(slot>=0)R b->initialized[slot] && irEmit(b,IR_LOAD,slot);
+  if(slot>=0)R b->initialized[slot] && irEmit(b,IR_TARGET_LOAD,slot);
   I global=irGlobalIndex(b,fw,word);
   if(global<0)R 0;
   b->roles[global]|=2;
@@ -726,8 +726,9 @@ Z I irIndependentLiteral(K x){
 }
 
 // A terminal brace value uses the legacy single-word capture path, not
-// raw target creation. Initially admit only explicit parameters and
-// simple read-only arithmetic over definitely initialized outer names.
+// raw target creation. Admit explicit parameters and a conservative
+// source subset over definitely initialized outer names; the inner
+// compiler independently decides whether the body can execute as IR.
 // Implicit x/y/z enclosing-parameter linkage is deliberately excluded.
 Z I irCaptureLiteral(IRBuilder *b,K x){
   K source=kV(x)[CODE],params=kV(x)[PARAMS];
@@ -748,7 +749,7 @@ Z I irCaptureLiteral(IRBuilder *b,K x){
       }
       p=end;
     }else{
-      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()",*p))R 0;
+      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()[];:",*p))R 0;
       p++;
     }
   }
@@ -838,7 +839,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   // The parser relocates computed targets into the wrapper's own locals.
   // Never retain an address from either temporary dictionary.
   if(local>=0){
-    if(!b->initialized[local] || !irEmit(b,IR_LOAD,local))R 0;
+    if(!b->initialized[local] || !irEmit(b,IR_TARGET_LOAD,local))R 0;
   }else{
     I global=irGlobalIndex(b,fw,callee);
     if(global>=0){b->roles[global]|=2;if(!irEmit(b,IR_GLOBAL,global))R 0;}
@@ -958,7 +959,7 @@ Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
 }
 
 Z I irStagedLeftOp(I op){
-  R op>0 || op==IR_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST
+  R op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST
     || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE
     || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
     || op==IR_LITERAL_CALLABLE || op==IR_ADVERB1 || op==IR_ADVERB2
@@ -1196,7 +1197,7 @@ Z I irVerify(IRBuilder *b){
     if(state.sp<protected)R 0;
     if(protected && op!=IR_FINISH_INFIX && !irStagedLeftOp(op))R 0;
     SW(op){
-      CSR(IR_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
+      CSR(IR_LOAD,) CSR(IR_TARGET_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
       CSR(IR_CAPTURE,) CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
       CS(IR_VERB,if(arg<DT_VERB_OFFSET || arg>=DT_SPECIAL_VERB_OFFSET)R 0;delta=1)
       CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
@@ -1333,10 +1334,19 @@ Z K irCompile(K f,K fw,K tree){
   // Likewise standalone underscores must become floor/drop/cut; names
   // such as _t must never be treated as captured numeric literals.
   if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
-  // A captured layout is only admitted for read-only native bodies.
-  // Share only between instances with this exact layout; do not call
-  // arbitrary code that could replace its environment.
-  if(captured && (b.hasCalls || b.hasStore || b.ng))R _n();
+  // Captured layouts may amend numeric bindings or make explicit
+  // bracket calls. Keep the two tiers separate: arbitrary calls can
+  // change native capture context and are not mixed with stores yet.
+  if(captured){
+    if(b.ng || (b.hasCalls && b.hasStore))R _n();
+    for(I i=0;i<b.n;i++){
+      I op=b.code[2*i];
+      if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST ||
+         op==IR_NIL || op==IR_POP || op==IR_BEGIN_STORE || op==IR_STORE ||
+         op==IR_MODIFY || op==IR_APPLY || op==IR_LIST)continue;
+      R _n();
+    }
+  }
   // A store may replace a namespace that owns a different global slot.
   // Until general path amendments are supported, only use direct names
   // (all in this function's context) in a program containing global stores.
@@ -1385,9 +1395,14 @@ Z I irReady(K ir,K f,K tree,K **globals){
     // value. Unused outer locals may have been uninitialized at capture.
     K ops=kK(ir)[0];
     DO(p->n,if(!irNumeric(EV(DI(tree,i))))R 0)
-    for(I i=0;i<ops->n;i+=2)if(kI(ops)[i]==IR_LOAD){
-      I slot=kI(ops)[i+1];
-      if(slot<0 || slot>=tree->n || !irNumeric(EV(DI(tree,slot))))R 0;
+    for(I i=0;i<ops->n;i+=2){
+      I op=kI(ops)[i],slot=kI(ops)[i+1];
+      if(op==IR_MODIFY)slot/=DT_SIZE;
+      else if(op!=IR_LOAD && op!=IR_TARGET_LOAD && op!=IR_STORE)continue;
+      if(slot<0 || slot>=tree->n)R 0;
+      K value=EV(DI(tree,slot));
+      if(!irNumeric(value) && !(op==IR_TARGET_LOAD && value &&
+        value->t==7 && value->n>=1 && value->n<=3))R 0;
     }
   }
   DO(p->n,K x=*EVP(DI(tree,i));if(!irNumeric(x) && !(lists && x && x->t==0)
@@ -1438,6 +1453,22 @@ Z void dyadicContext(K value){
   }
 }
 
+// Copy a native capture environment in one pass. The former sequence
+// unmade both dictionaries (kcopy), joined the lists, and made a new
+// dictionary, retaining the already copied values. Copy the entries
+// directly into the final dictionary instead. kcopy preserves the
+// existing deep-list/dictionary and function-clone semantics, including
+// the legacy rule that cloned functions lose their captured tree.
+Z K braceEnvironment(K params,K captured){
+  I prefix=params?params->n:0;
+  K tree=newK(5,prefix+captured->n);U(tree)
+  DO(tree->n,
+     K entry=i<prefix?DI(params,i):DI(captured,i-prefix);
+     K copy=kcopy(entry);if(!copy){cd(tree);R 0;}
+     kK(tree)[i]=copy)
+  R tree;
+}
+
 // Consumes the value returned by single-word evaluation. A capture
 // owns a private dictionary of parameter entries and captured values;
 // it never borrows the active frame or any parsed-word entry address.
@@ -1447,11 +1478,8 @@ Z K braceValueContext(K z){
     if(prnt && kV(z)[PARAMS] && kV(prnt)[CACHE_TREE] &&
        !kV(z)[CACHE_TREE] && !kK(z)[LOCALS]->n){
       if(encp==0 || encp==1){
-        K params=DOT_monadic(kV(z)[PARAMS]);
-        K captured=DOT_monadic(kV(prnt)[CACHE_TREE]);M(params,captured,z)
-        K joined=join(params,captured);M(joined,params,captured,z)
-        K environment=DOT_monadic(encp?captured:joined);
-        cd(params);cd(captured);cd(joined);M(environment,z)
+        K environment=braceEnvironment(encp?0:kV(z)[PARAMS],kV(prnt)[CACHE_TREE]);
+        M(environment,z)
         kV(z)[CACHE_TREE]=environment;
       }
       KSET(kV(prnt)[CACHE_WD],0);
@@ -1590,7 +1618,10 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
   for(I pc=0;pc<ops->n;pc+=2){
     I op=kI(ops)[pc],arg=kI(ops)[pc+1];
     if(interrupted){interrupted=0;BE;goto cleanup;}
-    if(op==IR_LOAD){stack[sp++]=ci(*frame[arg]);continue;}
+    if(op==IR_LOAD || op==IR_TARGET_LOAD){
+      if(!*frame[arg]){VLE;goto cleanup;}
+      stack[sp++]=ci(*frame[arg]);continue;
+    }
     if(op==IR_GLOBAL){
       K *slot=irRunGlobal(ir,f,globals,arg);
       if(!slot || !*slot){VLE;goto cleanup;}
@@ -1856,10 +1887,17 @@ Z K exIR(K ir,K f,K tree,K **globals){
   I ofam=fam;nfam++;frg++;
   if(*kI(kK(ir)[0])==IR_BEGIN_STORE)fam=0;
   IRActivation active={f,ir,!kV(f)[CACHE_WD],irActive};
-  irActive=&active;ci(tree);
-  K *frame[IR_MAX];K stack[IR_MAX];DO(tree->n,frame[i]=EVP(DI(tree,i)))
+  irActive=&active;
+  K *frame[IR_MAX];K stack[IR_MAX],entries[IR_MAX];
+  I n=tree->n,calls=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_CALL_MASK;
+  // A native call can replace or grow a dictionary (including moving
+  // its list storage). Own individual entries, not the expandable
+  // container, across such a call; frame slots belong to those entries.
+  if(!calls)ci(tree);
+  DO(n,K entry=DI(tree,i);if(calls)entries[i]=ci(entry);frame[i]=EVP(entry))
   K z=irRun(ir,f,frame,globals,stack);
-  cd(tree);irActive=active.prev;
+  if(calls){DO(n,cd(entries[i]))}else cd(tree);
+  irActive=active.prev;
   frg--;
   if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}
   R exFinish(z,ofam);

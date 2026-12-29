@@ -447,6 +447,20 @@ def test():
         "f:{+/'x};f (1 2;3 4);g:f[;];g (5 6;7 8)",
         "f:{[x;y] +/'(x#y)};f[2 3;1 2 3 4 5 6]",
     ]
+    expressions += [
+        "f:{[a;h]{[b]h[a+b]}};p:f[3;{x*2}];p[10];q:f[5;{x+1}];(p[20];q[20])",
+        "f:{[a;h]{[b]h[a+b]}};p:f[3;{[x;y]x+y}];p[10]",
+        "f:{[a;h]{[b]h[a+b]}};p:f[3;10 20 30];p[-2]",
+        "f:{[a]{[b]a[b]}};p:f 10 20 30;p[1];p[2 0]",
+        "f:{[a]{[b]a[b]}};p:f 10 20 30;p[1];r:@[p;9;:];(r;p[2])",
+        "f:{[a]{[b]a+:b;a}};p:f 3;p[10];q:f 5;q[20];(p[1];q[1])",
+        "f:{[a]{[b]b+:a;b}};p:f 3;p[10];p[20]",
+        "f:{[a]{[b]a+:b;a}};p:f 1 2;p[10];r:@[p;1 2 3;:];(r;p[2])",
+        'f:{[a]{[b]a+:b;a}};p:f 3;p[10];r:@[p;"a";:];(r;p[2])',
+        "f:{[a]{[b]a+:b;a}};p:f 3;q:f 5;p[10];q[20];p[1]",
+        "f:{[a;h]{[b]h[a+b]}};p:f[3;{x+a}];p[10];p[20]",
+        "c:0;f:{[a;h]{[b]h[a+b]}};p:f[3;{c+:1;x*2}];p[10];p[20];c",
+    ]
     rng = random.Random(4711)
 
     def gen(depth):
@@ -542,6 +556,12 @@ def test():
                            f"(f[{a};{b};{c}];f[{-a};{b};{c}])")
         expressions.append(f"f:{{[a;c]{{[b]a+b*c}}}};"
                            f"p:f[{a};2];p[3];q:f[{a+1};4];(p[5];q[5])")
+    for _ in range(40):
+        a,b,c = (rng.randrange(1, 50) for _ in range(3))
+        expressions.append(f"f:{{[a]{{[b]a+:b;a}}}};p:f {a};p[{b}];"
+                           f"q:f {c};q[{b+1}];(p[2];q[3])")
+        expressions.append(f"f:{{[a;h]{{[b]h[a+b]}}}};p:f[{a};{{x*2}}];"
+                           f"p[{b}];q:f[{c};{{x-1}}];(p[3];q[4])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

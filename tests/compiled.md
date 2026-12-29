@@ -456,3 +456,29 @@ short-circuit side effects. Additional randomized differential tests
 exercise nested reductions with alternative left branches and distinct
 captured values. General lexical closure conversion and top-level
 compilation are not yet claimed.
+
+### Captured calls and numeric amendments
+
+Explicit-parameter terminal capture templates may contain bracket
+applications or semicolon-separated numeric amendments. Captured body
+bytecode distinguishes target loads from data loads, so a captured
+callable can be applied without requiring it to be numeric; numeric vector
+index targets still use the existing native kernels. Parameters and data
+slots retain numeric preflight. A call-free captured body may update its
+own numeric bindings using STORE/MODIFY, including across invocations.
+A sibling shares only the exact-layout memo and immutable bytecode.
+Mixed calling/mutating bodies, projection holes, global references,
+new inner locals and unsupported capture contexts remain on words.
+
+Call-bearing IR activations retain individual frame entries across
+arbitrary native calls instead of relying on the address of an expandable
+dictionary. Capture creation builds the final owning dictionary directly
+with the same entry-copy semantics as the previous unmake/join/make
+sequence. It preserves the native capture order and clone policy while
+eliminating intermediate containers and duplicate entry allocation.
+
+The debug suite checks actual compiled captured bracket calls and indexing,
+warm execution after eviction, bracket error recovery and mutation of
+independent sibling environments sharing one layout memo. Differential
+cases exercise numeric amendments, multiple sibling values, captured
+callables, native vector index/error semantics and unsupported forms.

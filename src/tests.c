@@ -661,6 +661,41 @@ Z void testsIR(){
   x=X("f:{a:x;{[b]a+b}};p:f 7");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
   irCheck("terminal closure captures initialized local",ir&&ir->t==0);cd(f);
   x=X("p[10]");irCheck("captured local remains after return",x&&x->t==1&&*kI(x)==17);cd(x);
+  // A captured callable or vector is loaded as an application target,
+  // not as a numeric data operand. The sibling memo never owns values.
+  x=X("f:{[a;h]{[b]h[a+b]}};p:f[3;{x*2}];q:f[5;{x+1}]");cd(x);p=X("p");q=X("q");
+  x=X("p[10]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("captured callable bracket body compiles",x&&x->t==1&&*kI(x)==26&&captureIR&&captureIR->t==0);cd(x);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[20]");
+  irCheck("captured callable warms",x&&x->t==1&&*kI(x)==46&&captureIR&&!kV(p)[CACHE_WD]);cd(x);
+  x=X("q[20]");
+  irCheck("captured callable sibling uses its own target",x&&x->t==1&&*kI(x)==26&&captureIR
+          &&kV(q)[CACHE_IR]==captureCache&&!kV(q)[CACHE_WD]);cd(x);cd(q);cd(p);
+  x=X("f:{[a]{[b]a[b]}};p:f 10 20 30");cd(x);p=X("p");
+  x=X("p[1]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("captured vector indexing compiles",x&&x->t==1&&*kI(x)==20&&captureIR&&captureIR->t==0);cd(x);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[2]");irCheck("captured vector indexes warm",x&&x->t==1&&*kI(x)==30&&!kV(p)[CACHE_WD]);cd(x);
+  x=X("@[p;9;:]");irCheck("captured bracket error unwinds",x&&x->t==0&&x->n==2
+          &&kK(x)[0]->t==1&&*kI(kK(x)[0])==1);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[0]");irCheck("captured bracket recovers warm",x&&x->t==1&&*kI(x)==10
+          &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);cd(p);
+  x=X("f:{[a]{[b]a+:b;a}};p:f 3");cd(x);p=X("p");
+  x=X("q:f 5");cd(x);q=X("q");
+  x=X("p[10]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("mutable captured body compiles",x&&x->t==1&&*kI(x)==13&&captureIR&&captureIR->t==0);cd(x);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("q[20]");irCheck("sibling mutation has a private slot",x&&x->t==1&&*kI(x)==25
+          &&kV(q)[CACHE_IR]==captureCache&&!kV(q)[CACHE_WD]
+          &&DI(kV(p)[CACHE_TREE],1)!=DI(kV(q)[CACHE_TREE],1));cd(x);
+  x=X("p[1]");irCheck("mutable capture persists warm",x&&x->t==1&&*kI(x)==14&&!kV(p)[CACHE_WD]);cd(x);
+  cd(p);cd(q);
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

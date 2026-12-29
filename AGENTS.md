@@ -468,3 +468,33 @@ when their semantics and context are identical to the general application.
   clone behavior, and final reference release. General capturing
   literals, mutable/calling captured bodies, independent activation
   allocation and top-level compilation remain future work.
+
+### Captured calls, amendments and snapshot construction
+
+- Distinguish IR_TARGET_LOAD from IR_LOAD for frame-resident application
+  targets. The captured preflight permits numeric targets or materialized
+  type-7 callables in target-only slots. Data loads and parameters still
+  require numeric values. A captured body may use explicit bracket APPLY
+  (no holes), or direct numeric STORE/MODIFY in a call-free body. The
+  captured tier has no global names, mixed call/store programs, derived
+  callable creation, or new local declarations. Unsupported inner bodies
+  decline independently of the outer terminal capture.
+- Call-bearing activations keep owning references to individual frame
+  entries until the operand stack unwinds. Retaining an expandable
+  dictionary container alone does not keep its address valid across
+  native calls that can enlarge or replace it. Call-free activations
+  retain the container as before. Programs and layout memos own no
+  entries or captured values.
+- braceEnvironment constructs the final private native dictionary
+  directly: copy each declaration/captured entry with the same kcopy
+  semantics as dictionary unmake, retaining the original order and
+  implicit enclosing-parameter mode. Avoid building two intermediate
+  lists, joining them, then allocating a second set of entries. Do not
+  turn the environment into a shared mutable dictionary or change the
+  legacy function-copy behavior.
+- Warm-cache tests verify captured callable and vector targets, bracket
+  error recovery, and independent mutable slots with a shared program.
+  Standalone nonterminal capture values, raw capture targets, capture
+  bodies mixing arbitrary calls and stores, broader captured types,
+  further activation allocation reduction and top-level compilation
+  remain future work.
