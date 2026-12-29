@@ -145,11 +145,11 @@ Z void testsIR(){
   result=X("g[9]");irCheck("top-level application executes side effects once",result&&result->t==1&&*kI(result)==10
         &&irTopHits==hits+1);cd(result);
   result=X("c");irCheck("top-level application side effect count",result&&result->t==1&&*kI(result)==1);cd(result);
-  // Ordinary dictionary-string evaluation has its own namespace and
-  // must not use the top-level program entry.
+  // The outer native @ now compiles, but its private dictionary-string
+  // evaluation must not enter the top-level program (one hit, not two).
   hits=irTopHits;
   result=X("(.((`a;99);(`b;0))) @ \"a+1\"");
-  irCheck("private dictionary expression",result&&result->t==1&&*kI(result)==100&&irTopHits==hits);cd(result);
+  irCheck("private dictionary expression",result&&result->t==1&&*kI(result)==100&&irTopHits==hits+1);cd(result);
   S topContext=d_;
   d_=sp(".k.toptest");
   hits=irTopHits;
@@ -360,6 +360,73 @@ Z void testsIR(){
     irCheck(literalCases[i].source,actual&&expected&&matchI(actual,expected)&&ran);
     cd(actual);cd(expected);
   )
+  // Qualified paths in different namespaces, native applications, and
+  // verb-ending pieces are admitted without caching the enclosing entry.
+  struct {S source,expected;} nativeCases[]={
+    {".k.qone.a:1;.k.qtwo.b:2;localval:5;.k.qone.a+:localval;(.k.qone.a;.k.qtwo.b)","6 2"},
+    {".k.qone.a:1;fresh:{x+1};.k.qone.a:fresh[4];.k.qone.a","5"},
+    {".k.qone.a:1;fresh:{.k.qone.a::6;x+1};.k.qone.a+:fresh[4];.k.qone.a","11"},
+    {".k.qone.a:1 2 3;.k.qtwo.b:2;fresh:{x+1};.k.qone.a[1]+:fresh[4];.k.qone.a","1 7 3"},
+    {".k.qone.a:1;.k.qtwo.b:2;do[3;.k.qone.a+: .k.qtwo.b];.k.qone.a","7"},
+    {".k.qone.a:1;.k.qone.a..note:2;(.k.qone.a;.k.qone.a..note)","1 2"},
+    {"fresh:{x+1};fresh@3","4"},
+    {"fresh . ,3","4"},
+    {"$fresh","\"{x+1}\""},
+    {"fresh~fresh","1"},
+    {"#fresh","1"},
+    {"held:fresh,4;#held","2"},
+    {"!5","0 1 2 3 4"},
+    {"^1 2 3",",3"},
+    {"?1 2 1","1 2"},
+    {"1 2 3?2","1"},
+    {"\"abc\"?\"b\"","1"},
+    {"$123","\"123\""},
+    {"0$\"123\"","123"},
+    {".\"1+2\"","3"},
+    {"$(+*)","\"+*\""},
+    {"(+/ *)[1 2 3;4 5 6]","32"},
+    {"p:10+;p[3]","13"},
+    {"seq:10;p:seq+;seq:20;p[3]","13"},
+    {"p:2*+;p[3;4]","14"},
+    {"p:10+;q:p*;q[3;4]","34"},
+    {"p:10+;p 3","13"},
+    {"p:10+;p'[1 2 3]","11 12 13"},
+    {"fresh:{x+1};other:{x*2};held:fresh other +;held[3;4]","7"},
+    {"c:0;fresh:{c::10*c+x;x};p:fresh[1]+fresh[2]*;c","210"},
+    {"fresh:{x+1};seq:0;do[2;seq+:fresh@2];seq","6"},
+  };
+  DO(AE(nativeCases),
+    I before=irTopHits;
+    K actual=X(nativeCases[i].source);I ran=irTopHits==before+1;
+    K expected=X(nativeCases[i].expected);
+    irCheck(nativeCases[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
+  // Explicitly overlapping paths remain on words, even with relative
+  // and absolute aliases. A nonselected branch makes this test harmless.
+  result=X(".k.qone.a:3");cd(result);
+  hits=irTopHits;
+  result=X("if[0;.k.qone:9];.k.qone.a");
+  irCheck("overlapping qualified paths decline before execution",result&&result->t==1&&*kI(result)==3&&irTopHits==hits);cd(result);
+  d_=sp(".k.qone");
+  hits=irTopHits;
+  result=X("a:4;.k.qone.a+:2;a");
+  irCheck("relative and absolute destination alias",result&&result->t==1&&*kI(result)==6&&irTopHits==hits+1);cd(result);
+  d_=topContext;
+  // The legacy word pointer becomes dangling when the RHS replaces
+  // its namespace. The compiled destination resolves the new entry.
+  result=X(".k.qone.a:1");cd(result);
+  result=X("replaceq:{.k.qone::`a`b!3 4;x}");cd(result);
+  hits=irTopHits;
+  result=X(".k.qone.a:replaceq[9];.k.qone.a");
+  irCheck("RHS replaces qualified destination namespace",result&&result->t==1&&*kI(result)==9&&irTopHits==hits+1);cd(result);
+  result=X(".k.qone.b");irCheck("replacement namespace sibling preserved",result&&result->t==1&&*kI(result)==4);cd(result);
+  result=X("c:0;removeq:{c+:1;.k.qone::`b! ,3;x}");cd(result);
+  hits=irTopHits;
+  result=X(".k.qone.a:removeq[9];c:99");
+  irCheck("missing replaced destination fails without stale access",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("c");irCheck("namespace replacement failure does not replay",result&&result->t==1&&*kI(result)==1);cd(result);
   // Repeat the same shape with fresh literals and names, without caching.
   result=X("planx:10;planx+2");cd(result);
   hits=irTopHits;

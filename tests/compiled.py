@@ -269,6 +269,86 @@ def test_top_values():
     print(f"Top-level callable values/empty brackets/native amendments: {len(cases)+len(standalone)} PASS")
 
 
+def test_top_native():
+    # The source entries drive the top-level compiler directly. Compare
+    # every result, including late callable values and namespace aliases.
+    cases = [
+        (".k.qone.a:1;.k.qtwo.b:2;localval:5;.k.qone.a+:localval;r:(.k.qone.a;.k.qtwo.b)", "6 2"),
+        ("f:{x+1};.k.qone.a:f[4];r:.k.qone.a", "5"),
+        ("f:{.k.qone.a::6;x+1};.k.qone.a+:f[4];r:.k.qone.a", "11"),
+        (".k.qone.a:1 2 3;f:{x+1};.k.qone.a[1]+:f[4];r:.k.qone.a", "1 7 3"),
+        (".k.qone.a:1;.k.qtwo.b:2;do[3;.k.qone.a+: .k.qtwo.b];r:.k.qone.a", "7"),
+        (".k.qone.a:1;.k.qone.a..note:2;r:(.k.qone.a;.k.qone.a..note)", "1 2"),
+        ("f:{x+1};r:f@3", "4"),
+        ("r:f . ,3", "4"),
+        ("r:f~f", "1"),
+        ("r:#f", "1"),
+        ("held:f,4;r:#held", "2"),
+        ("r:!5", "0 1 2 3 4"),
+        ("r:?1 2 1", "1 2"),
+        ("r:1 2 3?2", "1"),
+        ('r:"abc"? "b"', "1"),
+        ('r:0$"123"', "123"),
+        ('r:."1+2"', "3"),
+        ("r:(+/ *)[1 2 3;4 5 6]", "32"),
+        ("p:10+;r:p[3]", "13"),
+        ("x:10;p:x+;x:20;r:p[3]", "13"),
+        ("p:2*+;r:p[3;4]", "14"),
+        ("p:10+;q:p*;r:q[3;4]", "34"),
+        ("p:10+;r:p 3", "13"),
+        ("p:10+;r:p'[1 2 3]", "11 12 13"),
+        ("f:{x+1};g:{x*2};h:f g +;r:h[3;4]", "7"),
+        ("c:0;f:{c::10*c+x;x};p:f[1]+f[2]*;r:c", "210"),
+        ("f:{x+1};a:0;do[2;a+:f@2];r:a", "6"),
+        ("c:0;left:{c::10*c+1;10 20};right:{c::10*c+2;0};v:left[]@right[];r:(v;c)", "10 210"),
+        ("if[0;.k.qone:9];r:.k.qone.a", "1"),
+    ]
+    rng = random.Random(3491026)
+    for _ in range(40):
+        a,b = rng.randrange(1,30),rng.randrange(1,30)
+        cases.extend([
+            (f".k.qone.a:{a};.k.qtwo.b:{b};.k.qone.a+: .k.qtwo.b;r:.k.qone.a", str(a+b)),
+            (f"x:{a};p:x+;x:{b};r:p[{b}]", str(a+b)),
+            (f"p:{a}*+;r:p[{b};2]", str(a*(b+2))),
+            (f"f:{{x+{a}}};r:f@{b}", str(a+b)),
+        ])
+    independent = [
+        "$(+*)", "(+/ *)[1 2 3;4 5 6]", "0=#:", "||;+-|",
+        "f:{x+1};$f", "f:{x+1};,f", "f:{x+1};f,4",
+        "f:{x+1};f?4", "f:{x+1};4?f", "f:{x+1};f=4", "4=4",
+        "^1 2 3", "$123", '(.((`a;99);(`b;0))) @ "a+1"',
+        "f:{x+1};g:{x*2};(f;g)~(f;g)",
+        "f:{x+1};d:f';d . ,1 2 3",
+        ".k.qone.a:1;if[0;.k.qone:9];.k.qone.a",
+        "a:1 2 3;a@9", '0$"not a number"', "p:10+;p[1;2]",
+        "p:1 2 3@;p[0]", "f:{x+1};f@1 2 3",
+    ]
+    for expression in independent:
+        compare(expression)
+    with tempfile.TemporaryDirectory() as temp:
+        path = os.path.join(temp, "native.k")
+        with open(path, "w") as f:
+            for expression, _ in cases:
+                f.write(expression + "\n`0:,5:r\n")
+        expected = ("\n".join(value for _, value in cases) + "\n").encode()
+        for compiled in (False, True):
+            e = dict(env)
+            if not compiled:
+                e["KONA_NO_IR"] = "1"
+            p = subprocess.run([exe, "-q", path], env=e, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30)
+            assert p.returncode == 0 and not p.stderr, (compiled, p)
+            assert p.stdout == expected, (compiled, p.stdout, expected)
+    # Only use compiled execution for a formerly unsafe legacy word
+    # pointer: replacing an ancestor during the RHS used to leave the
+    # pending destination dangling. Debug assertions also check failure
+    # when the new namespace lacks the destination, without replay.
+    output, _ = run(".k.qone.a:1;f:{.k.qone::`a`b!3 4;x};.k.qone.a:f[9];(.k.qone.a;.k.qone.b)", True)
+    assert output == (b"9 4\n", b""), output
+    print(f"Top-level qualified/native/composition differential tests: {len(cases)+len(independent)} PASS")
+    print("Qualified destination re-resolution after namespace replacement: PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -911,5 +991,6 @@ if __name__ == "__main__":
     test_top()
     test_top_callables()
     test_top_values()
+    test_top_native()
     if "--bench" in sys.argv[2:]:
         bench()

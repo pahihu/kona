@@ -685,11 +685,29 @@ when their semantics and context are identical to the general application.
   ordinary primitive bracket calls admit native special valences, and
   ordinary monadic/dyadic amendments reuse the existing amendment
   machinery. Do not introduce separate projection or adverb engines.
-- Qualified writes may compile in call-free entries restricted to sibling
-  namespace bindings (including a single qualified binding). Mixed
-  namespace paths, ancestor replacement and call-bearing qualified
-  mutations remain interpreted. Re-resolve every top-level binding
-  by symbol at use, never keep an entry pointer across calls or stores.
+- Qualified top-level writes may now combine independent/sibling paths,
+  relative and absolute aliases, attributes, and native calls. Check
+  explicit ancestor/descendant overlap using parser-resolved slot identity,
+  not textual prefixes. Overlapping explicit source paths remain on words;
+  cached function programs continue to reject qualified writes.
+  Re-resolve every top-level binding by symbol at use. If a call replaces
+  a destination namespace, use its current live entry after the RHS;
+  a missing entry fails without replay or dereferencing the old parser
+  pointer. For a native amendment, retain the selected entry for the
+  duration of that operation only (not its containing namespace).
+- IR_COMPOSE implements verb-ending ex1 pieces of up to six words with
+  native type-7 descriptors. Encode raw dispatch indices and a sentinel
+  for each evaluated noun, evaluate nouns right to left, and retain them
+  in owned local entries in native order. Do not treat raw verb words in
+  arbitrary ex2 operands as evaluated functions. Preserve the existing
+  interpreter for longer pieces and special/system forms.
+- Unbracketed ordinary native verbs use IR_NATIVE with ex2 staging at
+  top level: perform the single-word RHS context transition before
+  evaluation of the left word, then native dyadic context and dv_ex
+  (including the existing dot/each special case). Do not reconstruct
+  an ex2 call that repeats a callable RHS's transition. Keep the existing
+  direct array primitive path for ordinary data. Private dictionary text
+  evaluation remains on its own evaluator, not exTop.
 - The transient top-level program uses the verified builder arrays and
   borrows constants from the live parsed expression. Cached brace
   programs retain the original owning four-K representation; both
@@ -701,6 +719,6 @@ when their semantics and context are identical to the general application.
   only reusable function bodies and their existing literal/layout memos
   retain compiled programs. Focus on compilation coverage and streamlined
   native array dispatch, not caching one-shot expressions.
-- Next: broader qualified mutation with explicit destination identity;
-  arbitrary callable operands and compositions, remaining native/system
-  forms and general closure support.
+- Next: remaining arbitrary callable operands and longer compositions;
+  explicit overlapping namespace changes, qualified stores in reusable
+  brace programs, system forms and general closure support.

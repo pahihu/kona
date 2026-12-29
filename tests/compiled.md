@@ -715,3 +715,45 @@ holes, aliasing, order of evaluation, failures and raw verb compositions.
 Context-sensitive unbracketed native verbs, arbitrary callable operands
 of direct primitives, special/system forms and complex qualified writes
 remain conservative.
+
+## Qualified call-bearing writes, native expressions and compositions
+
+One-shot entries can now mutate independent namespace paths, including
+relative/absolute aliases and entry attributes, mixed with calls,
+ordinary stores and controls. The compiler compares parser-resolved slot
+identity along namespace paths and declines explicit ancestor/descendant
+overlap. The execution engine resolves each name afresh; if a RHS call
+replaces a destination namespace, it writes to the new live entry or
+reports a missing binding. This deliberately avoids the obsolete
+parsed-word pointer (reproduced as a crash in the legacy evaluator).
+A native amendment holds an owning reference to its selected entry
+during the operation, without retaining its containing dictionary.
+Qualified writes in cached function bodies remain conservative.
+
+IR_COMPOSE represents a verb-ending ex1 piece of two to six words as
+native dispatch indices and evaluated-noun markers. The compiler
+evaluates noun words right to left using ex_ semantics, then creates
+the existing type-7 CODE and owning LOCALS entries in native order.
+The verifier counts the noun positions and checks all raw indices.
+This is a runtime callable value, not retained top-level bytecode.
+
+Ordinary native monads/dyads now compile without explicit brackets,
+including enumerate, shape, find, format, dictionary evaluation, and
+callable application via @ and dot. The top-level native opcode
+performs the RHS terminal/separator context first, then evaluates the
+left word, performs dyadic context and dispatches dv_ex. It does not
+re-evaluate already materialized operands. Data-only array primitives
+retain their fast path; the existing function-body native bridge is
+unchanged. An outer dictionary/text application may compile while
+the private expression itself retains its original evaluator.
+
+Regression assertions verify actual dispatch, explicit overlap fallback,
+relative/absolute aliasing, replacement of a namespace during a RHS,
+missing destinations and no replay, callable values and compositions,
+native argument order, and inner private dictionary evaluation. The
+differential suite covers persistent bindings and independent expressions;
+the legacy path's dangling-pointer case is tested only on compiled
+execution. Remaining gaps include longer compositions, arbitrary
+callable operands of fast paths, explicit overlapping writes, qualified
+function-body writes and special/system forms. No top-level cache or
+new array kernel has been introduced.
