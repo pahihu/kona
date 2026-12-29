@@ -95,7 +95,14 @@ K _kclone(K a)//Deep copy -- eliminate where possible
     cd(kV(z)[PARAMS]); kV(z)[PARAMS]=_kclone(kV(a)[PARAMS]); //oom ; fill instead of kclone?
     if(1!=vt){cd(kV(z)[LOCALS]); kV(z)[LOCALS]=_kclone(kV(a)[LOCALS]);} //oom ; fill instead of kclone? XXX pahihu why replace this see above
     kV(z)[CONJ]=_kclone(kV(a)[CONJ]);  //oom
-    if(vt==3)kV(z)[CACHE_IR]=ci(kV(a)[CACHE_IR]); // immutable program or shared independent-literal memo
+    if(vt==3){
+      K cache=kV(a)[CACHE_IR];
+      // The legacy clone drops its captured tree. It must also drop a
+      // captured-layout memo, not apply those slots to a
+      // different environment. Ordinary programs and independent memos
+      // remain shareable.
+      if(!cache || cache->t!=0 || cache->n!=2)kV(z)[CACHE_IR]=ci(cache);
+    }
   }
 
   R z;

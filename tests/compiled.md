@@ -425,3 +425,34 @@ after word eviction, captures surviving replacement of the outer function,
 target rebinding during a left call, exactly-once side effects, and recovery
 after an error. Differential tests also exercise vectors, projections,
 prefix and bracket left calls and randomized native adverb applications.
+
+### Captured body bytecode, nested staging and conditional left operands
+
+Terminal capturing closures with explicit inner parameters now carry an
+optional two-slot CACHE_IR memo: the exact ordered symbol layout of the
+owning native CACHE_TREE and a lazily published immutable program. A
+read-only, global-free, call-free body can load captured numeric values
+from the same indexed frame as its parameters. Values are not frozen
+into constants. A fresh sibling with the same layout can execute the
+shared program without parsing. Different layouts use private memos,
+and an existing memo cannot execute against a changed layout. Legacy
+clones discard capture-specific code along with their captured tree.
+Unsupported argument/value types or native capture contexts continue
+on the legacy evaluator.
+
+The staged verifier tracks nested preparations using their instruction
+identity and incoming protected height. It permits nested application
+and forward conditional branches between PREP_INFIX and FINISH_INFIX.
+Branch merges must agree on the complete preparation chain; no branch
+may consume an outer pair. FINISH consumes only its own pair and one
+left result. No runtime context save/restore is added: the native
+evaluation order remains authoritative. Local stores, loops and returns
+in suspended regions still decline before execution.
+
+Debug tests verify actual compiled outer/captured bodies and cache-evicted
+warm execution, captured layout reordering fallback and resumption,
+sibling memo reuse with distinct environments, nested errors and
+short-circuit side effects. Additional randomized differential tests
+exercise nested reductions with alternative left branches and distinct
+captured values. General lexical closure conversion and top-level
+compilation are not yet claimed.

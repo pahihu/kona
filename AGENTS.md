@@ -426,3 +426,45 @@ when their semantics and context are identical to the general application.
   capture/environment representation and compilation of captured bodies,
   including raw targets/assignments/implicit enclosing names; further
   activation allocation reduction and top-level compilation.
+
+### Captured body programs and nested staged conditionals
+
+- A compiler-created terminal capturing function may own a two-element
+  CACHE_IR layout memo [symbols; program], distinct from the ordinary
+  four-element program and the one-element independent-literal memo.
+  CACHE_TREE remains the owning native environment. The layout stores
+  only the ordered interned symbols of that dictionary, never a borrowed
+  entry pointer or captured value. Validate the entire layout and
+  parameter prefix before using captured slots; the type/availability
+  preflight checks every loaded captured slot and parameter. Decline
+  before execution for mismatched layouts, nonnumeric values, native
+  capture-context restrictions, or unsupported bodies.
+- The captured body tier is read-only, global-free and call-free; capture
+  names lower to ordinary indexed LOAD instructions, not frozen
+  constants. The template retains at most one exact-layout memo: sibling
+  instances with matching layouts share its immutable program, and
+  different native capture shapes get their own memo. Never specialize a
+  shared memo to the values or NULL entries of its first closure.
+  Retain private CACHE_TREE/CONJ/CACHE_WD; no additional reference to the
+  expandable tree is stored in the memo. The legacy kclone operation
+  drops capture state, so it must also drop captured-layout memos rather
+  than transfer a capture-specific program to a plain frame. The native
+  projection/copy behavior is unchanged.
+- IR verification represents a suspended operand region by its PREP
+  instruction index plus one. The incoming state at that instruction
+  gives its protected stack height and the enclosing PREP link. A second
+  PREP is legal above the existing protected pair. FINISH requires
+  exactly one result above its own pair and restores the enclosing
+  verifier link. Forward JZ/JUMP edges may remain within the region;
+  joins must agree on the precise preparation chain, and no branch or
+  instruction may consume a protected operand. The runtime keeps the
+  pair on the owning value stack, without extra context restoration.
+  Stores, control loops, returns and non-forward edges in suspended
+  regions remain unsupported.
+- Test nested suspension, branch-dependent suspension, short-circuit
+  call effects and trapped nested errors followed by successful warm
+  calls. Check captured body slot execution, sibling memo reuse with
+  words absent, layout replacement/recovery, numeric vectors, native
+  clone behavior, and final reference release. General capturing
+  literals, mutable/calling captured bodies, independent activation
+  allocation and top-level compilation remain future work.

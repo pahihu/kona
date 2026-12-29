@@ -148,6 +148,12 @@ def test():
         "g:{x+y};h:{x+1};f:{(h[x]+1) g/y};(f[2;3 4];f[4;5 6])",
         "g:{x+y};h:{x+1};f:{(h'x) g/y};(f[2 3;3 4];f[4 5;5 6])",
         "g:{x+y};h:{x*y};f:{(x h'y+1) g/z};(f[2;3 4;5 6];f[4;5 6;7 8])",
+        "g:{x+y};h:{x*y};f:{((x+1) h/y) g/z};(f[2;3 4;5 6];f[4;5 6;7 8])",
+        "g:{x+y};h:{x*y};f:{(:[x>0;(x+1) h/y;0-x]) g/z};(f[2;3 4;5 6];f[-3;5 6;7 8])",
+        "g:{x+y};f:{(:[x>0;x+1;0-x]) g/y};(f[2;3 4];f[-3;5 6])",
+        "g:{x+y};c:0;h:{c+:1;x+1};f:{(:[x>0;h[x];0-x]) g/y};f[2;3 4];f[-3;5 6];c",
+        "g:{x+y};h:{x*y};f:{((x+1 2 3) h/y) g/z};f[1 2 3;4 5;6 7];@[f[;4 5;6 7];1 2;:]",
+        "g:{x+y};h:{x*y};f:{(((x+1) h/y+1) g/z) h/z};(f[2;3 4;5 6];f[4;5 6;7 8])",
         "g:{x+y};c:0;h:{c+:1;g::{x*y};x+1};f:{(h[x]) g/y};f[2;3 4];f[4;5 6];c",
         "g:{x+y};h:{g::{x*y};x+1};f:{(h[x]) g/y};(f[2;3 4];f[4;5 6])",
         "g:{x+y+a};h:{x+1};f:{a:x;(h[x]) g/y};(f[2;3 4];f[4;5 6])",
@@ -159,6 +165,13 @@ def test():
         "f:{[a]{[b]a+b}};p:f 3;f:{x};p[10]",
         "f:{[a]{[b]a+b}};p:f 1 2;q:f 3 4;(p[10];q[10])",
         "f:{[a]{[b]a+b}};p:f 3;q:f 5;p[10];q[10];p[10]",
+        "f:{[a]{[b]a+b}};p:f 3;p[10];q:f 5;q[20];p[30]",
+        "f:{[a;c]{[b]a+b*c}};p:f[3;4];p[10];q:f[5;6];(p[20];q[20])",
+        "f:{a:x*2;{[b]a+b}};p:f 3;p[10];q:f 5;q[20];p[30]",
+        "f:{[a]{[b]a+b}};p:f 1 2;p[10];q:f 5;q[20];p[30]",
+        "f:{[a]{[b]a+b}};p:f 1 2;p[10];@[p;1 2 3;:];p[20]",
+        "a:999;f:{[a]{[b]a+b}};p:f 3;p[10];a:888;p[20]",
+        "f:{[a]{[b;c]a+b*c}};p:f 3;p[2;5];q:p[2;];q[5]",
         'f:{[a]{[b]a+b}};p:f 3;@[p;"a";:];p[10]',
 
         "f:{{[a;b]a+b}[x;]};p:f 3;q:f 5;(p[10];q[10])",
@@ -516,6 +529,19 @@ def test():
                            f"(f[{a};{b}];f[{a+1};{b}])")
         expressions.append(f"g:{{x{op}y}};h:{{x+{offset}}};f:{{(h[x]) g{adv}y}};"
                            f"(f[{a};{b}];f[{a+1};{b}])")
+    # Nested staged reductions and conditionals with independently
+    # selected arms; vary arity, vector sizes and scalar seeds.
+    for _ in range(60):
+        inner = rng.choice(["+", "-", "*"])
+        outer = rng.choice(["+", "-", "*"])
+        a = rng.randrange(1, 5)
+        b = " ".join(str(rng.randrange(1, 5)) for _ in range(rng.randrange(2, 5)))
+        c = " ".join(str(rng.randrange(1, 5)) for _ in range(rng.randrange(2, 5)))
+        expressions.append(f"g:{{x{outer}y}};h:{{x{inner}y}};"
+                           f"f:{{(:[x>0;(x+1) h/y;0-x]) g/z}};"
+                           f"(f[{a};{b};{c}];f[{-a};{b};{c}])")
+        expressions.append(f"f:{{[a;c]{{[b]a+b*c}}}};"
+                           f"p:f[{a};2];p[3];q:f[{a+1};4];(p[5];q[5])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

@@ -962,7 +962,8 @@ Z I irStagedLeftOp(I op){
     || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE
     || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
     || op==IR_LITERAL_CALLABLE || op==IR_ADVERB1 || op==IR_ADVERB2
-    || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN;
+    || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN
+    || op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_JZ || op==IR_JUMP;
 }
 
 // A dyadic adverb unambiguously separates its operands. For a computed
@@ -987,7 +988,8 @@ Z I irInfix(IRBuilder *b,K fw,V *w,I n,I depth){
     b->noStore--;
     // Calls can change the native parent link; FINISH must observe that
     // updated context, not restore the link prepared before the left.
-    // Still decline stores, control flow and nested suspensions.
+    // Still decline stores, loops and returns; the verifier checks
+    // nested preparations and forward conditional joins.
     for(I i=start;i<b->n;i++)if(!irStagedLeftOp(b->code[2*i]))R 0;
   }
   I code=irChainEncode(w+2,len-2);if(!code)R 0;
@@ -1167,11 +1169,14 @@ Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
 // Verify operand, assignment, error-scope and prepared-target state at every reachable
 // instruction, including back edges. A return may leave active do
 // counters behind; the executor releases every remaining operand.
+// prepared is the innermost PREP instruction index plus one. Its
+// incoming state supplies both the protected height and the outer link;
+// this persistent chain avoids a variable-size verifier state at joins.
 typedef struct {I sp,stores,scopes,prepared;} IRState;
 Z I irReach(I target,IRState state,I n,IRState *states,I *queue,I *end){
   if(target<0 || target>n || state.sp<0 || state.sp>IR_MAX
      || state.stores<0 || state.stores>IR_MAX || state.scopes<0 || state.scopes>IR_MAX
-     || state.prepared<0 || state.prepared>state.sp)R 0;
+     || state.prepared<0 || state.prepared>n)R 0;
   IRState *old=states+target;
   if(old->sp>=0)R old->sp==state.sp && old->stores==state.stores && old->scopes==state.scopes && old->prepared==state.prepared;
   *old=state;queue[(*end)++]=target;
@@ -1187,7 +1192,8 @@ Z I irVerify(IRBuilder *b){
     IRState state=states[pc];
     if(pc==b->n){if(state.sp!=1 || state.stores || state.scopes || state.prepared)R 0;continue;}
     I op=b->code[2*pc],arg=b->code[2*pc+1];
-    I protected=state.prepared;
+    I protected=state.prepared?states[state.prepared-1].sp:0;
+    if(state.sp<protected)R 0;
     if(protected && op!=IR_FINISH_INFIX && !irStagedLeftOp(op))R 0;
     SW(op){
       CSR(IR_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
@@ -1216,29 +1222,31 @@ Z I irVerify(IRBuilder *b){
       CS(IR_POP,need=1;delta=-1)
       CS(IR_SELF,if(arg<1 || arg!=b->arity)R 0;need=arg;delta=1-need)
       CS(IR_APPLY,if(arg<0 || arg>=IR_MAX)R 0;need=arg+1;delta=-arg)
-      CS(IR_PREP_INFIX,if(arg || state.prepared)R 0;need=2;state.prepared=state.sp)
+      CS(IR_PREP_INFIX,if(arg)R 0;need=2;state.prepared=pc+1)
       CSR(IR_FINISH_INFIX,) CSR(IR_PREFIX,) CS(IR_INFIX,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
         if(start<1 || (op!=IR_PREFIX && start==IR_CHAIN_MAX))R 0;
         for(I j=start;j<IR_CHAIN_MAX;j++)if(!adverbClass(w[j]))R 0;
         if(op==IR_FINISH_INFIX){
           if(!protected || state.sp!=protected+1)R 0;
-          state.prepared=0;
+          state.prepared=states[state.prepared-1].prepared;
+          // Even FINISH must not consume an outer suspended operand.
+          protected=state.prepared?states[state.prepared-1].sp:0;
         }
         need=op==IR_PREFIX?2:3;delta=1-need;})
       CS(IR_PRIMITIVE,if(arg/IR_MAX<DT_VERB_OFFSET || arg/IR_MAX>=DT_SPECIAL_VERB_OFFSET )R 0;
         need=arg%IR_MAX;delta=1-need)
       CSR(IR_LIST,) CS(IR_PATH,if(arg<0 || arg>=IR_MAX)R 0;need=arg;delta=1-need)
       CS(IR_RETURN,if(state.sp<1 || state.stores)R 0;continue;)
-      CS(IR_JUMP,if(!irReach(arg,state,b->n,states,queue,&end))R 0;continue;)
+      CS(IR_JUMP,if((protected && arg<=pc) || !irReach(arg,state,b->n,states,queue,&end))R 0;continue;)
       CSR(IR_JZ,) CSR(IR_DO_ENTER,) CS(IR_DO_NEXT,
-        if(state.sp<1)R 0;
+        if(state.sp<=protected || (protected && arg<=pc))R 0;
         IRState branch=state;branch.sp-=op!=IR_DO_NEXT;
         if(!irReach(arg,branch,b->n,states,queue,&end))R 0;
         delta=op==IR_DO_ENTER?0:-1;)
       CD: if(op<=0 || op>=DT_SIZE)R 0;
         need=DT[op].arity;if(need!=1 && need!=2)R 0;delta=1-need;
     }
-    if(state.sp<need || (protected && op!=IR_FINISH_INFIX && state.sp-need<protected))R 0;
+    if(state.sp<need || (protected && state.sp-need<protected))R 0;
     state.sp+=delta;
     if(!irReach(pc+1,state,b->n,states,queue,&end))R 0;
   }
@@ -1251,6 +1259,50 @@ Z I irFrame(K f,K tree){
   DO(tree->n,
      K e=DI(tree,i);K expected=i<p->n?DI(p,i):DI(s,i-p->n);
      if(*kS(kK(e)[0])!=*kS(kK(expected)[0]))R 0)
+  R 1;
+}
+
+// A captured function's CACHE_IR is a two-element layout memo:
+// [layout; program]. The actual environment is the owning native
+// CACHE_TREE; the layout contains only interned symbols, never pointers
+// into the expandable dictionary. Native context changes may replace or
+// extend that dictionary; a different layout must use the word evaluator.
+Z K irCaptureCache(K f){
+  K cache=kV(f)[CACHE_IR];
+  R cache && cache->t==0 && cache->n==2?cache:0;
+}
+Z I irCaptureShape(K f,K tree){
+  K p=kV(f)[PARAMS],s=kV(f)[LOCALS];
+  if(!tree || tree->t!=5 || s->n || tree->n<=p->n || tree->n>IR_MAX)R 0;
+  DO(p->n,if(*kS(kK(DI(tree,i))[0])!=*kS(kK(DI(p,i))[0]))R 0)
+  R 1;
+}
+Z I irCaptureLayoutMatches(K cache,K tree){
+  if(!cache)R 0;
+  K layout=kK(cache)[0];
+  if(!layout || layout->t!=-4 || layout->n!=tree->n)R 0;
+  DO(tree->n,if(kS(layout)[i]!=*kS(kK(DI(tree,i))[0]))R 0)
+  R 1;
+}
+Z I irCaptureFrame(K f,K tree){
+  R irCaptureShape(f,tree) && irCaptureLayoutMatches(irCaptureCache(f),tree);
+}
+Z I irExecutableFrame(K f,K tree){
+  R irCaptureCache(f)?irCaptureFrame(f,tree):irFrame(f,tree);
+}
+Z I irAttachCapture(K f,K template){
+  K tree=kV(f)[CACHE_TREE];
+  if(kV(f)[CACHE_IR] || !irCaptureShape(f,tree))R 1;
+  // Share one immutable layout/program memo per template. An instance
+  // with a different native capture shape receives its own memo. The
+  // actual captured dictionary and values are never stored in either.
+  K memo=irCaptureCache(template);
+  if(irCaptureLayoutMatches(memo,tree)){kV(f)[CACHE_IR]=ci(memo);R 1;}
+  K cache=newK(0,2),layout=newK(-4,tree->n);M(cache,layout)
+  DO(tree->n,kS(layout)[i]=*kS(kK(DI(tree,i))[0]))
+  kK(cache)[0]=layout;
+  kV(f)[CACHE_IR]=cache;
+  if(!kV(template)[CACHE_IR])kV(template)[CACHE_IR]=ci(cache);
   R 1;
 }
 
@@ -1272,11 +1324,19 @@ Z K irCompile(K f,K fw,K tree){
   memset(b.initialized,0,sizeof(b.initialized));
   K params=kV(f)[PARAMS];b.arity=params->n;
   memset(b.initialized,1,params->n);
+  I captured=irCaptureFrame(f,tree);
+  // Captured availability is a runtime property. A shared layout must
+  // not specialize to one instance's values (including NULL entries).
+  if(captured)memset(b.initialized+params->n,1,tree->n-params->n);
   // A raw backslash must actually have lowered to scan or each-left;
   // never compile a debugger/system backslash or an unrecognized form.
   // Likewise standalone underscores must become floor/drop/cut; names
   // such as _t must never be treated as captured numeric literals.
   if(!irSequence(&b,fw,kW(fw),n,0,1) || b.scans!=scans || b.underscores!=underscores || !irVerify(&b))R _n();
+  // A captured layout is only admitted for read-only native bodies.
+  // Share only between instances with this exact layout; do not call
+  // arbitrary code that could replace its environment.
+  if(captured && (b.hasCalls || b.hasStore || b.ng))R _n();
   // A store may replace a namespace that owns a different global slot.
   // Until general path amendments are supported, only use direct names
   // (all in this function's context) in a program containing global stores.
@@ -1313,13 +1373,23 @@ Z I irGlobalsReady(K ir,K f,K **globals){
 }
 
 Z I irReady(K ir,K f,K tree,K **globals){
-  if(!KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irFrame(f,tree) || fsf || encp || cls || fer
+  if(!KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
   // Pure primitive chains may consume already materialized nested arrays.
   // Check only the top-level type; native kernels own element validation.
   I lists=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_LIST_ARGS;
   I general=kI(kK(ir)[3])[kK(ir)[2]->n]&IR_GENERAL;
+  if(irCaptureCache(f)){
+    // Only the captured slots actually read by the program require a
+    // value. Unused outer locals may have been uninitialized at capture.
+    K ops=kK(ir)[0];
+    DO(p->n,if(!irNumeric(EV(DI(tree,i))))R 0)
+    for(I i=0;i<ops->n;i+=2)if(kI(ops)[i]==IR_LOAD){
+      I slot=kI(ops)[i+1];
+      if(slot<0 || slot>=tree->n || !irNumeric(EV(DI(tree,slot))))R 0;
+    }
+  }
   DO(p->n,K x=*EVP(DI(tree,i));if(!irNumeric(x) && !(lists && x && x->t==0)
     && !(general && x && (x->t!=7 || (x->n>=1 && x->n<=3))))R 0)
   R irGlobalsReady(ir,f,globals);
@@ -1397,12 +1467,17 @@ Z K braceValueContext(K z){
   R z;
 }
 
-// Normal functions store the program directly; independent literal
-// instances share a one-slot memo. The evaluator mutex covers publication.
+// Normal functions store the program directly; independent instances
+// share a one-slot memo and captured instances a two-slot layout memo.
+// The evaluator mutex covers publication.
 Z K *irProgramSlot(K f){
   K *slot=(K*)kV(f)+CACHE_IR;
   K cache=*slot;
-  R cache && cache->t==0 && cache->n==1?kK(cache):slot;
+  if(cache && cache->t==0){
+    if(cache->n==1)R kK(cache);
+    if(cache->n==2)R kK(cache)+1;
+  }
+  R slot;
 }
 
 Z K irFreshTree(K f){
@@ -1632,12 +1707,13 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       stack[sp++]=z;z=0;continue;
     }
     if(op==IR_LITERAL_CALLABLE || op==IR_CAPTURE){
-      K literal=kclone(kK(constants)[arg]);if(!literal)goto cleanup;
+      K template=kK(constants)[arg],literal=kclone(template);if(!literal)goto cleanup;
       if(op==IR_CAPTURE){
         // ex2's single-word case owns the captured dictionary snapshot
         // in CACHE_TREE and performs the native parent transitions.
         z=braceValueContext(literal);
         if(!z || fer>0)goto cleanup;
+        if(z==literal && !irAttachCapture(z,template)){cd(z);z=0;goto cleanup;}
         literal=z;z=0;
       }
       stack[sp++]=literal;continue;
@@ -2001,15 +2077,17 @@ K vf_ex(V q, K g)
       if(stk1>1e3) {kerr("stack");z=_n();goto clear_args;}
       #endif
       K *program=irProgramSlot(f);K ir=*program;K *globals[IR_MAX];
-      I shared=program!=(K*)kV(f)+CACHE_IR;
+      I captured=irCaptureCache(f)!=0;
+      I memo=program!=(K*)kV(f)+CACHE_IR;I shared=memo&&!captured;
       if(!otree && irReady(ir,f,tree,globals)){
         ci(ir);stk1++;z=exIR(ir,f,tree,globals);stk1--;cd(ir);
         goto clear_args;
       }
       // A globals-bearing program can outlive replacement of a whole
-      // namespace. If preflight declines it, reparse instead of using
-      // potentially dangling dictionary addresses in its old word list.
-      if(ir && ir->t==0 && kK(ir)[2]->n)KSET(kV(f)[CACHE_WD],0);
+      // namespace; a captured layout can outlive replacement of its
+      // dictionary. On declined preflight, reparse rather than use
+      // potentially dangling dictionary addresses in the old word list.
+      if(captured || (ir && ir->t==0 && kK(ir)[2]->n))KSET(kV(f)[CACHE_WD],0);
       fw=RDK(kV(f)[CACHE_WD]); I t=0;
       if(!fw || (t=(UI)kW(fw)[0]>DT_SIZE || (kVC(fw)->n>1 && (UI)kW(fw)[1]>DT_SIZE))) {
         if(t) KSET(kV(f)[CACHE_WD],0);
@@ -2022,8 +2100,8 @@ K vf_ex(V q, K g)
         }
 
       if(!fw)goto clear_args;
-      if(KONA_IR && !ir && !otree && irFrame(f,tree) &&
-         (!shared || (!fsf && !encp && !cls && !fer && !fCheck &&
+      if(KONA_IR && !ir && !otree && irExecutableFrame(f,tree) &&
+         (!memo || (!fsf && !encp && !cls && !fer && !fCheck &&
                       !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s")))){
         ir=irCompile(f,fw,tree);
         if(!ir)goto clear_args;

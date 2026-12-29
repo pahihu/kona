@@ -488,6 +488,10 @@ Z void testsIR(){
     {"g:{x+y};h:{x+1};f:{(h[x]+1) g/y};f[2;3 4]","f[4;5 6]","11","17"},
     {"g:{x+y};h:{x+1};f:{(h'x) g/y};f[2 3;3 4]","f[4 5;5 6]","10 11","16 17"},
     {"g:{x+y};h:{x*y};f:{(x h'y+1) g/z};f[2;3 4;5 6]","f[4;5 6;7 8]","19 21","39 43"},
+    {"g:{x+y};h:{x*y};f:{((x+1) h/y) g/z};f[2;3 4;5 6]","f[4;5 6;7 8]","47","165"},
+    {"g:{x+y};f:{(:[x>0;x+1;0-x]) g/y};f[2;3 4]","f[-3;5 6]","10","14"},
+    {"g:{x+y};h:{x+1};f:{(:[x>0;h[x];0-x]) g/y};f[2;3 4]","f[-3;5 6]","10","14"},
+    {"g:{x+y};h:{x*y};f:{(:[x>0;(x+1) h/y;0-x]) g/z};f[2;3 4;5 6]","f[-3;5 6;7 8]","47","18"},
     {"g:{x+y+a};h:{x+1};f:{a:x;(h[x]) g/y};f[2;3 4]","f[4;5 6]","14","24"},
     {"g:{x*y};f:{(x+1) g'y};f[2;3 4]","f[4;5 6]","9 12","25 30"},
     {"g:{x+y};f:{(x+1) g\\y};f[2;3 4]","f[4;5 6]","3 6 10","5 10 16"},
@@ -562,6 +566,20 @@ Z void testsIR(){
   x=X("f[1 2 3;4 5]");K callExpected=X("11 13 15");
   irCheck("warm call after left-side call error",x&&callExpected&&matchI(x,callExpected)
           &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(callExpected);cd(f);
+  x=X("g:{x+y};h:{x*y};f:{((x+1 2 3) h/y) g/z};f[1 2 3;4 5;6 7]");f=X("f");cd(x);
+  ir=kV(f)[CACHE_IR];cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("@[f[;4 5;6 7];1 2;:]");
+  irCheck("nested staged error releases both pairs",x&&x->t==0&&x->n==2&&kK(x)[0]->t==1
+          &&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f[1 2 3;4 5;6 7]");K nestedExpected=X("53 93 133");
+  irCheck("nested stage warms after error",x&&nestedExpected&&matchI(x,nestedExpected)
+          &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(nestedExpected);cd(f);
+  x=X("g:{x+y};c:0;h:{c+:1;x+1};f:{(:[x>0;h[x];0-x]) g/y};f[2;3 4]");f=X("f");
+  ir=kV(f)[CACHE_IR];irCheck("conditional left calls selected arm",x&&x->t==1&&*kI(x)==10&&ir&&ir->t==0);cd(x);
+  cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("f[-3;5 6]");irCheck("conditional left warm alternate arm",x&&x->t==1&&*kI(x)==14&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("c");irCheck("unselected staged arm does not call",x&&x->t==1&&*kI(x)==1);cd(x);
   // The target survives rebinding by a left-side call; the next
   // invocation must resolve the new binding. Each call increments once.
   x=X("g:{x+y};c:0;h:{c+:1;g::{x*y};x+1};f:{(h[x]) g/y};f[2;3 4]");f=X("f");
@@ -577,7 +595,8 @@ Z void testsIR(){
   x=X("f:{[a]{[b]a+b}};p:f 3");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
   p=X("p");
   irCheck("terminal capturing literal compiled",ir&&ir->t==0&&p&&p->t==7
-          &&kV(p)[CACHE_TREE]&&!kV(p)[CACHE_IR]);
+          &&kV(p)[CACHE_TREE]&&kV(p)[CACHE_IR]&&kK(p)[CACHE_IR]->n==2
+          &&!kK(kK(p)[CACHE_IR])[1]);
   if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
   x=X("q:f 5");cd(x);q=X("q");
   irCheck("separate captured environments after word eviction",
@@ -586,6 +605,59 @@ Z void testsIR(){
   x=X("f:{x};(p[10];q[10])");K captureResults=X("13 15");
   irCheck("captured values survive parent replacement",x&&captureResults&&matchI(x,captureResults));
   cd(x);cd(captureResults);cd(p);cd(q);cd(f);
+  // Captured environments are private; an exact layout and its program
+  // may be shared by sibling instances of the same source template.
+  x=X("f:{[a]{[b]a+b}};p:f 3");cd(x);p=X("p");
+  K captureCache=p?kV(p)[CACHE_IR]:0;
+  x=X("p[10]");
+  K captureIR=captureCache&&captureCache->t==0&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("captured body uses slot bytecode",x&&x->t==1&&*kI(x)==13&&captureIR
+          &&captureIR->t==0&&captureIR->n==4&&kK(captureIR)[2]->n==0);cd(x);
+  if(p){cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;}
+  x=X("p[20]");
+  irCheck("captured body warms without words",x&&x->t==1&&*kI(x)==23&&captureIR
+          &&kK(captureCache)[1]==captureIR&&!kV(p)[CACHE_WD]);cd(x);
+  K clonedCapture=p?kclone(p):0;
+  irCheck("legacy clone drops private captured layout and tree",clonedCapture
+          &&!kV(clonedCapture)[CACHE_IR]&&!kV(clonedCapture)[CACHE_TREE]);cd(clonedCapture);
+  x=X("q:f 5");cd(x);q=X("q");x=X("q[20]");
+  K qcache=q?kV(q)[CACHE_IR]:0;
+  irCheck("fresh sibling uses shared captured bytecode without parsing",x&&x->t==1&&*kI(x)==25
+          &&qcache==captureCache&&captureIR&&kK(qcache)[1]==captureIR
+          &&kV(p)[CACHE_TREE]!=kV(q)[CACHE_TREE]&&!kV(q)[CACHE_WD]);cd(x);cd(q);cd(p);
+  x=X("f:{[a;c]{[b]a+b*c}};p:f[3;4]");cd(x);p=X("p");
+  x=X("p[10]");captureCache=p?kV(p)[CACHE_IR]:0;
+  captureIR=captureCache&&captureCache->t==0&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("two captured slots compile",x&&x->t==1&&*kI(x)==43&&captureIR&&captureIR->t==0);cd(x);
+  // Simulate native replacement with a different slot ordering. A
+  // stale program would compute 34 rather than 43.
+  K reordered=p?kclone(kV(p)[CACHE_TREE]):0;
+  if(reordered&&reordered->n==3){
+    K tmp=kK(reordered)[1];kK(reordered)[1]=kK(reordered)[2];kK(reordered)[2]=tmp;
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    cd(kV(p)[CACHE_TREE]);kV(p)[CACHE_TREE]=reordered;
+    x=X("p[10]");
+    irCheck("changed capture layout reparses instead of using stale slots",x&&x->t==1&&*kI(x)==43
+            &&kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);
+    tmp=kK(reordered)[1];kK(reordered)[1]=kK(reordered)[2];kK(reordered)[2]=tmp;
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("p[10]");
+    irCheck("matching capture layout resumes compiled execution",x&&x->t==1&&*kI(x)==43
+            &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);
+  }else {cd(reordered);irCheck("captured layout fixture",0);}
+  cd(p);
+  x=X("f:{[a]{[b]a+b}};p:f 1 2");cd(x);p=X("p");
+  x=X("p[10]");K vectorCapture=X("11 12");
+  captureCache=kV(p)[CACHE_IR];captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
+  irCheck("vector captured slot uses native addition",x&&vectorCapture&&matchI(x,vectorCapture)&&captureIR&&captureIR->t==0);
+  cd(x);cd(vectorCapture);
+  x=X("@[p;1 2 3;:]");
+  irCheck("captured body error unwinds",x&&x->t==0&&x->n==2&&kK(x)[0]->t==1&&*kI(kK(x)[0])==1);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[20]");vectorCapture=X("21 22");
+  irCheck("captured vector body resumes warm after error",x&&vectorCapture&&matchI(x,vectorCapture)
+          &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);cd(vectorCapture);cd(p);
   x=X("f:{a:x;{[b]a+b}};p:f 7");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
   irCheck("terminal closure captures initialized local",ir&&ir->t==0);cd(f);
   x=X("p[10]");irCheck("captured local remains after return",x&&x->t==1&&*kI(x)==17);cd(x);
