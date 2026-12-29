@@ -30,6 +30,24 @@ K _kclone(K a)//Deep copy -- eliminate where possible
 {
   if(!a) R 0;
   I t=a->t,n=a->n;
+  // Independent literal instances have immutable source and declaration
+  // dictionaries. Their one-slot program memo is installed only by the
+  // compiler for that subset. Avoid recursively cloning declarations and
+  // allocating two empty Kv dictionaries for every execution/projection.
+  if(t==7 && n==3){
+    K memo=kV(a)[CACHE_IR];
+    if(memo && memo->t==0 && memo->n==1){
+      K z=newK(7,TYPE_SEVEN_SIZE);U(z)
+      z->n=3;
+      kV(z)[CONTeXT]=kV(a)[CONTeXT];kV(z)[DEPTH]=kV(a)[DEPTH];
+      kV(z)[CODE]=ci(kV(a)[CODE]);
+      kV(z)[PARAMS]=ci(kV(a)[PARAMS]);kV(z)[LOCALS]=ci(kV(a)[LOCALS]);
+      kV(z)[CACHE_IR]=ci(memo);
+      K conj=kV(a)[CONJ];
+      if(conj){K copy=_kclone(conj);M(copy,z) kV(z)[CONJ]=copy;}
+      R z;
+    }
+  }
   K z= 7==t?Kv():6==t?_n():newK(-5==t?-1:t,n);z->t=t;
   if     (4==ABS(t)) DO(n, kS(z)[i]=kS(a)[i])  //memcpy everywhere is better
   else if(3==ABS(t)) DO(n, kC(z)[i]=kC(a)[i])

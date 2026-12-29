@@ -470,7 +470,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_MAX=128, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16};
 I KONA_IR=1;
 typedef struct {
@@ -725,6 +725,49 @@ Z I irIndependentLiteral(K x){
   R 1;
 }
 
+// A terminal brace value uses the legacy single-word capture path, not
+// raw target creation. Initially admit only explicit parameters and
+// simple read-only arithmetic over definitely initialized outer names.
+// Implicit x/y/z enclosing-parameter linkage is deliberately excluded.
+Z I irCaptureLiteral(IRBuilder *b,K x){
+  K source=kV(x)[CODE],params=kV(x)[PARAMS];
+  if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
+  S p=kC(source);
+  if(*p!='[' || !(p=strchr(p,']')) || !*++p)R 0;
+  I captured=0;
+  while(*p){
+    if(isalpha((UC)*p)){
+      S end=p+1;while(isalnum((UC)*end))end++;
+      S name=spn(p,end-p);
+      if(!DE(params,name)){
+        if(name==IFP[0] || name==IFP[1] || name==IFP[2])R 0;
+        K entry=DE(b->tree,name);if(!entry)R 0;
+        I slot=irSlot(b,EVP(entry));
+        if(slot<0 || !b->initialized[slot])R 0;
+        captured=1;
+      }
+      p=end;
+    }else{
+      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()",*p))R 0;
+      p++;
+    }
+  }
+  R captured;
+}
+
+Z I irTerminalCapture(IRBuilder *b,K fw,V word){
+  if(b->n==IR_MAX)R 0;
+  K locals=kV(fw)[LOCALS];
+  DO(locals->n,if(word==EVP(DI(locals,i))){
+    K x=EV(DI(locals,i));
+    if(!x || x->t!=7 || x->n!=3 || kV(x)[CONJ] ||
+       kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irCaptureLiteral(b,x) || b->nc==IR_MAX)R 0;
+    b->constants[b->nc]=x;b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
+    R irEmit(b,IR_CAPTURE,b->nc++);
+  })
+  R 0;
+}
+
 enum {IR_TARGET_BRACKET,IR_TARGET_PREFIX,IR_TARGET_INFIX};
 Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
   I slot=irSlot(b,word),global=slot<0?irGlobalIndex(b,fw,word):-1;
@@ -874,9 +917,8 @@ Z I irPrefix(IRBuilder *b,K fw,V *w,I n,I depth){
   R irEmit(b,IR_PREFIX,code);
 }
 
-// A callable adverb uses the ordinary evaluator with already loaded
-// operands. Restrict operands to direct values: evaluating a computed
-// left operand before the function's legacy context setup is not safe.
+// The specialized callable-adverb bridge uses already loaded direct
+// operands. Computed left operands need the staged path below.
 Z I irDirectCandidate(IRBuilder *b,K fw,V word){
   I slot=irSlot(b,word);
   if(slot>=0)R b->initialized[slot];
@@ -916,7 +958,11 @@ Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
 }
 
 Z I irStagedLeftOp(I op){
-  R op>0 || op==IR_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST;
+  R op>0 || op==IR_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST
+    || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE
+    || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
+    || op==IR_LITERAL_CALLABLE || op==IR_ADVERB1 || op==IR_ADVERB2
+    || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN;
 }
 
 // A dyadic adverb unambiguously separates its operands. For a computed
@@ -939,8 +985,9 @@ Z I irInfix(IRBuilder *b,K fw,V *w,I n,I depth){
     b->noStore++;
     if(!irOperand(b,fw,*w,depth+1,0,0))R 0;
     b->noStore--;
-    // Initially admit straight-line, noncalling left expressions. The
-    // left's primitive results cannot change the prepared parent link.
+    // Calls can change the native parent link; FINISH must observe that
+    // updated context, not restore the link prepared before the left.
+    // Still decline stores, control flow and nested suspensions.
     for(I i=start;i<b->n;i++)if(!irStagedLeftOp(b->code[2*i]))R 0;
   }
   I code=irChainEncode(w+2,len-2);if(!code)R 0;
@@ -1109,7 +1156,8 @@ Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   for(;;){
     end=start;while(end<n && !bk(w[end]))end++;
     if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
-    else if(!irExpr(b,fw,w+start,end-start,depth,allowReturn))R 0;
+    else if(!(depth==0 && end==n && end-start==1 && irTerminalCapture(b,fw,w[start]))
+            && !irExpr(b,fw,w+start,end-start,depth,allowReturn))R 0;
     if(!b->reachable || end==n)R 1;
     if(!irEmit(b,IR_POP,0))R 0;
     start=end+1;
@@ -1143,7 +1191,7 @@ Z I irVerify(IRBuilder *b){
     if(protected && op!=IR_FINISH_INFIX && !irStagedLeftOp(op))R 0;
     SW(op){
       CSR(IR_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CSR(IR_HOLE,) CS(IR_NIL,delta=1)
-      CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
+      CSR(IR_CAPTURE,) CS(IR_LITERAL_CALLABLE,if(arg<0 || arg>=b->nc || b->constants[arg]->t!=7 || b->constants[arg]->n!=3)R 0;delta=1)
       CS(IR_VERB,if(arg<DT_VERB_OFFSET || arg>=DT_SPECIAL_VERB_OFFSET)R 0;delta=1)
       CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
         if(start<0 || start>=IR_CHAIN_MAX-1 || (UI)w[start]<DT_VERB_OFFSET || (UI)w[start]>=DT_SPECIAL_VERB_OFFSET)R 0;
@@ -1239,7 +1287,7 @@ Z K irCompile(K f,K fw,K tree){
   DO(b.nc,K x=b.constants[i];K value=xt==7?kclone(x):ci(x);
      kK(constants)[i]=value;
      if(!value){cd(ir);cd(ops);cd(constants);cd(globals);cd(roles);R 0;}
-     if(xt==7){
+     if(xt==7 && irIndependentLiteral(x)){
        // A one-element owning memo cell is shared by all clones. It
        // contains only a published program (or nil), never an activation.
        K memo=newK(0,1);
@@ -1318,6 +1366,35 @@ Z void dyadicContext(K value){
     }
     KSET(prnt,ci(value))
   }
+}
+
+// Consumes the value returned by single-word evaluation. A capture
+// owns a private dictionary of parameter entries and captured values;
+// it never borrows the active frame or any parsed-word entry address.
+// Both the interpreter and IR use this exact legacy context transition.
+Z K braceValueContext(K z){
+  if(z>(K)DT_SIZE && z->t==7 && z->n==3){
+    if(prnt && kV(z)[PARAMS] && kV(prnt)[CACHE_TREE] &&
+       !kV(z)[CACHE_TREE] && !kK(z)[LOCALS]->n){
+      if(encp==0 || encp==1){
+        K params=DOT_monadic(kV(z)[PARAMS]);
+        K captured=DOT_monadic(kV(prnt)[CACHE_TREE]);M(params,captured,z)
+        K joined=join(params,captured);M(joined,params,captured,z)
+        K environment=DOT_monadic(encp?captured:joined);
+        cd(params);cd(captured);cd(joined);M(environment,z)
+        kV(z)[CACHE_TREE]=environment;
+      }
+      KSET(kV(prnt)[CACHE_WD],0);
+    }
+    if(prnt && kV(prnt)[CODE] && kK(prnt)[CODE]->t==-3 &&
+       kC(kK(prnt)[CODE])[0]=='{' && kC(kK(prnt)[CODE])[kK(prnt)[CODE]->n-1]=='}' &&
+       strchr(kC(kK(prnt)[CODE]),'y')){
+      KSET(encf,ci(prnt));
+    }
+    if(encp!=2 || !prnt){if(prnt)KSET(grnt,prnt) prnt=ci(z);}
+    else {cd(z);R prnt;}
+  }
+  R z;
 }
 
 // Normal functions store the program directly; independent literal
@@ -1554,8 +1631,15 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }
-    if(op==IR_LITERAL_CALLABLE){
+    if(op==IR_LITERAL_CALLABLE || op==IR_CAPTURE){
       K literal=kclone(kK(constants)[arg]);if(!literal)goto cleanup;
+      if(op==IR_CAPTURE){
+        // ex2's single-word case owns the captured dictionary snapshot
+        // in CACHE_TREE and performs the native parent transitions.
+        z=braceValueContext(literal);
+        if(!z || fer>0)goto cleanup;
+        literal=z;z=0;
+      }
       stack[sp++]=literal;continue;
     }
     if(op==IR_CONST){stack[sp++]=ci(kK(constants)[arg]);continue;}
@@ -2271,21 +2355,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
 
   if(bk(*v)) R *v;  // ; case
 
-  if(!v[1] && !k) { K z=ex_(*v,1);  // n case
-    if(z>(K)DT_SIZE && z->t==7 && z->n==3) {
-      if(prnt && kV(z)[PARAMS] && kV(prnt)[CACHE_TREE] && !kV(z)[CACHE_TREE] && !kK(z)[LOCALS]->n) {
-        if(0==encp || 1==encp){
-          K j0=DOT_monadic(kV(z)[PARAMS]); K j1=DOT_monadic(kV(prnt)[CACHE_TREE]); K j2=join(ci(j0),j1); cd(j0);
-          kV(z)[CACHE_TREE]=DOT_monadic(encp?j1:j2); 
-          KDBG(O("\n%s:%d z=%p CACHE_TREE(z)=%p",__FILE__,__LINE__,z,kV(z)[CACHE_TREE]);)
-          cd(j0); cd(j1); cd(j2); }
-	KSET(kK(prnt)[CACHE_WD],0); }
-      if(prnt && kV(prnt)[CODE] && kK(prnt)[CODE]->t==-3 && kC(kK(prnt)[CODE])[0]=="{"[0] &&
-        kC(kK(prnt)[CODE])[kK(prnt)[CODE]->n-1]=="}"[0] && strchr(kC(kK(prnt)[CODE]),"y"[0])){
-        KSET(encf,ci(prnt));}
-      if(encp!=2 || !prnt){if(prnt)KSET(grnt,prnt) prnt=ci(z);}
-      else {cd(z); R prnt;} }
-    R z; }
+  if(!v[1] && !k) R braceValueContext(ex_(*v,1));
 
   if(!v[1] && sva(*v)) R vf_ex(*v,k);     //TODO: (,/:) and (,\:) both valence 2
   //TODO: brackets may also appear as:     +/\/\[]    {x}/\/\[]    a/\/\[]    (!200)\\[10;20]

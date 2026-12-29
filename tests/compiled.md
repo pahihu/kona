@@ -397,3 +397,31 @@ publish into the memo. Debug tests observe the shared inner program,
 distinct projections, and a fresh invocation that does not acquire
 CACHE_WD after the outer cache is evicted. Legacy context can still
 cause interpretation; this is not general closure conversion.
+
+### Calling staged left operands and terminal capture
+
+The staged infix verifier admits straight-line bracket and prefix calls,
+native primitives and adverb applications inside the protected operand
+region. The target and RHS remain owned until FINISH_INFIX; the target
+is not resolved again after a left call which rebinds its global.
+FINISH observes the native context resulting from those calls. Nested
+suspensions, stores and control flow in the left still decline.
+
+IR_CAPTURE lowers a terminal, explicit-parameter brace value with a
+read-only expression referring to definitely initialized outer names
+(other than implicit x/y/z). The interpreter and IR share
+braceValueContext: each instance owns its native captured dictionary
+snapshot (CACHE_TREE), not a borrowed frame or word pointer. Such
+templates have no shared independent-literal memo. The captured function
+body still uses the legacy evaluator and retains its existing dynamic
+context and native projection rules. General capture conversion is not
+yet implemented.
+
+Independent memo clones retain immutable CODE, PARAMS and LOCALS
+declarations, avoiding recursive copying and redundant empty dictionaries.
+They still have private conjunctions and activation/word caches. Regression
+assertions cover sharing of declarations, independent captured environments
+after word eviction, captures surviving replacement of the outer function,
+target rebinding during a left call, exactly-once side effects, and recovery
+after an error. Differential tests also exercise vectors, projections,
+prefix and bracket left calls and randomized native adverb applications.

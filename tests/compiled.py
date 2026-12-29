@@ -144,6 +144,23 @@ def test():
         "g:{x+y};f:{(x+1 2 3) g/y};f[1 2 3;4 5];@[f[1 2;];3 4;:]",
         "g:{x+y};f:{(x+1) g/y};f[2;3 4];g:{x*y};f[4;5 6]",
         "g:{x+y};h:{x+1};f:{(h[x]) g/y};f[2;3 4];f[4;5 6]",
+        "g:{x+y};h:{x+1};f:{(h x) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+y};h:{x+1};f:{(h[x]+1) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+y};h:{x+1};f:{(h'x) g/y};(f[2 3;3 4];f[4 5;5 6])",
+        "g:{x+y};h:{x*y};f:{(x h'y+1) g/z};(f[2;3 4;5 6];f[4;5 6;7 8])",
+        "g:{x+y};c:0;h:{c+:1;g::{x*y};x+1};f:{(h[x]) g/y};f[2;3 4];f[4;5 6];c",
+        "g:{x+y};h:{g::{x*y};x+1};f:{(h[x]) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+y+a};h:{x+1};f:{a:x;(h[x]) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+y};h:{x+1 2 3};f:{(h[x]) g/y};f[1 2 3;4 5];@[f[1 2;];3 4;:]",
+        "f:{[a]{[b]a+b}};p:f 3;q:f 5;(p[10];q[10])",
+        "f:{a:x;{[b]a+b}};p:f 3;q:f 5;(p[10];q[10])",
+        "f:{[a]{[b]a+b}};p:f[3];q:f[5];(p[10];q[10])",
+        "f:{[a]{[b;c]a+b*c}};p:f 3;q:p[2;];q[5]",
+        "f:{[a]{[b]a+b}};p:f 3;f:{x};p[10]",
+        "f:{[a]{[b]a+b}};p:f 1 2;q:f 3 4;(p[10];q[10])",
+        "f:{[a]{[b]a+b}};p:f 3;q:f 5;p[10];q[10];p[10]",
+        'f:{[a]{[b]a+b}};p:f 3;@[p;"a";:];p[10]',
+
         "f:{{[a;b]a+b}[x;]};p:f 3;q:f 5;(p[10];q[10])",
         "f:{{[a]a+1}[x]};f 2;f 3;f 4",
         'f:{{[a]a+1}[x]};f 1;@[f;"ab";:];f 2',
@@ -496,6 +513,8 @@ def test():
         b = " ".join(str(rng.randrange(1, 8)) for _ in range(n))
         offset = rng.randrange(1, 4)
         expressions.append(f"g:{{x{op}y}};f:{{(x+{offset}) g{adv}y}};"
+                           f"(f[{a};{b}];f[{a+1};{b}])")
+        expressions.append(f"g:{{x{op}y}};h:{{x+{offset}}};f:{{(h[x]) g{adv}y}};"
                            f"(f[{a};{b}];f[{a+1};{b}])")
     for expression in expressions:
         compare(expression)

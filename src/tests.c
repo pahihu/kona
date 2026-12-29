@@ -484,6 +484,11 @@ Z void testsIR(){
   // context preparation. Exercise the same modes after word eviction.
   struct {S cold,warm,cv,wv;} staged[]={
     {"g:{x+y};f:{(x+1) g/y};f[2;3 4]","f[4;5 6]","10","16"},
+    {"g:{x+y};h:{x+1};f:{(h x) g/y};f[2;3 4]","f[4;5 6]","10","16"},
+    {"g:{x+y};h:{x+1};f:{(h[x]+1) g/y};f[2;3 4]","f[4;5 6]","11","17"},
+    {"g:{x+y};h:{x+1};f:{(h'x) g/y};f[2 3;3 4]","f[4 5;5 6]","10 11","16 17"},
+    {"g:{x+y};h:{x*y};f:{(x h'y+1) g/z};f[2;3 4;5 6]","f[4;5 6;7 8]","19 21","39 43"},
+    {"g:{x+y+a};h:{x+1};f:{a:x;(h[x]) g/y};f[2;3 4]","f[4;5 6]","14","24"},
     {"g:{x*y};f:{(x+1) g'y};f[2;3 4]","f[4;5 6]","9 12","25 30"},
     {"g:{x+y};f:{(x+1) g\\y};f[2;3 4]","f[4;5 6]","3 6 10","5 10 16"},
     {"g:{x-y};f:{(x+1) g/:y};f[2;3 4]","f[4;5 6]","0 -1","0 -1"},
@@ -517,6 +522,10 @@ Z void testsIR(){
   irCheck("independent projections share inner bytecode",x&&x->t==1&&*kI(x)==13&&inner&&inner->t==0&&inner->n==4
           &&q&&q->t==7&&kV(q)[CACHE_IR]==memo&&template&&kV(template)[CACHE_IR]==memo
           &&kV(p)[CONJ]!=kV(q)[CONJ]&&!kV(template)[CACHE_TREE]&&!kV(template)[CACHE_WD]);cd(x);
+  irCheck("independent clones share only immutable declarations",
+          p&&q&&template&&kV(p)[CODE]==kV(template)[CODE]&&kV(q)[CODE]==kV(p)[CODE]
+          &&kV(p)[PARAMS]==kV(q)[PARAMS]&&kV(p)[LOCALS]==kV(q)[LOCALS]
+          &&kV(p)[CACHE_TREE]!=kV(q)[CACHE_TREE]);
   if(q){cd(kV(q)[CACHE_WD]);kV(q)[CACHE_WD]=0;}
   x=X("q[10]");
   irCheck("fresh projection executes shared bytecode without parsing",x&&x->t==1&&*kI(x)==15
@@ -536,10 +545,50 @@ Z void testsIR(){
   x=X("f[1 2 3;4 5]");K stagedExpected=X("11 13 15");
   irCheck("warm computed left after error",x&&stagedExpected&&matchI(x,stagedExpected)
           &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(stagedExpected);cd(f);
-  // The staged path deliberately does not suspend arbitrary K calls.
+  // Left-side bracket application observes the prepared native context.
   x=X("g:{x+y};h:{x+1};f:{(h[x]) g/y};f[2;3 4]");f=X("f");
-  irCheck("calling computed left retains word path",x&&x->t==1&&*kI(x)==10
-          &&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  ir=kV(f)[CACHE_IR];
+  irCheck("calling computed left compiles",x&&x->t==1&&*kI(x)==10&&ir&&ir->t==0);cd(x);
+  cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("f[4;5 6]");
+  irCheck("calling computed left warms without words",x&&x->t==1&&*kI(x)==16
+          &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("g:{x+y};h:{x+1 2 3};f:{(h[x]) g/y};f[1 2 3;4 5]");f=X("f");cd(x);
+  ir=kV(f)[CACHE_IR];cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("@[f[1 2;];3 4;:]");
+  irCheck("left-side call error unwinds suspended operands",x&&x->t==0&&x->n==2
+          &&kK(x)[0]->t==1&&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f[1 2 3;4 5]");K callExpected=X("11 13 15");
+  irCheck("warm call after left-side call error",x&&callExpected&&matchI(x,callExpected)
+          &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(callExpected);cd(f);
+  // The target survives rebinding by a left-side call; the next
+  // invocation must resolve the new binding. Each call increments once.
+  x=X("g:{x+y};c:0;h:{c+:1;g::{x*y};x+1};f:{(h[x]) g/y};f[2;3 4]");f=X("f");
+  ir=kV(f)[CACHE_IR];
+  irCheck("left-side rebind retains prepared callable",x&&x->t==1&&*kI(x)==10&&ir&&ir->t==0);cd(x);
+  cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  x=X("f[4;5 6]");
+  irCheck("next call resolves replacement target",x&&x->t==1&&*kI(x)==150
+          &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  x=X("c");irCheck("left-side effects occur once per call",x&&x->t==1&&*kI(x)==2);cd(x);
+  // Capture snapshots have independent owning entries, not pointers into
+  // the outer activation or an independent-literal program memo.
+  x=X("f:{[a]{[b]a+b}};p:f 3");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
+  p=X("p");
+  irCheck("terminal capturing literal compiled",ir&&ir->t==0&&p&&p->t==7
+          &&kV(p)[CACHE_TREE]&&!kV(p)[CACHE_IR]);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("q:f 5");cd(x);q=X("q");
+  irCheck("separate captured environments after word eviction",
+          f&&!kV(f)[CACHE_WD]&&kV(f)[CACHE_IR]==ir&&p&&q
+          &&kV(p)[CACHE_TREE]&&kV(q)[CACHE_TREE]&&kV(p)[CACHE_TREE]!=kV(q)[CACHE_TREE]);
+  x=X("f:{x};(p[10];q[10])");K captureResults=X("13 15");
+  irCheck("captured values survive parent replacement",x&&captureResults&&matchI(x,captureResults));
+  cd(x);cd(captureResults);cd(p);cd(q);cd(f);
+  x=X("f:{a:x;{[b]a+b}};p:f 7");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
+  irCheck("terminal closure captures initialized local",ir&&ir->t==0);cd(f);
+  x=X("p[10]");irCheck("captured local remains after return",x&&x->t==1&&*kI(x)==17);cd(x);
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

@@ -394,3 +394,35 @@ when their semantics and context are identical to the general application.
   override those rules merely to force memo reuse.
 - Full captured environments, standalone brace-value lowering, arbitrary
   left-side calls, and top-level compilation remain future work.
+
+### Calling left operands, terminal capturing values and lighter instances
+
+- Extend PREP_INFIX/FINISH_INFIX to straight-line left expressions with
+  supported bracket, prefix, native primitive and adverb applications.
+  The suspended RHS/target are owning stack references, even if a left
+  call rebinds the target's global. The verifier still forbids consuming
+  those references, stores, control-flow edges and nested suspensions.
+  Do not restore the pre-left parent context: the native word evaluator
+  observes the transitions made by left-side calls. A callee can fall back
+  without replaying the enclosing application.
+- IR_CAPTURE is a terminal single-word brace value, distinct from a raw
+  application target. The initial subset requires explicit inner parameters,
+  a simple read-only expression, and free names verified against definitely
+  initialized outer slots (excluding implicit x/y/z capture). The outer
+  program owns an unactivated template, not an environment. Each execution
+  instantiates a function and uses braceValueContext, shared with ex2,
+  to create an owning native CACHE_TREE dictionary snapshot and perform
+  exactly the legacy context transitions. No captured value is published
+  in an independent-literal memo. Captured bodies still execute through
+  the native word path; this is a first capture tier, not an independent
+  lexical closure ABI or a change to legacy clone/projection capture rules.
+- Independent memo instances now retain their immutable source and
+  declaration dictionaries rather than deep-cloning them or allocating
+  temporary empty Kv dictionaries. This is safe only for the compiler's
+  independent-literal subset, whose declarations are complete before
+  instantiation. Keep the conjunction, CACHE_TREE and CACHE_WD private.
+  Capture-bearing templates continue to use normal cloning.
+- Next: nested staged suspensions and branching left operands; general
+  capture/environment representation and compilation of captured bodies,
+  including raw targets/assignments/implicit enclosing names; further
+  activation allocation reduction and top-level compilation.
