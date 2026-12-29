@@ -635,16 +635,50 @@ builder, whose constants belong to the still-live parsed word list.
 This eliminates the five temporary owning K allocations (program,
 instruction vector, constant pool, name vector and role vector).
 Cached brace bytecode still uses its existing immutable owning format.
-A bounded thread-local memo retains the most recent verified top-level
-instruction shape; matching instructions and pool sizes reuse validation,
-not literal values, namespace entries or parsing. Fresh names and
-constants are resolved before every entry and bindings are re-resolved
-during execution.
+The initial implementation used a bounded thread-local verified
+instruction-shape memo; this has since been removed (see below). Fresh
+names and constants are resolved before every entry and bindings are
+re-resolved during execution.
 
 Dispatch tests check call and mutation results, exactly-once effects,
 dictionary aliasing and indexed updates, character amendments, qualified
-sibling writes, and reuse of a verified shape with different constants
+sibling writes, and independent entries with different constants
 and destinations. Persistent script differential tests exercise dynamic
 rebinding, function-returning calls, mixed prefix/bracket applications,
 native arrays and dictionaries. No generalized source cache or
 performance claim is made.
+
+## Callable top-level controls, projections and derived applications
+
+The one-shot top-level tier now supports named calls and native
+applications inside conditional arms/tests, if/while/do bodies and
+counts, including nested controls and general data/dictionaries.
+Single-word tests, arms, arguments and nested body statements use the
+same terminal or separator transition as native ex1. On normal
+completion a nested loop body restores the parent's context as native
+ex0 does, without clearing the enclosing top-level context. The
+verifier checks every branch and loop merge before execution; failed
+calls stop the current source entry rather than replaying effects.
+
+Explicit holes retain the native NULL representation. Existing
+projection machinery handles user and primitive projections, repeated
+partial applications, and data indexing with missing selectors.
+Derived descriptors retain evaluated targets; the native application
+and adverb machinery handles named, prefix, infix and bracket
+applications, including staged computed left operands. No new adverb
+iteration engine or scalarized array implementation is introduced.
+
+The former instruction-shape memo has been removed. Top-level source
+entries are parsed, lowered and verified once, run directly from the
+transient builder, then discarded. Only reusable brace functions retain
+their ordinary immutable bytecode or existing literal/layout memos.
+The debug suite checks actual dispatch for the new forms, correct
+short-circuit and zero-trip behavior, failed calls in conditions and
+loop bodies, target rebinding, captured/returned callables, and holes.
+A separate persistent-script differential suite compares every
+callable-control/projection/derived result against known values and
+the native execution path, including generated loops and projections.
+
+Raw brace-literal creation, empty application brackets, arbitrary
+callable values in ordinary data positions and complex qualified
+writes remain conservative. The general function cache is unchanged.

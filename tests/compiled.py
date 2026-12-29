@@ -118,6 +118,88 @@ def test_top():
     print("Top-level expressions and persistent script bindings: PASS")
 
 
+def test_top_callables():
+    # Keep definitions in separate source entries so the top-level
+    # compiler (not a synthetic brace wrapper) can handle the next lines.
+    setup = [
+        "c:0;step:{c+:1;x+1};pair:{x-y};tri:{x-y*z}",
+        "add:{x+y};inc:{x+1};maker:{[a] {x+a}};side:{c+:1;x}",
+        "orig:{x+1};reorig:{orig::{x+10};x}",
+    ]
+    cases = [
+        ("c:0;a:0;do[3;a+:step[a]];r:(a;c)", "7 3"),
+        ("c:0;a:0;while[step[a]<5;a+:1];r:(a;c)", "4 5"),
+        ("c:0;a:0;if[step[0];a:step[3]];r:(a;c)", "4 2"),
+        ("c:0;a:0;:[step[0];a:step[1];a:step[99]];r:(a;c)", "2 2"),
+        ("c:0;a:0;do[step 2;a+:step 0];r:(a;c)", "3 4"),
+        ("c:0;a:0;do[0;step[3]];r:(a;c)", "0 0"),
+        ("c:0;a:0;do[3;step[a];a+:1];r:(a;c)", "3 3"),
+        ("c:0;a:0;do[2;do[2;a+:step[0]]];r:(a;c)", "4 4"),
+        ("p:pair[10;];r:p[3]", "7"),
+        ("p:pair[;3];q:p[10];r:q", "7"),
+        ("p:pair[10;];a:0;do[3;a+:p[a]];r:a", "10"),
+        ("p:+[;3];r:p[4]", "7"),
+        ("sum:+/;a:sum 1 2 3;a+:1;r:a", "7"),
+        ("derived:inc';a:derived[1 2 3];r:a", "2 3 4"),
+        ("a:inc'1 2 3;r:a", "2 3 4"),
+        ("a:10 pair'1 2 3;r:a", "9 8 7"),
+        ("a:pair/[1 2 3];r:a", "-4"),
+        ("a:0;do[2;a+: +/[1 2 3]];r:a", "12"),
+        ("dict:`a`b!1 2;do[2;dict[`a]+:1];r:dict[`a]", "3"),
+        ("a:(1 2;3 4);r:a[;1]", "2 4"),
+        ("a:0;do[3;held:maker[2];a+:held[3]];r:a", "15"),
+        ("held::[1;maker[2];maker[3]];r:held[4]", "6"),
+        ("p:pair[10;];dproj:p';r:dproj[1 2 3]", "9 8 7"),
+        ("p:pair[10;];r:(p[3];p[4])", "7 6"),
+        ("p:pair[10;];r:p[p[5]]", "5"),
+        ("p:tri[;2;];q:p[10;];r:q[3]", "4"),
+        ("p:pair[;];r:p[10;3]", "7"),
+        ("c:0;p:pair[side[10];];a:p[side[3]];r:(a;c)", "7 2"),
+        ("a:0;do[2;a+: +/inc'1 2 3];r:a", "18"),
+        ("a:0;do[2;derived:inc';a+: +/derived[1 2 3]];r:a", "18"),
+        ("r:0 add/1 2 3", "6"),
+        (r"r:0 add\1 2 3", "0 1 3 6"),
+        ("held:maker[2];r:held'[1 2 3]", "3 4 5"),
+        ("saved:orig';reorig[0];r:saved[1 2 3]", "2 3 4"),
+        ("r:orig[1]", "11"),
+        ("r:maker[2][4]", "6"),
+        ("a:0;do[2;if[inc[a];a+:inc[0]]];r:a", "2"),
+        ("a:0;do[2;:[inc[a];a+:inc[0];0]];r:a", "2"),
+        ("c:0;a:0;:[1;step[4];step[99]];r:c", "1"),
+    ]
+    rng = random.Random(1292026)
+    for _ in range(40):
+        n = rng.randrange(0,8)
+        m = rng.randrange(1,9)
+        cases.extend([
+            (f"c:0;a:0;do[{n};a+:step[0]];r:(a;c)", f"{n} {n}"),
+            (f"c:0;a:0;while[step[a]<{m};a+:1];r:(a;c)", f"{m-1} {m}"),
+            (f"p:tri[;{m};];q:p[10;];r:q[{n}]", f"{10-m*n}"),
+        ])
+    # Check every result, not just equivalence of two potentially empty
+    # output streams. The loader executes source entries individually.
+    with tempfile.TemporaryDirectory() as temp:
+        path = os.path.join(temp, "callables.k")
+        with open(path, "w") as f:
+            f.write("\n".join(setup) + "\n")
+            for expression, expected in cases:
+                f.write(expression + "\n" + "`0:,5:r\n")
+        expected = ("\n".join(value for _, value in cases) + "\n").encode()
+        for compiled in (False, True):
+            e = dict(env)
+            if not compiled:
+                e["KONA_NO_IR"] = "1"
+            p = subprocess.run([exe, "-q", path], env=e, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30)
+            assert p.returncode == 0 and not p.stderr, (p, compiled)
+            actual = p.stdout
+            if actual != expected:
+                for i, (a, b) in enumerate(zip(actual.splitlines(), expected.splitlines())):
+                    assert a == b, (compiled, i, cases[i], a, b)
+                assert actual == expected, (compiled, actual, expected)
+    print(f"Top-level callable controls/projections/derived differential tests: {len(cases)} PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -758,5 +840,6 @@ def bench():
 if __name__ == "__main__":
     test()
     test_top()
+    test_top_callables()
     if "--bench" in sys.argv[2:]:
         bench()

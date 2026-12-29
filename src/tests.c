@@ -253,13 +253,81 @@ Z void testsIR(){
   irCheck("failed nonterminal call is not replayed",fer>0&&irTopHits==hits+1);cd(result);
   fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
   result=X("c");irCheck("failed nonterminal call stops subsequent store",result&&result->t==1&&*kI(result)==1);cd(result);
-  // The verifier's reusable top-level plan owns no values or names.
-  // The same shape must execute with the new constants and destinations.
+  // Every new control, projection and derived-call form must dispatch
+  // as a one-shot top-level program (rather than merely agree on output).
+  result=X("pair:{x-y};inc:{x+1};tri:{x-y*z};plus:{x+y};side:{c+:1;x}");cd(result);
+  struct {S source,expected;} callControls[]={
+    {"seq:0;do[3;seq+:g[seq]];(seq;c)","7 3"},
+    {"seq:0;while[g[seq]<5;seq+:1];(seq;c)","4 5"},
+    {"seq:0;if[g[0];seq:g[3]];(seq;c)","4 2"},
+    {"seq:0;:[g[0];seq:g[1];seq:g[99]];(seq;c)","2 2"},
+    {"seq:0;do[g 2;seq+:g 0];(seq;c)","3 4"},
+    {"seq:0;do[0;g[3]];(seq;c)","0 0"},
+    {"seq:0;do[3;g[seq];seq+:1];(seq;c)","3 3"},
+    {"seq:0;do[2;do[2;seq+:g[0]]];(seq;c)","4 4"},
+    {"seq:0;:[0;g[99];g[4]]","5"},
+    {"p:pair[10;];p[3]","7"},
+    {"p:pair[;3];q:p[10];q","7"},
+    {"p:pair[10;];seq:0;do[3;seq+:p[seq]];seq","10"},
+    {"p:+[;3];p[4]","7"},
+    {"sum:+/;seq:sum 1 2 3;seq+:1;seq","7"},
+    {"derived:inc';seq:derived[1 2 3];seq","2 3 4"},
+    {"seq:g'1 2 3;seq","2 3 4"},
+    {"seq:10 pair'1 2 3;seq","9 8 7"},
+    {"seq:pair/[1 2 3];seq","-4"},
+    {"seq:0;do[2;seq+: +/[1 2 3]];seq","12"},
+    {"map:`a`b!1 2;do[2;map[`a]+:1];map[`a]","3"},
+    {"seq:(1 2;3 4);seq[;1]","2 4"},
+    {"seq:0;do[3;held:maker[2];seq+:held[3]];seq","15"},
+    {"held::[1;maker[2];maker[3]];held[4]","6"},
+    {"p:pair[10;];dproj:p';dproj[1 2 3]","9 8 7"},
+    {"p:pair[10;];(p[3];p[4])","7 6"},
+    {"p:pair[10;];p[p[5]]","5"},
+    {"p:tri[;2;];q:p[10;];q[3]","4"},
+    {"p:pair[;];p[10;3]","7"},
+    {"p:pair[side[10];];seq:p[side[3]];(seq;c)","7 2"},
+    {"seq:0;do[2;seq+: +/g'1 2 3];seq","18"},
+    {"seq:0;do[2;derived:inc';seq+: +/derived[1 2 3]];seq","18"},
+    {"seq:0 plus/1 2 3;seq","6"},
+    {"seq:0 plus\\1 2 3;seq","0 1 3 6"},
+    {"held:maker[2];held'[1 2 3]","3 4 5"},
+    {"seq:0;:[1;g[4];bad[1 2 3]]","5"},
+
+    {"seq:(g[1]) pair'1 2 3;seq","1 0 -1"},
+  };
+  DO(AE(callControls),
+    K reset=X("c:0");cd(reset);
+    I before=irTopHits;
+    K actual=X(callControls[i].source);I ran=irTopHits==before+1;
+    K expected=X(callControls[i].expected);
+    irCheck(callControls[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
+  result=X("orig:{x+1};reorig:{orig::{x+10};x}");cd(result);
+  hits=irTopHits;
+  result=X("saved:orig';reorig[0];saved[1 2 3]");
+  irCheck("derived callable preserves target across rebind",result&&result->t==-1&&result->n==3&&*kI(result)==2&&irTopHits==hits+1);cd(result);
+  result=X("orig[1]");irCheck("derived source binding was rebound",result&&result->t==1&&*kI(result)==11);cd(result);
+  result=X("c:0;seq:0");cd(result);
+  hits=irTopHits;
+  result=X("do[3;g[0];seq+:1;:[seq=2;bad[1 2 3];0]];seq:99");
+  irCheck("failed call inside loop stops before later statement",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("c");irCheck("failed loop call does not replay effects",result&&result->t==1&&*kI(result)==3);cd(result);
+  result=X("seq");irCheck("failed loop retains earlier writes",result&&result->t==1&&*kI(result)==2);cd(result);
+  result=X("seq:0;c:0");cd(result);
+  hits=irTopHits;
+  result=X("while[bad[1 2 3];seq+:1];seq:99");
+  irCheck("failed control condition is not replayed",fer>0&&irTopHits==hits+1);cd(result);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  result=X("c");irCheck("failed condition calls target once",result&&result->t==1&&*kI(result)==1);cd(result);
+  result=X("seq");irCheck("failed condition skips body",result&&result->t==1&&*kI(result)==0);cd(result);
+  // Repeat the same shape with fresh literals and names, without caching.
   result=X("planx:10;planx+2");cd(result);
-  I planHits=irTopPlanHits;
+  hits=irTopHits;
   result=X("plany:30;plany+4");
-  irCheck("top-level verified plan reuse",result&&result->t==1&&*kI(result)==34&&irTopPlanHits==planHits+1);cd(result);
-  result=X("planx");irCheck("reused plan did not retain old binding",result&&result->t==1&&*kI(result)==10);cd(result);
+  irCheck("independent one-shot top-level entries",result&&result->t==1&&*kI(result)==34&&irTopHits==hits+1);cd(result);
+  result=X("planx");irCheck("one-shot entry did not retain old binding",result&&result->t==1&&*kI(result)==10);cd(result);
   // Earlier side effects must survive an error exactly once, and later
   // statements must not run. No retry through native words is allowed.
   hits=irTopHits;

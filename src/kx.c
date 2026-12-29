@@ -475,7 +475,7 @@ enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
       IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_MAX=128, IR_CHAIN_MAX=6};
-enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32,IR_TOP_CONTROL=64};
+enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -567,6 +567,17 @@ Z I irChainDecode(I code,V *w){
 Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 
+// The native control evaluator calls ex1 for each condition/arm.
+// Its single-word terminal and separator transitions also apply inside
+// top-level controls. A brace function retains its existing lowering.
+Z I irControlExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
+  I word=b->top && n==1,guard=word && bk(w[n]);
+  if(guard && !irEmit(b,IR_ERROR_ENTER,0))R 0;
+  if(!irExpr(b,fw,w,n,depth,allowReturn))R 0;
+  if(word && !irEmit(b,IR_TOP_WORD,guard!=0))R 0;
+  R !guard || irEmit(b,IR_ERROR_EXIT,0);
+}
+
 // Only paths which reach a join contribute definite assignments.
 Z void irIntersect(UC *a,UC *b){DO(IR_MAX,a[i]&=b[i])}
 Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
@@ -576,14 +587,14 @@ Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(depth>=IR_MAX || n>IR_MAX)R 0;
   while(start<n){
     end=start;while(end<n && !bk(w[end]))end++;
-    if(!irExpr(b,fw,w+start,end-start,depth+1,end==n?allowReturn:0))R 0;
+    if(!irControlExpr(b,fw,w+start,end-start,depth+1,end==n?allowReturn:0))R 0;
     if(end==n)goto finished;
     branch=b->n;
     if(!irEmit(b,IR_JZ,0))R 0;
     memcpy(next,b->initialized,sizeof(next));
     start=end+1;end=start;
     while(end<n && !bk(w[end]))end++;
-    if(!irExpr(b,fw,w+start,end-start,depth+1,allowReturn))R 0;
+    if(!irControlExpr(b,fw,w+start,end-start,depth+1,allowReturn))R 0;
     if(b->reachable){
       irIntersect(joined,b->initialized);live=1;
       exits[ne++]=b->n;
@@ -613,13 +624,13 @@ Z I irControl(IRBuilder *b,K fw,V *w,I n,I depth,I kind,I allowReturn){
   if(depth>=IR_MAX || n>IR_MAX)R 0;
   while(split<n && !bk(w[split]))split++;
   if(!split || split>=n-1)R 0;
-  if(!irExpr(b,fw,w,split,depth+1,0))R 0;
+  if(!irControlExpr(b,fw,w,split,depth+1,0))R 0;
   memcpy(next,b->initialized,sizeof(next));
   branch=b->n;
   if(!irEmit(b,kind==7?IR_DO_ENTER:IR_JZ,0))R 0;
   if(!irSequence(b,fw,w+split+1,n-split-1,depth+1,allowReturn))R 0;
   if(b->reachable){
-    if(!irEmit(b,IR_POP,0))R 0;
+    if(!irEmit(b,b->top?IR_NEXT:IR_POP,0))R 0;
     if(kind==6 && !irEmit(b,IR_JUMP,test))R 0;
     if(kind==7 && !irEmit(b,IR_DO_NEXT,branch+1))R 0;
   }
@@ -684,7 +695,10 @@ Z I irArguments(IRBuilder *b,K args,I depth,I holes,I *argc){
   for(;;){
     I start=end;while(start>0 && !bk(kW(args)[start-1]))start--;
     if(start==end){if(!irEmit(b,holes?IR_HOLE:IR_NIL,0))R 0;}
-    else if(!irExpr(b,args,kW(args)+start,end-start,depth+1,0))R 0;
+    else {
+      if(!irExpr(b,args,kW(args)+start,end-start,depth+1,0))R 0;
+      if(b->top && end-start==1 && !irEmit(b,IR_TOP_WORD,end!=n))R 0;
+    }
     (*argc)++;
     if(!start)break;
     end=start-1;
@@ -986,7 +1000,7 @@ Z I irStagedLeftOp(I op){
     || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
     || op==IR_LITERAL_CALLABLE || op==IR_ADVERB1 || op==IR_ADVERB2
     || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN
-    || op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_JZ || op==IR_JUMP;
+    || op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_JZ || op==IR_JUMP || op==IR_TOP_WORD;
 }
 
 // A dyadic adverb unambiguously separates its operands. For a computed
@@ -1190,7 +1204,7 @@ Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(n>IR_MAX || depth>=IR_MAX)R 0;
   for(;;){
     end=start;while(end<n && !bk(w[end]))end++;
-    I word=b->top && depth==0 && end-start==1;
+    I word=b->top && end-start==1;
     I guard=word && end!=n;
     if(guard && !irEmit(b,IR_ERROR_ENTER,0))R 0;
     if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
@@ -1292,32 +1306,6 @@ Z I irVerify(IRBuilder *b){
   R 1;
 }
 
-// Reuse the last verified top-level instruction shape. The parser and
-// builder still resolve the current source, names and constants: only
-// the value-free instruction stream and its verification are reusable.
-// Keep a single bounded thread-local entry; no K reference or namespace
-// identity can survive in this cache. The executor uses the identical
-// builder stream so even a reentrant evaluator cannot mutate its code.
-typedef struct {I code[2*IR_MAX],n,nc,ng;} IRTopPlan;
-Z __thread IRTopPlan irTopPlan;
-#ifdef DEBUG
-__thread I irTopPlanHits=0;
-#endif
-Z I irVerifyTop(IRBuilder *b){
-  IRTopPlan *p=&irTopPlan;
-  if(p->n==b->n && p->nc==b->nc && p->ng==b->ng &&
-     !memcmp(p->code,b->code,2*b->n*sizeof(I))){
-    #ifdef DEBUG
-    irTopPlanHits++;
-    #endif
-    R 1;
-  }
-  if(!irVerify(b))R 0;
-  memcpy(p->code,b->code,2*b->n*sizeof(I));
-  p->n=b->n;p->nc=b->nc;p->ng=b->ng;
-  R 1;
-}
-
 Z I irFrame(K f,K tree){
   K p=kV(f)[PARAMS],s=kV(f)[LOCALS];
   if(!tree || tree->t!=5 || tree->n!=p->n+s->n || tree->n>IR_MAX)R 0;
@@ -1400,52 +1388,40 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
   // such as _t must never be treated as captured numeric literals.
   I topData=0;
   if(top){
-    // Lower an entire source entry before executing any of it. Explicit
-    // bracket calls share the normal application bridge. Keep callable
-    // control-flow and ambiguous prefix chains conservative.
+    // Lower and verify the whole source entry, including calls inside
+    // controls. The native application bridge handles projections and
+    // derived descriptors; keep unactivated brace literals on words.
     if(!n || !irSequence(b,fw,kW(fw),n,0,0) || b->n<2)R 0;
     if(b->n==2 && b->code[2]==IR_TOP_WORD &&
        (b->code[0]==IR_CONST || b->code[0]==IR_GLOBAL || b->code[0]==IR_NIL))R 0;
-    I control=0,prefix=0;
     for(I i=0;i<b->n;i++){
       I op=b->code[2*i],arg=b->code[2*i+1];
       if(op>0 || op==IR_CONST || op==IR_GLOBAL || op==IR_NIL || op==IR_LIST ||
          op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN ||
          op==IR_TOP_WORD || op==IR_BEGIN_STORE || op==IR_NEXT || op==IR_POP ||
-         op==IR_PATH || op==IR_EMPTY_PATH || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT)continue;
+         op==IR_PATH || op==IR_EMPTY_PATH || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
+         op==IR_JZ || op==IR_JUMP || op==IR_DO_ENTER || op==IR_DO_NEXT ||
+         op==IR_HOLE || op==IR_DERIVED || op==IR_DERIVE ||
+         op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_PREFIX ||
+         op==IR_INFIX || op==IR_PREP_INFIX || op==IR_FINISH_INFIX)continue;
       if(op==IR_STORE){if(arg<IR_MAX)R 0;continue;}
-      if(op==IR_JZ || op==IR_JUMP || op==IR_DO_ENTER || op==IR_DO_NEXT){control=1;continue;}
       if(op==IR_AMEND || op==IR_MODIFY){
         I slot=arg/DT_SIZE;V verb=(V)(L)(arg%DT_SIZE);
         if(slot<IR_MAX || (verb!=offsetColon && !irVerb(verb,2)))R 0;
         continue;
       }
       if(op==IR_APPLY){if(!arg)R 0;continue;}
-      if(op==IR_PREFIX && !arg){prefix=1;continue;}
-      if(op==IR_PRIMITIVE && irArrayVerb((V)(L)(arg/IR_MAX),arg%IR_MAX))continue;
+      if(op==IR_PRIMITIVE){
+        I verb=arg/IR_MAX,argc=arg%IR_MAX;
+        if(!argc || argc>DT[verb].arity || !irArrayVerb((V)(L)verb,DT[verb].arity))R 0;
+        continue;
+      }
       R 0;
     }
-    if(control && prefix)R 0;
-    // General materialized data are handled by the existing native
-    // array kernels; callable targets are allowed on straight-line
-    // entries. Controls retain the narrower data-only preflight.
     topData=1;
-    if(control){
-      DO(b->nc,if(!irNumeric(b->constants[i]) && b->constants[i]->t!=6)R 0)
-      topData=2;
-      for(I i=0;i<b->n;i++){
-        I op=b->code[2*i],arg=b->code[2*i+1];V verb=0;
-        if(op>0)verb=(V)(L)op;
-        else if(op==IR_ADVERB1 || op==IR_ADVERB2)verb=(V)(L)(arg/DT_SIZE);
-        else if(op==IR_AMEND || op==IR_MODIFY)verb=(V)(L)(arg%DT_SIZE);
-        else if(op==IR_PRIMITIVE)verb=(V)(L)(arg/IR_MAX);
-        else if(op==IR_EACH_CHAIN){V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);if(start<0 || start==IR_CHAIN_MAX)R 0;verb=w[start];}
-        if(verb && verbsChar(verb)=='!')R 0;
-      }
-    }
 
   }else if(!irSequence(b,fw,kW(fw),n,0,1))R 0;
-  if(b->scans!=scans || b->underscores!=underscores || !(top?irVerifyTop(b):irVerify(b)))R 0;
+  if(b->scans!=scans || b->underscores!=underscores || !irVerify(b))R 0;
   // Captured layouts may combine numeric binding amendments and
   // explicit bracket calls. The activation pins each referenced entry
   // across native calls; the whitelist excludes other context-sensitive
@@ -1476,7 +1452,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
     }
   }
   if(top)b->hasCalls|=IR_DYNAMIC_CALL;
-  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasChain && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0) | (topData==2?IR_TOP_CONTROL:0);
+  b->flags=b->hasCalls | (b->general?IR_GENERAL:0) | (b->hasChain && !b->hasCalls && !b->hasStore?IR_LIST_ARGS:0) | (irWordCapture(fw)?IR_WORD_CAPTURE:0) | (topData?IR_TOP_DATA:0);
   R 1;
 }
 
@@ -1521,8 +1497,8 @@ Z I irBindingsReady(IRProgram *p,K f,K **globals){
      I role=p->roles[i];
      if(p->flags&IR_TOP_DATA){
        K value=*slot;
-       if(p->flags&IR_TOP_CONTROL){if(!irNumeric(value) && value->t!=6)R 0;}
-       else if(value->t==7 && (!(role&2) || (role&1) || value->n<1 || value->n>3))R 0;
+       if((role&4) && (value->t!=7 || value->n!=3))R 0;
+       if(value->t==7 && (!(role&6) || (role&1) || value->n<1 || value->n>3))R 0;
        globals[i]=0;continue;
      }
      if((role&8) && (*slot)->t!=6 && !irNumeric(*slot))R 0;

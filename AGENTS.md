@@ -642,24 +642,39 @@ when their semantics and context are identical to the general application.
   Next: broaden mixed call/store and callable top-level sequencing with
   explicit native statement context, and reduce one-shot allocation cost.
 
-### Mixed top-level statements and transient verified plans
+### Mixed top-level statements, callable controls and projections
 
-- Straight-line top-level entries admit explicit full bracket calls,
-  unadorned prefix calls, full whitelisted primitive brackets, and their
-  combination with direct/augmented/indexed namespace mutation. All
-  statements are lowered before execution. Preserve single-word terminal
-  and separator context for statements and assignment RHSs, top-level
-  statement-boundary enclosing-context cleanup, and error unwinding.
-  The native bridge owns evaluated operands and uses late-bound targets.
-  Native callees can interpret independently; never replay a caller.
-- Straight-line entries admit materialized data including character and
-  symbol arrays, lists and dictionaries; user callables are admitted at
-  entry only in application-target bindings. Dictionary construction,
-  indexing and amendment use the original kernels. Use native whole-value
-  amendment for nonnumeric general operands. Controls retain the
-  previous closed numeric/nil/list domain, including the dyadic ! ban.
-  Callable control flow, arbitrary adverb chains, raw callable literals,
-  projections/holes and empty application brackets remain conservative.
+- Top-level entries admit explicit bracket and prefix calls, primitive
+  bracket applications, and their combination with direct/augmented/
+  indexed namespace mutation. All statements are lowered before execution.
+  Preserve single-word terminal and separator context for statements and
+  assignment RHSs, top-level statement-boundary enclosing-context cleanup,
+  and error unwinding. The native bridge owns evaluated operands and uses
+  late-bound targets. Native callees may interpret independently; never
+  replay a caller.
+- The same general data/application tier now covers conditional, if,
+  while and do expressions and statements. Conditions and selected arms
+  use the native ex1 single-word context rule; nested loop-body statement
+  separators and terminal body results restore the native parent link
+  without resetting the enclosing top-level context early. Test
+  short-circuiting, zero-trip loops, nested controls, call errors in
+  conditions/bodies, and exactly-once effects.
+- Admit materialized character/symbol arrays, lists and dictionaries.
+  Dictionary construction, indexing and amendment use the original
+  kernels, including in controls. Use native whole-value amendment for
+  nonnumeric general operands. User callables are admitted at entry in
+  application-target bindings (including the named adverb role).
+- Explicit bracket projection holes push NULL, not K nil. Use
+  IR_APPLY/IR_PRIMITIVE and the native application bridge for both
+  ordinary calls and projections, including repeated projection. Admit
+  IR_DERIVED/IR_DERIVE and native named/prefix/infix adverb applications,
+  including staged left operand evaluation where already supported by
+  the verifier. Derived descriptors retain the evaluated target when its
+  name is rebound later. Apply the native ex1 single-word context rule
+  when lowering bracket/parenthesized arguments; holes remain NULL.
+  Raw brace-literal creation, empty application brackets, standalone
+  raw primitive values and arbitrary callable data operands are still
+  conservative. Do not introduce separate projection or adverb engines.
 - Qualified writes may compile in call-free entries restricted to sibling
   namespace bindings (including a single qualified binding). Mixed
   namespace paths, ancestor replacement and call-bearing qualified
@@ -670,13 +685,12 @@ when their semantics and context are identical to the general application.
   programs retain the original owning four-K representation; both
   execute the same IRProgram view. No K program, code vector, pools or
   role vector need allocation for an eligible top-level entry.
-- One bounded thread-local verified instruction-shape memo reuses the
-  verifier result for an identical instruction stream, constant count
-  and name count. It owns no K references, source string, names or
-  namespace identities. Rebuild and preflight fresh operands and
-  bindings each time. This is not a source/parse cache; the evaluator
-  executes the builder stream so even reentrancy cannot overwrite
-  running instructions.
-- Next: structured callable control flow and projections, broader
-  qualified mutation with explicit destination identity, and a reusable
-  parsed-source/program ownership design if profiling justifies it.
+- Top-level expressions are one-shot: compile, verify, execute, discard.
+  The former thread-local instruction-shape verification memo has been
+  removed. Do not introduce caches for top-level source or bytecode;
+  only reusable function bodies and their existing literal/layout memos
+  retain compiled programs. Focus on compilation coverage and streamlined
+  native array dispatch, not caching one-shot expressions.
+- Next: broader qualified mutation with explicit destination identity;
+  raw literal/callable-value lowering, empty application brackets,
+  remaining native/system forms and general closure support.
