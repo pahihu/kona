@@ -584,6 +584,32 @@ def test():
         expressions.append(f"f:{{[a]{{[b]a+b}} {b}}};(f {a};f {c})")
         expressions.append(f"f:{{[a;h]{{[b]a+:h[b];a}}}};p:f[{a};{{x*2}}];"
                            f"q:f[{c};{{x+1}}];p[{b}];(p[2];q[3])")
+    # Raw capture publication and broadened native captured-body forms.
+    expressions.extend([
+        "a:100;f:{[a]{[b;c]a+b+c}[;2]};p:f 3;p[4]",
+        "a:100;f:{[a]{[b;c]a+b+c}[2]};p:f 3;p[4]",
+        "a:100;f:{[a]{[b;c]a+b+c} 2};p:f 3;p[4]",
+        "f:{[a]{[b]a[b]}[2]};f 10 20 30;@[f;1 2;:];f 30 40 50",
+        'f:{[a]{[b]a[b]}[2]};f 10 20 30;f "abcd";f 30 40 50',
+        "f:{[a]{[b]:[b>0;a+b;a-b]}};p:f 3;(p[2];p[-4])",
+        "f:{[a]{[b]:[b>0;a+:b;a-:b];a}};p:f 3;p[2];p[-3]",
+        "f:{[a]{[b]+/a+b}};p:f 1 2 3;(p[1];p[2])",
+        r"f:{[a]{[b]+\a+b}};p:f 1 2 3;(p[1];p[2])",
+        "f:{[a]{[b]b+ +/'a}};p:f(1 2;3 4 5);(p[1];p[2])",
+        "f:{[a;h]{[b]h[a+b;]}};p:f[3;{x+y}];q:p[2];q[4]",
+        'f:{[a]{[b]a[b]}};p:f "abcd";(p[2];p[1])',
+        'f:{[a]{[b]a[b]}};p:f (10;"ab";30);(p[1];p[2])',
+        "f:{[a]{[h]h[a]}};p:f 3;(p[{x*2}];p[10 20 30 40])",
+        "d:.((`a;10);(`b;20));f:{[a]{[b]a[b]}};p:f[d];(p[`b];p[`a])",
+    ])
+    for _ in range(50):
+        a,b,c = (rng.randrange(1, 50) for _ in range(3))
+        v = " ".join(str(rng.randrange(1, 50)) for _ in range(rng.randrange(2, 8)))
+        expressions.append(f"f:{{[a]{{[b]:[b>0;a+b;a-b]}}[{b}]}};(f {a};f {c})")
+        expressions.append(f"f:{{[a]{{[b]a+:b;a}} {b}}};(f {a};f {c})")
+        expressions.append(f"f:{{[a]{{[b]+/a+b}}[{b}]}};f {v};f {v}")
+        expressions.append(f"f:{{[a;h]{{[b]a+:h[b];a}}[{b}]}};"
+                           f"(f[{a};{{x*2}}];f[{c};{{x+1}}])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -618,6 +644,10 @@ def bench():
          "f:{[a]c:{[b]a+b};+/c[2]};d:!1000;f[d];+/f'1000#,d"),
         ("Direct capture 10000-element vector",
          "f:{[a]{[b]a+b}[2]};d:!10000;+/f[d]"),
+        ("Direct bracket capture 1000-element vectors / 10000 calls",
+         "f:{[a]+/{[b]a+b}[2]};d:!1000;f[d];+/f'10000#,d"),
+        ("Direct prefix capture 1000-element vectors / 10000 calls",
+         "f:{[a]+/({[b]a+b} 2)};d:!1000;f[d];+/f'10000#,d"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")

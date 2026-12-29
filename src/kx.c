@@ -48,17 +48,21 @@ __thread I frg=0;    // Flag reset globals
          I fam=1;    // Flag amend: 1=OK to print response
 	 I nfam=0;   // Flag: nest fam
 
-Z K Djoin(K x,K y) { // join dicts
-  K x0=DOT_monadic(x);
-  K ye,e,v;
-  DO(yn,ye=kK(y)[i];e=newK(0,3);M(e,x0);
+// Native context join: the left dictionary uses unmake/kcopy semantics,
+// the right dictionary retains nonfunction values and clones functions.
+// Allocate final storage once, preserving order, duplicate names and
+// private entries; no temporary list or repeated kap growth.
+Z K Djoin(K x,K y){
+  K out=newK(5,x->n+y->n);U(out)
+  DO(x->n,K entry=kcopy(DI(x,i));M(entry,out) kK(out)[i]=entry)
+  DO(y->n,K ye=DI(y,i);K e=newK(0,3);M(e,out)
+    kK(out)[x->n+i]=e;
     kK(e)[0]=ci(kK(ye)[0]);
-    v=kK(ye)[1];
-    kK(e)[1]=v?7==v->t?kclone(v):ci(v):v;
-    kK(e)[2]=ci(kK(ye)[2]);
-    kap(&x0,&e);cd(e))
-  x0->t=5;
-  R x0;
+    K v=kK(ye)[1];
+    kK(e)[1]=v&&v->t==7?kclone(v):ci(v);
+    if(v && !kK(e)[1]){cd(out);R 0;}
+    kK(e)[2]=ci(kK(ye)[2]);)
+  R out;
 }
 
 Z K DSjoin(K*x, K y) { // join dict / scalar (enlist first)
@@ -749,11 +753,18 @@ Z I irCaptureLiteral(IRBuilder *b,K x){
       }
       p=end;
     }else{
-      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()[];:",*p))R 0;
+      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()[];:/'\\",*p))R 0;
       p++;
     }
   }
   R captured;
+}
+
+// The parent lowers the literal creation, not the literal source.
+// Account for its embedded scan characters separately; the inner
+// compiler independently validates the actual scan/adverb forms.
+Z void irLiteralScans(IRBuilder *b,K x){
+  for(S p=kC(kVC(x));*p;p++)if(*p=='\\')b->scans++;
 }
 
 Z I irCaptureOperand(IRBuilder *b,K fw,V word,I guard){
@@ -763,6 +774,7 @@ Z I irCaptureOperand(IRBuilder *b,K fw,V word,I guard){
     K x=EV(DI(locals,i));
     if(!x || x->t!=7 || x->n!=3 || kV(x)[CONJ] ||
        kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irCaptureLiteral(b,x) || b->nc==IR_MAX)R 0;
+    irLiteralScans(b,x);
     b->constants[b->nc]=x;b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
     R irEmit(b,guard?IR_CAPTURE_BREAK:IR_CAPTURE,b->nc++);
   })
@@ -770,7 +782,7 @@ Z I irCaptureOperand(IRBuilder *b,K fw,V word,I guard){
 }
 
 enum {IR_TARGET_BRACKET,IR_TARGET_PREFIX,IR_TARGET_INFIX,IR_TARGET_RAW_BRACKET,IR_TARGET_RAW_PREFIX};
-Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
+Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode,I captureArity){
   I slot=irSlot(b,word),global=slot<0?irGlobalIndex(b,fw,word):-1;
   if(slot>=0 || global>=0)R irNamedTarget(b,fw,word);
   K locals=kV(fw)[LOCALS];
@@ -779,7 +791,9 @@ Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode){
     if(x && xt==7 && xn==3){
       if(*kS(kK(e)[0])==sp("_f") || kV(x)[CONJ] ||
          kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || (!irIndependentLiteral(x) &&
-          !((mode==IR_TARGET_RAW_BRACKET || mode==IR_TARGET_RAW_PREFIX) && irCaptureLiteral(b,x))) || b->nc==IR_MAX)R 0;
+          !((mode==IR_TARGET_RAW_BRACKET || mode==IR_TARGET_RAW_PREFIX) && captureArity>0
+            && captureArity==kK(x)[PARAMS]->n && irCaptureLiteral(b,x))) || b->nc==IR_MAX)R 0;
+      irLiteralScans(b,x);
       b->constants[b->nc]=x;
       b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
       R irEmit(b,IR_LITERAL_CALLABLE,b->nc++);
@@ -803,8 +817,12 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   V callee=*kW(x);I len=1;
   while(len<c->n && adverbClass(kW(x)[len]))len++;
   if(len>=c->n || kW(x)[len] || len>IR_CHAIN_MAX)R 0;
-  I argc=0;
+  I argc=0,start=b->n;
   if(!irArguments(b,args,depth,1,&argc))R 0;
+  // A raw capturing projection has native conjunction/parent linkage
+  // which cannot be replaced by an evaluated-target application.
+  I full=argc;
+  for(I i=start;i<b->n;i++)if(b->code[2*i]==IR_HOLE){full=0;break;}
   if(len>1){
     I code=0;
     for(I i=1;i<len;i++)if(kW(x)[i]==(V)offsetScan || kW(x)[i]==(V)offsetEachleft)b->scans++;
@@ -816,7 +834,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
     }else{
       I slot=irSlot(b,callee),global=slot<0?irGlobalIndex(b,fw,callee):-1;
       if(slot>=0 || global>=0){if(!irNamedTarget(b,fw,callee))R 0;}
-      else if(!irTarget(b,x,callee,depth+1,IR_TARGET_BRACKET))R 0;
+      else if(!irTarget(b,x,callee,depth+1,IR_TARGET_BRACKET,0))R 0;
       code=irChainEncode(kW(x)+1,len-1);
       if(!code || !irEmit(b,IR_DERIVE,code))R 0;
     }
@@ -845,7 +863,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   }else{
     I global=irGlobalIndex(b,fw,callee);
     if(global>=0){b->roles[global]|=2;if(!irEmit(b,IR_GLOBAL,global))R 0;}
-    else if(!irTarget(b,x,callee,depth+1,IR_TARGET_RAW_BRACKET))R 0;
+    else if(!irTarget(b,x,callee,depth+1,IR_TARGET_RAW_BRACKET,full))R 0;
   }
   b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
   R irEmit(b,IR_APPLY,argc);
@@ -912,7 +930,7 @@ Z I irPrefix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=1;while(len<n && adverbClass(w[len]))len++;
   if(len>=n || len>IR_CHAIN_MAX || (len==1 && n!=2))R 0;
   if(len==1 && (UI)w[1]<=DT_SIZE)R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,*w,depth+1,len==1?IR_TARGET_RAW_PREFIX:IR_TARGET_PREFIX))R 0;
+  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,*w,depth+1,len==1?IR_TARGET_RAW_PREFIX:IR_TARGET_PREFIX,len==1?1:0))R 0;
   I code=len>1?irChainEncode(w+1,len-1):0;
   if(len>1 && !code)R 0;
   for(I i=1;i<len;i++)if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
@@ -976,7 +994,7 @@ Z I irStagedLeftOp(I op){
 Z I irInfix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=2;while(len<n && adverbClass(w[len]))len++;
   if(len<3 || len>=n || len>IR_CHAIN_MAX+1)R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,w[1],depth+1,IR_TARGET_INFIX))R 0;
+  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,w[1],depth+1,IR_TARGET_INFIX,0))R 0;
   I direct=irDirectCandidate(b,fw,*w);
   if(direct){if(!irDirectOperand(b,fw,*w))R 0;}
   else{
@@ -1060,7 +1078,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(n>1 && n<=IR_CHAIN_MAX && (UI)*w>DT_SIZE){
     I i=1;while(i<n && adverbClass(w[i]))i++;
     if(i==n){
-      if(!irTarget(b,fw,*w,depth+1,IR_TARGET_BRACKET))R 0;
+      if(!irTarget(b,fw,*w,depth+1,IR_TARGET_BRACKET,0))R 0;
       I code=irChainEncode(w+1,n-1);if(!code)R 0;
       for(I j=1;j<n;j++)if(w[j]==(V)offsetScan || w[j]==(V)offsetEachleft)b->scans++;
       b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
@@ -1344,14 +1362,18 @@ Z K irCompile(K f,K fw,K tree){
   // Captured layouts may combine numeric binding amendments and
   // explicit bracket calls. The activation pins each referenced entry
   // across native calls; the whitelist excludes other context-sensitive
-  // applications, new declarations, global names and projection holes.
+  // applications, new declarations and global names. Native primitive
+  // adverbs, explicit projection holes and conditional branches do not
+  // require additional environment binding rules.
   if(captured){
     if(b.ng)R _n();
     for(I i=0;i<b.n;i++){
       I op=b.code[2*i];
       if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST ||
          op==IR_NIL || op==IR_POP || op==IR_NEXT || op==IR_BEGIN_STORE || op==IR_STORE ||
-         op==IR_MODIFY || op==IR_APPLY || op==IR_LIST)continue;
+         op==IR_MODIFY || op==IR_APPLY || op==IR_LIST || op==IR_HOLE ||
+         op==IR_JZ || op==IR_JUMP || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
+         op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN)continue;
       R _n();
     }
   }
@@ -1402,15 +1424,23 @@ Z I irReady(K ir,K f,K tree,K **globals){
     // Only the captured slots actually read by the program require a
     // value. Unused outer locals may have been uninitialized at capture.
     K ops=kK(ir)[0];
-    DO(p->n,if(!irNumeric(EV(DI(tree,i))))R 0)
     for(I i=0;i<ops->n;i+=2){
       I op=kI(ops)[i],slot=kI(ops)[i+1];
       if(op==IR_MODIFY)slot/=DT_SIZE;
       else if(op!=IR_LOAD && op!=IR_TARGET_LOAD && op!=IR_STORE)continue;
       if(slot<0 || slot>=tree->n)R 0;
       K value=EV(DI(tree,slot));
-      if(!irNumeric(value) && !(op==IR_TARGET_LOAD && value &&
-        value->t==7 && value->n>=1 && value->n<=3))R 0;
+      if(!irNumeric(value)){
+        // Bracket targets may be materialized arrays, dictionaries or
+        // callables; application/indexing is still the native bridge.
+        // General read-only operands may be materialized data, exactly
+        // as in plain frames. A store/modification destination still
+        // requires numeric data on entry; pure each chains accept lists.
+        if(op==IR_TARGET_LOAD && value &&
+           (value->t!=7 || (value->n>=1 && value->n<=3)))continue;
+        if(op==IR_LOAD && value && ((general && value->t!=7) || (lists && value->t==0)))continue;
+        R 0;
+      }
     }
   }
   DO(p->n,K x=*EVP(DI(tree,i));if(!irNumeric(x) && !(lists && x && x->t==0)
@@ -1532,7 +1562,7 @@ Z K braceBreakContext(K z){
 // declarations just like independent instances, without inheriting a
 // template's layout memo until the actual native environment is known.
 // General kclone continues to drop capture state as before.
-Z K irInstantiate(K template){
+Z K irInstantiate(K template,I raw){
   K z=newK(7,TYPE_SEVEN_SIZE);U(z)
   z->n=3;
   kV(z)[CONTeXT]=kV(template)[CONTeXT];
@@ -1542,8 +1572,22 @@ Z K irInstantiate(K template){
   kV(z)[LOCALS]=ci(kV(template)[LOCALS]);
   K memo=kV(template)[CACHE_IR];
   if(memo && memo->t==0 && memo->n==1)kV(z)[CACHE_IR]=ci(memo);
+  else if(raw)kV(z)[CACHE_IR]=ci(template);
   R z;
 }
+
+// A raw capturing instance temporarily owns its unactivated template
+// in CACHE_IR. No layout is assumed before native application linkage.
+// Consume this reference exactly once, after vf_ex has established the
+// actual dictionary. A projection/clone must drop the pending reference
+// along with the native capture state (see kclone).
+Z K irPendingCapture(K f){
+  K pending=kV(f)[CACHE_IR];
+  R pending && pending->t==7 && pending->n==3?pending:0;
+}
+#ifdef DEBUG
+__thread I irRawWarmHits=0;
+#endif
 
 // Normal functions store the program directly; independent instances
 // share a one-slot memo and captured instances a two-slot layout memo.
@@ -1788,7 +1832,7 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       stack[sp++]=z;z=0;continue;
     }
     if(op==IR_LITERAL_CALLABLE || op==IR_CAPTURE || op==IR_CAPTURE_BREAK){
-      K template=kK(constants)[arg],literal=irInstantiate(template);if(!literal)goto cleanup;
+      K template=kK(constants)[arg],literal=irInstantiate(template,op==IR_LITERAL_CALLABLE);if(!literal)goto cleanup;
       if(op==IR_CAPTURE || op==IR_CAPTURE_BREAK){
         // ex2's single-word case owns the captured dictionary snapshot
         // in CACHE_TREE and performs the native parent transitions.
@@ -2168,10 +2212,23 @@ K vf_ex(V q, K g)
       #else
       if(stk1>1e3) {kerr("stack");z=_n();goto clear_args;}
       #endif
+      K pending=irPendingCapture(f);
+      #ifdef DEBUG
+      I raw=pending!=0;
+      #endif
+      if(pending){
+        kV(f)[CACHE_IR]=0; // transfer ownership to the local variable
+        I ok=otree || !KONA_IR || irAttachCapture(f,pending);
+        cd(pending);
+        if(!ok)goto clear_args;
+      }
       K *program=irProgramSlot(f);K ir=*program;K *globals[IR_MAX];
       I captured=irCaptureCache(f)!=0;
       I memo=program!=(K*)kV(f)+CACHE_IR;I shared=memo&&!captured;
       if(!otree && irReady(ir,f,tree,globals)){
+        #ifdef DEBUG
+        if(raw && captured)irRawWarmHits++;
+        #endif
         ci(ir);stk1++;z=exIR(ir,f,tree,globals);stk1--;cd(ir);
         goto clear_args;
       }

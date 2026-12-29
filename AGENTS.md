@@ -533,3 +533,48 @@ when their semantics and context are identical to the general application.
   an explicit eligibility/ownership and error-context design. Avoid a
   synthetic brace wrapper that changes top-level assignment or namespace
   semantics.
+
+### Raw capture memos, conditional/array bodies, and direct native joins
+
+- A compiler-instantiated raw capturing callable temporarily owns its
+  unactivated template in CACHE_IR (a type-7 value, not a bytecode
+  program). Consume that reference exactly once at vf_ex entry after
+  native parent linkage has established the actual dictionary. A
+  projection or general kclone drops the pending reference, along
+  with native capture state. The template owns no runtime instance.
+- Attach the existing two-slot exact-layout memo only for a valid
+  captured frame, never for a substituted otree or disabled IR.
+  A matching layout reuses the template's program without parsing;
+  a different layout uses a private memo and cannot overwrite the
+  template's published program. An absent native capture uses the
+  ordinary entry/fallback path. Preserve the native context before
+  checking eligibility; do not force a capture for direct vf_ex calls.
+- Lower raw explicit-parameter capture targets only for complete
+  applications: a bracket call must have the declared arity and no
+  holes, and an unadorned prefix call must have arity one. A raw
+  capturing projection is not interchangeable with a projection of
+  an already evaluated target. Keep partial raw applications on words.
+- Broaden captured-layout bytecode to native primitive adverbs and
+  each chains, conditional branches and their error scopes, and holes
+  in explicit bracket applications of existing captured targets.
+  Preserve the verifier and the native projection path. A general
+  bracket-bearing body can use materialized nonfunction data in LOAD
+  and callable/indexable TARGET_LOAD; pure each chains can load lists.
+  STORE/MODIFY destinations still require numeric values on entry.
+  Captured functions as ordinary data operands, global references,
+  new inner declarations and general staged callable adverbs are
+  conservative. Nested literal scan characters are accounted for by
+  the parent compiler but validated independently when compiling the
+  literal body; do not treat debugger backslashes as native scans.
+- Djoin allocates the final dictionary once. Its left entries use
+  kcopy (the former unmake semantics); the right entries retain data
+  and clone function values exactly as before. Preserve order,
+  duplicate names, private entries and distinct terminal snapshot
+  semantics. Test both interpreter and bytecode paths.
+- Next: begin top-level compilation with an explicit one-shot program
+  entry for the already parsed word expression, separating local
+  frame accesses from namespace bindings. Preserve the top-level
+  entry's output/error/assignment state and never synthesize an
+  enclosing brace or attempt to cache mutable global pointers.
+  Broaden capture environments (including inner locals and implicit
+  params) only with dedicated native-context regression coverage.

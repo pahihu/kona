@@ -49,3 +49,6 @@ I kdefClass(I n);
 K builtin_script(S s);
 
 extern I KONA_IR;
+#ifdef DEBUG
+extern __thread I irRawWarmHits;
+#endif

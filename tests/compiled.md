@@ -520,3 +520,38 @@ arbitrary capturing values in argument/return/conditional contexts,
 captured raw adverbs, inner local declarations, projection holes and
 global references in captured bodies remain conservative. Top-level
 expression compilation and general activation redesign are not included.
+
+### Shared raw capture programs and broader captured application bodies
+
+A raw capturing literal instance retains its unactivated template in
+CACHE_IR until native application establishes the actual frame.
+The pending reference is consumed at vf_ex entry; a matching captured
+layout attaches the existing memo, a different one uses a private
+memo, and an absent capture follows the ordinary entry policy.
+Native cloning/projection discards the pending reference as well as a
+captured layout. The debug suite counts raw warm entry hits to show
+the inner program really runs without parsing, not just that the outer
+application has bytecode. The fixture also tests layout mismatch,
+recovery, independent per-invocation values, and error unwinding.
+
+A raw capture target must be fully applied in this tier: bracket arity
+must match with no holes, and raw prefix capture requires one
+parameter. Partial raw applications stay on native words. This also
+corrects a differential mismatch in the preceding raw bracket tier
+for a capturing literal with an omitted argument.
+
+Captured frames now support the existing verified conditional
+branches/error scopes, primitive reductions/scans/each chains and
+projection holes on existing captured targets, without changing native
+application dispatch. General bracket-bearing bodies can load
+materialized nonfunction data for arguments and indexable/callable
+targets; pure each-chain programs accept general-list data.
+Mutation destinations retain numeric entry checking. Inner locals,
+implicit enclosing parameters, global references and arbitrary
+context-sensitive callable adverbs remain conservative.
+
+Native Djoin builds the final private dictionary in one allocation,
+using exactly the prior left kcopy and right retain-or-clone
+semantics. No mutation is moved into bytecode array loops.
+Top-level compilation remains a separate next stage; no synthetic
+brace wrapper is introduced.

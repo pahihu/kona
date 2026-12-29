@@ -715,6 +715,32 @@ Z void testsIR(){
     irCheck(captureForms[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
             &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
   )
+  // Raw instances attach the template memo only after native bracket
+  // or prefix application has supplied the actual parent dictionary.
+  struct {S cold,warm,cv,wv;} rawCaptures[]={
+    {"f:{[a]{[b]a+b}[2]};f 3","f 5","5","7"},
+    {"f:{[a]{[b]a+b} 2};f 3","f 5","5","7"},
+    {"f:{[a;c]{[b]a+b*c}[2]};f[3;4]","f[5;6]","11","17"},
+    {"f:{[a]{[b]a+:b;a}[2]};f 3","f 5","5","7"},
+    {"f:{[a;h]{[b]a+:h[b];a}[2]};f[3;{x*2}]","f[5;{x+1}]","7","8"},
+  };
+  DO(AE(rawCaptures),
+    x=X(rawCaptures[i].cold);f=X("f");ir=f?kV(f)[CACHE_IR]:0;
+    K expected=X(rawCaptures[i].cv);K template=0;
+    if(ir&&ir->t==0&&ir->n==4){K constants=kK(ir)[1];
+      DO2(constants->n,if(kK(constants)[j]->t==7){template=kK(constants)[j];break;})}
+    K memo=template?kV(template)[CACHE_IR]:0;
+    K body=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck("raw capture publishes inner program",x&&expected&&matchI(x,expected)&&body&&body->t==0&&body->n==4
+         &&!kV(template)[CACHE_TREE]&&!kV(template)[CACHE_WD]);
+    cd(x);cd(expected);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    I hits=irRawWarmHits;
+    x=X(rawCaptures[i].warm);expected=X(rawCaptures[i].wv);
+    irCheck("raw capture hits shared program without inner parse",x&&expected&&matchI(x,expected)
+       &&irRawWarmHits==hits+1&&memo&&kK(memo)[1]==body&&!kV(f)[CACHE_WD]);
+    cd(x);cd(expected);cd(f);
+  )
   x=X("f:{[a;h]{[b]a+:h[b];a}};p:f[3;{x*2}];q:f[5;{x+1}]");cd(x);p=X("p");q=X("q");
   x=X("p[10]");captureCache=p?kV(p)[CACHE_IR]:0;
   captureIR=captureCache&&captureCache->n==2?kK(captureCache)[1]:0;
@@ -748,6 +774,65 @@ Z void testsIR(){
   fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
   x=X("p[0]");irCheck("captured mixed recovery does not repeat failed store",x&&x->t==1&&*kI(x)==33
           &&!kV(p)[CACHE_WD]&&kK(captureCache)[1]==captureIR);cd(x);cd(p);
+  // Raw memo mismatch must never reuse slot indices for another shape.
+  // Change the saved symbol layout in this isolated fixture, not the
+  // actual runtime dictionary, to exercise private-memo recovery.
+  x=X("f:{[a]{[b]a+b}[2]};f 3");cd(x);f=X("f");ir=kV(f)[CACHE_IR];
+  K rawTemplate=0;
+  if(ir&&ir->t==0&&ir->n==4){K constants=kK(ir)[1];DO(constants->n,if(kK(constants)[i]->t==7){rawTemplate=kK(constants)[i];break;})}
+  K rawMemo=rawTemplate?kV(rawTemplate)[CACHE_IR]:0;
+  if(rawMemo&&rawMemo->t==0&&rawMemo->n==2&&kK(rawMemo)[0]&&kK(rawMemo)[0]->n==2){
+    K layout=kK(rawMemo)[0];S saved=kS(layout)[1];
+    kS(layout)[1]=sp("differentCaptureName");I hits=irRawWarmHits;
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    x=X("f 5");irCheck("raw capture mismatched layout uses private program",x&&x->t==1&&*kI(x)==7
+        &&irRawWarmHits==hits&&kV(rawTemplate)[CACHE_IR]==rawMemo);cd(x);
+    kS(layout)[1]=saved;
+    x=X("f 7");irCheck("raw capture matching layout reuses memo again",x&&x->t==1&&*kI(x)==9
+        &&irRawWarmHits==hits+1);cd(x);
+  }else irCheck("raw capture layout fixture",0);
+  cd(f);
+
+  x=X("a:100;f:{[a]{[b;c]a+b+c}[;2]};p:f 3");cd(x);f=X("f");p=X("p");
+  irCheck("raw capturing projection stays on native words",f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6&&p&&p->t==7);cd(p);cd(f);
+  x=X("p[4]");irCheck("native projected raw function keeps legacy semantics",x&&x->t==1&&*kI(x)==9);cd(x);
+  x=X("f:{[a]{[b]a[b]}[2]};f 10 20 30");cd(x);f=X("f");
+  cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+  I rawHits=irRawWarmHits;
+  // Invoke through the same prefix context as the warmed case. The
+  // @ trap calls vf_ex directly and can have a different native parent
+  // (and consequently no matching capture layout).
+  x=X("f 1 2");irCheck("raw captured error uses warm inner code",!x&&fer>0&&irRawWarmHits==rawHits+1);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f 30 40 50");irCheck("raw captured warm error recovery",x&&x->t==1&&*kI(x)==50
+      &&irRawWarmHits==rawHits+2&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+
+  // The expanded captured-frame whitelist is exercised on actual
+  // compiled instances, with a second invocation after evicting words.
+  struct {S cold,warm,cv,wv;} capturedMore[]={
+    {"f:{[a]{[b]:[b>0;a+b;a-b]}};p:f 3;p[2]","p[-4]","5","7"},
+    {"f:{[a]{[b]:[b>0;a+:b;a-:b];a}};p:f 3;p[2]","p[-3]","5","8"},
+    {"f:{[a]{[b]+/a+b}};p:f 1 2 3;p[1]","p[2]","9","12"},
+    {"f:{[a]{[b]+\\a+b}};p:f 1 2 3;p[1]","p[2]","2 5 9","3 7 12"},
+    {"f:{[a]{[b]b+ +/'a}};p:f(1 2;3 4 5);p[1]","p[2]","4 13","5 14"},
+    {"f:{[a;h]{[b]h[a+b;]}};p:f[3;{x+y}];q:p[2];q[4]","q:p[3];q[4]","9","10"},
+    {"f:{[a]{[b]a[b]}};p:f \"abcd\";p[2]","p[1]","\"c\"","\"b\""},
+    {"f:{[a]{[b]a[b]}};p:f (10;\"ab\";30);p[1]","p[2]","\"ab\"","30"},
+    {"f:{[a]{[h]h[a]}};p:f 3;p[{x*2}]","p[10 20 30 40]","6","40"},
+    {"d:.((`a;10);(`b;20));f:{[a]{[b]a[b]}};p:f[d];p[`b]","p[`a]","20","10"},
+  };
+  DO(AE(capturedMore),
+    x=X(capturedMore[i].cold);p=X("p");
+    K expected=X(capturedMore[i].cv);
+    K memo=p?kV(p)[CACHE_IR]:0;
+    K body=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck(capturedMore[i].cold,x&&expected&&matchI(x,expected)&&body&&body->t==0&&body->n==4);
+    cd(x);cd(expected);
+    if(p){cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;}
+    x=X(capturedMore[i].warm);expected=X(capturedMore[i].wv);
+    irCheck(capturedMore[i].warm,x&&expected&&matchI(x,expected)&&body&&body->t==0
+        &&!kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(expected);cd(p);
+  )
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

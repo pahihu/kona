@@ -101,7 +101,9 @@ K _kclone(K a)//Deep copy -- eliminate where possible
       // captured-layout memo, not apply those slots to a
       // different environment. Ordinary programs and independent memos
       // remain shareable.
-      if(!cache || cache->t!=0 || cache->n!=2)kV(z)[CACHE_IR]=ci(cache);
+      // A raw capturing instance may still own its pending template.
+      // Do not copy that reference into a native projection or clone.
+      if(!cache || (cache->t!=7 && (cache->t!=0 || cache->n!=2)))kV(z)[CACHE_IR]=ci(cache);
     }
   }
 
