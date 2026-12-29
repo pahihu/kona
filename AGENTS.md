@@ -123,6 +123,52 @@
   stack on errors without replaying already executed stores.
 
 
+### General stack-machine redesign (2026-12-29)
+
+The long-term compiler model is postfix function application, not a growing
+catalogue of source-pattern-specific interpreters. K expressions generally
+evaluate right to left, while statements execute left to right. Compile an
+argument sequence once, then apply an evaluated callable. A callable can
+be a primitive, a derived function, a projection, a brace function, a
+foreign function, or a subject for indexing (list, vector, dictionary).
+Do not scalarize native array operations; specialize primitive calls only
+when their semantics and context are identical to the general application.
+
+- Use the existing type-7 CODE and CONJ representations. A projection
+  owns its underlying function and supplied arguments; its remaining
+  valence is the number of unfilled positions. A projection hole is a
+  NULL K pointer, not type-6 nil. Preserve repeated projection and
+  late-bound target lookup using vf_ex/_ex0 rather than building another
+  projection engine. Never store borrowed word/dictionary pointers in IR.
+- Separate evaluating operands from application. An owning operand stack,
+  frame slot loads, constant loads, global-name loads, list construction,
+  APPLY n, and control transfer form the general model. Native primitive
+  and self-recursion dispatch are optimizations. Keep bracket and
+  juxtaposition application modes where the legacy context differs.
+- Adverbs construct derived callable descriptors; use existing type-7
+  word functions and dv_ex/bv_ex native kernels. Static primitive chains
+  can be described by dispatch indices; dynamic chains must preserve
+  callable identity, evaluation order and owning environment linkage.
+- Treat assignment as amendment of a binding, not ordinary application to
+  the current value. An explicit binding reference or slot operand
+  resolves the destination at the actual write. Compile indexed paths as
+  argument lists before the RHS, with nil for all-item selectors. Delegate
+  mutation and COW to dot_tetradic_2; plain STORE/MODIFY can remain fast
+  paths where equivalent. Do not equate return ':' with replacement ':'.
+- Control flow is not eager application: conditionals, if/while/do, early
+  return and error scopes require verified branches and unwinding.
+- General bytecode must not contain activation pointers. Eventually use
+  explicit owning activation/closure environments and common application
+  interfaces for interpreted and compiled execution. Do not silently
+  change Kona's legacy dynamic parent/grandparent capture behavior.
+  Keep interpreter fallback before starting a body, never replay a
+  partially executed body; a callee may continue on its own word path.
+- Develop cohesive batches spanning several related forms, then run the
+  full normal and KONA_NO_IR debug suites, cache-eviction assertions and
+  differential tests in one qualification cycle. Deliver numbered
+  git-am patches and a test log; the user independently applies/tests.
+  Do not push. Record actual coverage, decisions and remaining gaps.
+
 ### Bytecode implementation and next stages
 
 - Current tier: numeric monads/dyads, explicit and implicit arguments,
