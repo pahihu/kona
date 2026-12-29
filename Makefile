@@ -42,7 +42,7 @@ endif
 
 ifeq (linux,$(OS))
 CFLAGS += -pthread
-LDFLAGS = -lm -ldl
+LDFLAGS = -lm -ldl -lpthread
 SO = so
 endif
 
