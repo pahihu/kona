@@ -128,6 +128,25 @@ def test():
         "f:{a:x;a[y;z]:7;a};@[f[(1 2;3 4);;];(1;5);:]",
         "a:0;g:{a+:1;x};h:{a+:10;x};f:{(g[x];h[y])[0]};f[2;3];a",
         "a:0;g:{a+:1;x};h:{a+:10;x};f:{b:(1 2;3 4);b[g[x];h[y]]:a;b};f[1;0];a",
+        # Staged dyadic adverbs and cached independent nested code.
+        "g:{x+y};f:{(x+1) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x*y};f:{(x+1) g'y};(f[2;3 4];f[4;5 6])",
+        r"g:{x+y};f:{(x+1) g\y};(f[2;3 4];f[4;5 6])",
+        "g:{x-y};f:{(x+1) g/:y};(f[2;3 4];f[4;5 6])",
+        r"g:{x-y};f:{(x+1) g\:y};(f[2 3;4 5];f[4 5;6 7])",
+        "g:{x+y};f:{(x+1) g/y+2};(f[2;3 4];f[4;5 6])",
+        "g:{x+y};f:{(x;y) g/z};(f[2;3;4 5];f[4;5;6 7])",
+        "g:{x+y};f:{(x+1) y/z};(f[2;g;3 4];f[4;g;5 6])",
+        "f:{(x+1) {x+y}/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+1};f:{g'(x+2)};(f 1 2;f 3 4)",
+        "g:{x+y};f:{x g/(y+1)};(f[2;3 4];f[4;5 6])",
+        "g:{x+y+a};f:{a:x;(a+1) g/y};(f[2;3 4];f[4;5 6])",
+        "g:{x+y};f:{(x+1 2 3) g/y};f[1 2 3;4 5];@[f[1 2;];3 4;:]",
+        "g:{x+y};f:{(x+1) g/y};f[2;3 4];g:{x*y};f[4;5 6]",
+        "g:{x+y};h:{x+1};f:{(h[x]) g/y};f[2;3 4];f[4;5 6]",
+        "f:{{[a;b]a+b}[x;]};p:f 3;q:f 5;(p[10];q[10])",
+        "f:{{[a]a+1}[x]};f 2;f 3;f 4",
+        'f:{{[a]a+1}[x]};f 1;@[f;"ab";:];f 2',
         # Inline independent callable templates, computed prefix targets,
         # and singleton native vector indexing (scalar, vector and list).
         "f:{{x+1}[x]};(f 2;f 4)",
@@ -468,6 +487,16 @@ def test():
         if rng.randrange(2):
             shape = "+:" + shape
         expressions.append(f"f:{{{op}{adv}({shape})}};(f[{a}];f[{b}])")
+    for _ in range(60):
+        # Staged left expressions with seeded native callable adverbs.
+        op = rng.choice(["+", "-", "*"])
+        adv = rng.choice(["/", "\\", "'", "/:", "\\:"])
+        n = rng.randrange(2, 6)
+        a = rng.randrange(1, 8)
+        b = " ".join(str(rng.randrange(1, 8)) for _ in range(n))
+        offset = rng.randrange(1, 4)
+        expressions.append(f"g:{{x{op}y}};f:{{(x+{offset}) g{adv}y}};"
+                           f"(f[{a};{b}];f[{a+1};{b}])")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

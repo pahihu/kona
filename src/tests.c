@@ -480,6 +480,66 @@ Z void testsIR(){
   x=X("f[10 20 30;2]");captureExpected=X("30");
   irCheck("single vector index resumes warm",x&&captureExpected&&matchI(x,captureExpected)
           &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(captureExpected);cd(f);
+  // A computed dyadic left operand runs after the target's native
+  // context preparation. Exercise the same modes after word eviction.
+  struct {S cold,warm,cv,wv;} staged[]={
+    {"g:{x+y};f:{(x+1) g/y};f[2;3 4]","f[4;5 6]","10","16"},
+    {"g:{x*y};f:{(x+1) g'y};f[2;3 4]","f[4;5 6]","9 12","25 30"},
+    {"g:{x+y};f:{(x+1) g\\y};f[2;3 4]","f[4;5 6]","3 6 10","5 10 16"},
+    {"g:{x-y};f:{(x+1) g/:y};f[2;3 4]","f[4;5 6]","0 -1","0 -1"},
+    {"g:{x-y};f:{(x+1) g\\:y};f[2 3;4 5]","f[4 5;6 7]","(-1 -2;0 -1)","(-1 -2;0 -1)"},
+    {"g:{x+y};f:{(x+1) g/y+2};f[2;3 4]","f[4;5 6]","14","20"},
+    {"g:{x+y};f:{(x;y) g/z};f[2;3;4 5]","f[4;5;6 7]","11 12","17 18"},
+    {"g:{x+y};f:{(x+1) y/z};f[2;g;3 4]","f[4;g;5 6]","10","16"},
+    {"f:{(x+1) {x+y}/y};f[2;3 4]","f[4;5 6]","10","16"},
+    {"g:{x+1};f:{g'(x+2)};f 1 2","f 3 4","4 5","6 7"},
+    {"g:{x+y};f:{x g/(y+1)};f[2;3 4]","f[4;5 6]","11","17"},
+    {"g:{x+y+a};f:{a:x;(a+1) g/y};f[2;3 4]","f[4;5 6]","14","24"},
+  };
+  DO(AE(staged),
+    x=X(staged[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(staged[i].cv);
+    irCheck(staged[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(staged[i].warm);expected=X(staged[i].wv);
+    irCheck(staged[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+          && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  // Two escaped projections from one literal own distinct conjunctions
+  // but share a memo and its immutable inner program.
+  x=X("f:{{[a;b]a+b}[x;]}");cd(x);
+  x=X("p:f 3");cd(x);x=X("q:f 5");cd(x);x=X("p[10]");f=X("f");
+  K p=X("p"),q=X("q");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  K memo=p&&p->t==7?kV(p)[CACHE_IR]:0;
+  K inner=memo&&memo->t==0&&memo->n==1?kK(memo)[0]:0;
+  K template=0;
+  if(ir&&ir->t==0){K pool=kK(ir)[1];DO(pool->n,if(kK(pool)[i]->t==7){template=kK(pool)[i];break;})}
+  irCheck("independent projections share inner bytecode",x&&x->t==1&&*kI(x)==13&&inner&&inner->t==0&&inner->n==4
+          &&q&&q->t==7&&kV(q)[CACHE_IR]==memo&&template&&kV(template)[CACHE_IR]==memo
+          &&kV(p)[CONJ]!=kV(q)[CONJ]&&!kV(template)[CACHE_TREE]&&!kV(template)[CACHE_WD]);cd(x);
+  if(q){cd(kV(q)[CACHE_WD]);kV(q)[CACHE_WD]=0;}
+  x=X("q[10]");
+  irCheck("fresh projection executes shared bytecode without parsing",x&&x->t==1&&*kI(x)==15
+          &&q&&memo&&kK(memo)[0]==inner&&!kV(q)[CACHE_WD]);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("r:f 7");cd(x);x=X("r[10]");K r=X("r");
+  irCheck("later instantiation shares memo after outer word eviction",x&&x->t==1&&*kI(x)==17
+          &&r&&r->t==7&&kV(r)[CACHE_IR]==memo&&!kV(r)[CACHE_WD]
+          &&f&&!kV(f)[CACHE_WD]);cd(x);cd(r);cd(p);cd(q);cd(f);
+  x=X("g:{x+y};f:{(x+1 2 3) g/y};f[1 2 3;4 5]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[1 2;];3 4;:]");
+  irCheck("computed left error unwinds prepared operands",x&&x->t==0&&x->n==2&&kK(x)[0]->t==1
+          &&*kI(kK(x)[0])==1&&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("f[1 2 3;4 5]");K stagedExpected=X("11 13 15");
+  irCheck("warm computed left after error",x&&stagedExpected&&matchI(x,stagedExpected)
+          &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(stagedExpected);cd(f);
+  // The staged path deliberately does not suspend arbitrary K calls.
+  x=X("g:{x+y};h:{x+1};f:{(h[x]) g/y};f[2;3 4]");f=X("f");
+  irCheck("calling computed left retains word path",x&&x->t==1&&*kI(x)==10
+          &&f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

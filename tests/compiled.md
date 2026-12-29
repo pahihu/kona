@@ -373,3 +373,27 @@ Debug tests assert cold compilation and cache-evicted warm execution,
 including escaped projections, numeric index shape, a trapped index
 error and subsequent successful execution. Dynamic capture cases stay
 on the legacy path; the existing reference-release assertion remains.
+
+### Staged dyadic calls and shared inner programs
+
+Computed straight-line left nouns of a callable adverb are lowered as
+RHS, target, PREP_INFIX, left expression, FINISH_INFIX. PREP_INFIX and
+legacy ex2 share dyadicContext; FINISH_INFIX applies the same left
+context and native dv_ex kernel. The verifier protects both suspended
+operands and checks that finish sees exactly one additional result.
+A failing left expression releases both operands via normal IR cleanup.
+Left-side calls, stores and control flow and arbitrary computed infix
+targets remain conservative. Computed right arguments of named adverbs
+can use general application instead of the direct-operand-only fast
+path.
+
+An independent literal's constant-pool template owns a one-slot memo
+shared by cloned native brace objects and escaped projections. The
+first eligible invocation publishes a global-free immutable program,
+or nil when compilation declines. The template owns neither words nor
+frame slots; the functions continue to allocate their own activation
+trees and conjunctions. Compiling in legacy capture context does not
+publish into the memo. Debug tests observe the shared inner program,
+distinct projections, and a fresh invocation that does not acquire
+CACHE_WD after the outer cache is evicted. Legacy context can still
+cause interpretation; this is not general closure conversion.

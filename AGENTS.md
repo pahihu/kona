@@ -100,8 +100,9 @@
   Benchmark representative array expressions and report workload sizes.
 
 - The type-7 brace function retains its source and legacy word cache. Its
-  optional CACHE_IR slot owns an immutable program (instruction vector,
-  constant pool, global-name symbol vector, and global role/call-kind flags); nil means the compiler declined the body. The program
+  optional CACHE_IR slot owns an immutable program (or an independent
+  literal memo as described below). The program contains an instruction vector,
+  constant pool, global-name symbol vector, and global role/call-kind flags; nil means the compiler declined the body. The program
   contains frame slot indices, never addresses of mutable dictionary entries.
   Function clones/projections can retain the same program reference.
 - Preserve right-to-left evaluation, conditional short-circuiting, native
@@ -337,14 +338,13 @@ when their semantics and context are identical to the general application.
   Preserve fallback for dynamic capture (including earlier calls in a
   zero-argument parent). A literal's activation still uses the native
   application bridge, and its own body can compile or interpret normally.
-  The fresh literal can still require parsing its own body; sharing
-  nested programs across independent instantiations is future work.
+  The first eligible literal activation parses its own body; subsequent
+  independent instantiations share the memo described below.
 - Use irTarget for named, computed and inline targets where applicable.
   Prefix accepts computed waiting expressions and independent literals;
   explicit infix adverbs accept independent literal or named targets
-  with direct left operands. Keep arbitrary computed infix targets and
-  computed left operands on words until native target-context setup can
-  be staged separately. Do not equate standalone brace-value semantics
+  with direct left operands. Keep arbitrary computed infix targets and left-side calls on words;
+  straight-line computed left operands use the staged path below. Do not equate standalone brace-value semantics
   with raw bracket/prefix target semantics.
 - Numeric vector APPLY with one evaluated non-hole index and no enclosing
   context uses at_verb directly: of(vector;enlist index) calls that same
@@ -355,3 +355,42 @@ when their semantics and context are identical to the general application.
   and computed prefix projections with CACHE_WD evicted, plus dynamic
   capture fallback, errors and reference release. Do not broaden closure
   support merely because basic arithmetic examples agree.
+
+### Staged dyadic application and lazily shared nested programs
+
+- Share dyadicContext between the legacy word evaluator and compiled
+  dyadic application. For a computed left noun, evaluate the RHS and
+  target, then PREP_INFIX establishes the target's native parent/frame
+  context. Evaluate the left expression only after preparation.
+  FINISH_INFIX establishes the left's native context and calls dv_ex
+  directly, without repeating target preparation. The verifier protects
+  the two suspended stack operands from consumption and requires exactly
+  one computed result before finishing; errors unwind through the common
+  owning-stack cleanup.
+- Initially admit only straight-line noncalling left expressions (direct
+  array primitives, constants, initialized slots/globals and list
+  construction). A left expression that calls K code, stores, or branches
+  stays on the word path, as does an arbitrary computed infix target.
+  Named single-adverb specializations require direct operands; otherwise
+  lower the computed RHS through the general native application bridge.
+  Retain the specialized named-function role/preflight when eligible.
+- The independent literal template now owns a one-element CACHE_IR memo
+  cell. All native clones/projections of that template retain the cell,
+  not one another. Only its first eligible normal-frame compilation
+  publishes an immutable four-element program (or nil if unsupported).
+  No captured slots, global names, cache trees or parsed words are
+  published; a capture-context activation may parse independently.
+  Ordinary brace functions retain their direct program slot; waiting
+  words retain their temporary names vector. irProgramSlot distinguishes
+  the two brace cache representations. The evaluator mutex serializes
+  publication; the outer program's instructions and values are immutable
+  except for this dedicated monotonic memo.
+- Check independent escaped projections across separate top-level
+  invocations, including a new projection after outer cache eviction:
+  they share the memo and inner instruction vector while retaining
+  distinct conjunctions; a warm inner call must leave CACHE_WD absent.
+  Legacy enclosing-function context can require fallback within a
+  multi-statement expression even for an independent literal. Do not
+  override those rules merely to force memo reuse.
+- Full captured environments, standalone brace-value lowering, arbitrary
+  left-side calls, and top-level compilation remain future work.
