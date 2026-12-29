@@ -682,3 +682,36 @@ the native execution path, including generated loops and projections.
 Raw brace-literal creation, empty application brackets, arbitrary
 callable values in ordinary data positions and complex qualified
 writes remain conservative. The general function cache is unchanged.
+
+## Top-level literal values, empty brackets and native amendments
+
+A one-shot program may borrow a parser-owned raw brace literal at an
+ex1 value boundary or direct application target. IR_TOP_LITERAL retains
+the original object at execution, so normal parent/context transitions,
+loop reuse and escaped function lifetimes follow the native evaluator.
+The source words stay live until execution finishes. No top-level
+template instantiation, cache or persistent bytecode is introduced.
+The reusable function-body compiler retains its existing ownership rules.
+
+Direct callable-valued assignment, arguments, list members and control
+arms use a separate global access role; ordinary primitive values are
+lowered at ex1 boundaries. Raw verbs in arbitrary operand positions
+remain conservative because the native evaluator may build a
+composition instead. Replacing an existing callable binding is allowed.
+
+Empty application brackets pass K nil (not a NULL projection hole).
+Explicit ordinary primitive bracket calls use the native valence,
+including triadic and tetradic forms, and existing native application
+machinery. Native whole-value and indexed monadic/dyadic amendments
+admit ordinary modifiers as well as the earlier numeric fast path.
+No new array kernel or scalar loop is introduced.
+
+Dispatch assertions cover same-entry function definitions and calls,
+literal and named callable values, previously bound callable replacement,
+raw literal reuse in loops, empty function/data application, native
+primitive brackets, and general amendments. Persistent-script and
+independent expression differential checks cover these forms, projection
+holes, aliasing, order of evaluation, failures and raw verb compositions.
+Context-sensitive unbracketed native verbs, arbitrary callable operands
+of direct primitives, special/system forms and complex qualified writes
+remain conservative.

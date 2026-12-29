@@ -322,6 +322,44 @@ Z void testsIR(){
   fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
   result=X("c");irCheck("failed condition calls target once",result&&result->t==1&&*kI(result)==1);cd(result);
   result=X("seq");irCheck("failed condition skips body",result&&result->t==1&&*kI(result)==0);cd(result);
+  // A raw literal belongs to the live parser, not a new function cache.
+  // A direct callable value, primitive descriptor and empty argument
+  // list are different from a composition or a NULL projection hole.
+  struct {S source,expected;} literalCases[]={
+    {"fresh:{x+1};fresh[4]","5"},
+    {"fresh:{[a;b] a-b};fresh[10;3]","7"},
+    {"{x+1}[5]","6"},
+    {"{x+1} 5","6"},
+    {"p:{x-y}[10;];p[3]","7"},
+    {"nullary:{42};nullary[]","42"},
+    {"seq:1 2 3;seq[]","1 2 3"},
+    {"map:`a`b!1 2;map[]","1 2"},
+    {"p:+;p[3;4]","7"},
+    {"p:+;r:p[;3];r[4]","7"},
+    {"fresh:{x+1};held:fresh;held[5]","6"},
+    {"held:fresh;held[5]","6"},
+    {"apply:{[h;v] h[v]};apply[fresh;5]","6"},
+    {"other:{x*2};ls:(fresh;other);r:ls[0];r[4]","5"},
+    {"ls:({x+1};{x*2});r:ls[1];r[4]","8"},
+    {"held::[1;fresh;other];held[4]","5"},
+    {"old:fresh;fresh:{x*2};(old[3];fresh[3])","4 6"},
+    {"seq:0;do[3;held:{x+2};seq+:held[1]];seq","9"},
+    {"seq:1 2 3;seq|:;seq","3 2 1"},
+    {"seq:1 2 3;seq[0 2]-:;seq","-1 2 -3"},
+    {"seq:1 2;seq,:3;seq","1 2 3"},
+    {"map:`a`b!1 2;map[`a]-:;map[`a]","-1"},
+    {"@[1 2 3;1;+;10]","1 12 3"},
+    {".[ (1 2;3 4);1 0;+;10]","(1 2;13 4)"},
+    {"?[1 2 3;2]","1"},
+    {"c:0;nullary:{c+:1;42};nullary[];c","1"},
+  };
+  DO(AE(literalCases),
+    I before=irTopHits;
+    K actual=X(literalCases[i].source);I ran=irTopHits==before+1;
+    K expected=X(literalCases[i].expected);
+    irCheck(literalCases[i].source,actual&&expected&&matchI(actual,expected)&&ran);
+    cd(actual);cd(expected);
+  )
   // Repeat the same shape with fresh literals and names, without caching.
   result=X("planx:10;planx+2");cd(result);
   hits=irTopHits;

@@ -200,6 +200,75 @@ def test_top_callables():
     print(f"Top-level callable controls/projections/derived differential tests: {len(cases)} PASS")
 
 
+def test_top_values():
+    # Separate entries in the persistent test exercise callable values
+    # already present at preflight as well as definitions within an entry.
+    cases = [
+        ("f:{x+1};r:f[4]", "5"),
+        ("hold:f;r:hold[5]", "6"),
+        ("apply:{[h;v] h[v]};r:apply[f;5]", "6"),
+        ("g:{x*2};ls:(f;g);h:ls[0];r:h[4]", "5"),
+        ("ls:({x+1};{x*2});h:ls[1];r:h[4]", "8"),
+        ("h::[1;f;g];r:h[4]", "5"),
+        ("old:f;f:{x*3};r:(old[4];f[4])", "5 12"),
+        ("r:{x+1}[5]", "6"),
+        ("r:{x+1} 5", "6"),
+        ("p:{x-y}[10;];r:p[3]", "7"),
+        ("p:+;r:p[3;4]", "7"),
+        ("p:+;q:p[;3];r:q[4]", "7"),
+        ("nullary:{42};r:nullary[]", "42"),
+        ("v:1 2 3;r:v[]", "1 2 3"),
+        ("d:`a`b!1 2;r:d[]", "1 2"),
+        ("r:(1;2)[]", "1 2"),
+        ("a:1 2 3;a|:;r:a", "3 2 1"),
+        ("a:1 2 3;a[0 2]-:;r:a", "-1 2 -3"),
+        ("a:1 2;a,:3;r:a", "1 2 3"),
+        ("d:`a`b!1 2;d[`a]-:;r:d[`a]", "-1"),
+        ("r:@[1 2 3;1;+;10]", "1 12 3"),
+        ("r:.[(1 2;3 4);1 0;+;10]", "(1 2\n 13 4)"),
+        ("r:?[1 2 3;2]", "1"),
+        ("c:0;nullary:{c+:1;42};nullary[];r:c", "1"),
+        ("a:0;do[3;h:{x+2};a+:h[1]];r:a", "9"),
+    ]
+    rng = random.Random(29122026)
+    for _ in range(40):
+        a,b = rng.randrange(1,30),rng.randrange(1,30)
+        cases.extend([
+            (f"f:{{x+{a}}};h:f;r:h[{b}]", str(a+b)),
+            (f"p:{{x-y}}[{a};];r:p[{b}]", str(a-b)),
+            (f"v:{a} {b};r:v[]", f"{a} {b}"),
+            (f"r:@[1 2 3;1;+;{a}]", f"1 {2+a} 3"),
+        ])
+    # The composition cases guard against treating raw verb operands as
+    # standalone values when ex1 would instead build a composition.
+    standalone = [
+        "0=#:", "$(+*)", "(+/ *)[1 2 3;4 5 6]", "||;+-|",
+        "+[]", "f:{x};f[]", "f:{x-y};f[]", "f:{x+1};f[;]",
+        "a:1 2 3;old:a;a|:;(a;old)", "a:1 2 3;a[0 2],:9;a",
+        "{[a] {x+a}}[2][4]", "f:{x+1};g:{x*2};v:(f;g);v[0][4]",
+        "c:0;f:{c+:1;42};(f[];c)", "a:1 2 3;a[9]-:;a",
+        "f:{x+1};f[1 2;3]", "a:1 2;@[a;9;+;3]",
+        "(.((`a;99);(`b;0))) @ \"a+1\"",
+    ]
+    for expression in standalone:
+        compare(expression)
+    with tempfile.TemporaryDirectory() as temp:
+        path = os.path.join(temp, "values.k")
+        with open(path, "w") as f:
+            for expression, _ in cases:
+                f.write(expression + "\n`0:,5:r\n")
+        expected = ("\n".join(value for _, value in cases) + "\n").encode()
+        for compiled in (False, True):
+            e = dict(env)
+            if not compiled:
+                e["KONA_NO_IR"] = "1"
+            p = subprocess.run([exe, "-q", path], env=e, stdin=subprocess.DEVNULL,
+                               capture_output=True, timeout=30)
+            assert p.returncode == 0 and not p.stderr, (compiled, p)
+            assert p.stdout == expected, (compiled, p.stdout, expected)
+    print(f"Top-level callable values/empty brackets/native amendments: {len(cases)+len(standalone)} PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -841,5 +910,6 @@ if __name__ == "__main__":
     test()
     test_top()
     test_top_callables()
+    test_top_values()
     if "--bench" in sys.argv[2:]:
         bench()

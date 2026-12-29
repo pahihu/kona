@@ -672,9 +672,19 @@ when their semantics and context are identical to the general application.
   the verifier. Derived descriptors retain the evaluated target when its
   name is rebound later. Apply the native ex1 single-word context rule
   when lowering bracket/parenthesized arguments; holes remain NULL.
-  Raw brace-literal creation, empty application brackets, standalone
-  raw primitive values and arbitrary callable data operands are still
-  conservative. Do not introduce separate projection or adverb engines.
+  Raw brace literals at top-level ex1 value boundaries or direct call
+  targets borrow the parser-owned K7 object (IR_TOP_LITERAL); each use
+  retains it, and escaped values retain their own reference. Do not
+  instantiate reusable brace templates or share a top-level cache.
+  Standalone ordinary primitive descriptors and named callable values
+  are eligible at ex1 value boundaries, not arbitrary operands of
+  direct primitives: raw verb pieces can form compositions. A separate
+  global role permits callable-valued reads and replacement without
+  weakening direct-data preflight. Empty brackets use native K nil
+  rather than a list containing a NULL projection hole. Explicit
+  ordinary primitive bracket calls admit native special valences, and
+  ordinary monadic/dyadic amendments reuse the existing amendment
+  machinery. Do not introduce separate projection or adverb engines.
 - Qualified writes may compile in call-free entries restricted to sibling
   namespace bindings (including a single qualified binding). Mixed
   namespace paths, ancestor replacement and call-bearing qualified
@@ -692,5 +702,5 @@ when their semantics and context are identical to the general application.
   retain compiled programs. Focus on compilation coverage and streamlined
   native array dispatch, not caching one-shot expressions.
 - Next: broader qualified mutation with explicit destination identity;
-  raw literal/callable-value lowering, empty application brackets,
-  remaining native/system forms and general closure support.
+  arbitrary callable operands and compositions, remaining native/system
+  forms and general closure support.
