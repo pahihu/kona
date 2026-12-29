@@ -254,6 +254,54 @@ Z void testsIR(){
   x=X("g:{x+1};h:{g::{x*2};x};f:{g[h[x]]};f 3");f=X("f");
   irCheck("call target resolved after argument side effects",x&&x->t==1&&*kI(x)==6
           && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);cd(x);cd(f);
+  // Every eligible control body must execute both cold and warm without
+  // reparsing. Exercise negative/zero counts, nested counters, backedges
+  // and a return which leaves more than one live loop counter.
+  struct {S cold,warm;I cv,wv;} controls[]={
+    {"f:{a:0;do[x;a+:1];a};f 4","f -2",4,0},
+    {"f:{a:0;while[a<x;a+:1];a};f 4","f 7",4,7},
+    {"f:{a:1;if[x;a+:4];a};f 1","f 0",5,1},
+    {"f:{a:0;do[x;do[3;a+:1]];a};f 2","f 4",6,12},
+    {"f:{a:0;do[x;do[3;a+:1;if[a=4;:a]]];a+9};f 3","f 1",4,12},
+    {"f:{a:x+1;:a;a:0};f 2","f 5",3,6},
+    {"f:{:[x>0;:7;a:9];a};f 1","f -1",7,9},
+    {"f:{:[x>0;:7;:9];100};f 1","f -1",7,9},
+    {"f:{if[x<1;:1];x*_f[x-1]};f 3","f 4",6,24},
+    {"f:{a:0;while[1;if[a=x;:a];a+:1];0};f 2","f 5",2,5},
+    {"f:{a:0;do[x;a+:1;x:0];a};f 4","f 6",4,6},
+    {"f:{do[a:x;0];a};f 0","f 3",0,3},
+    {"f:{a:0;if[a:x;a+:2];a};f 0","f 3",0,5},
+  };
+  DO(sizeof(controls)/sizeof(*controls),
+    x=X(controls[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    irCheck(controls[i].cold,x&&x->t==1&&*kI(x)==controls[i].cv&&ir&&ir->t==0);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(controls[i].warm);
+    irCheck(controls[i].warm,x&&x->t==1&&*kI(x)==controls[i].wv&&ir&&ir->t==0
+      && kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
+  )
+  x=X("f:{if[x;a:9];a};f 1");f=X("f");
+  irCheck("zero-trip assignment does not initialize local",x&&x->t==1&&*kI(x)==9
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("f:{do[x;a:9];a};f 1");f=X("f");
+  irCheck("zero-count assignment does not initialize local",x&&x->t==1&&*kI(x)==9
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("f:{while[x;a:9;x:0];a};f 1");f=X("f");
+  irCheck("while may not initialize local",x&&x->t==1&&*kI(x)==9
+          && f&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==6);cd(x);cd(f);
+  x=X("g:0;f:{do[x;g+:1;1 2+1 2 3];g};f 0");f=X("f");
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  irCheck("loop error test compiled",x&&x->t==1&&*kI(x)==0&&ir&&ir->t==0);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f;3;:]");
+  irCheck("loop error unwinds counters without fallback",x&&x->t==0&&x->n==2
+          && kK(x)[0]->t==1&&*kI(kK(x)[0])==1
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);
+  // Reset the independent X() invocation just as tc() does after an error.
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("g");irCheck("loop error does not replay stores",x&&x->t==1&&*kI(x)==1);cd(x);
+  x=X("f 0");irCheck("warm call after loop error",x&&x->t==1&&*kI(x)==1
+          && f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(f);
   cd(KTREE);
   I leaks=0;DO(kreci,if(krec[i])leaks++)
   irCheck("release of code, literals and function clones",!leaks);

@@ -463,12 +463,13 @@ K dv_ex(K a, V *p, K b)
   R tmp;
 }
 
-// An immutable stack program for numeric expressions, conditionals and local statements.
+// An immutable stack program for numeric expressions, statements and control flow.
 // Each instruction is an (opcode, operand) pair; positive opcodes are
 // existing dispatch-table indices; negative opcodes load values or branch.
 // No code pointer into a dictionary or parsed word survives compilation.
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
-      IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11, IR_MAX=128};
+      IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_CALL=-11,
+      IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_MAX=128};
 I KONA_IR=1;
 typedef struct {
   I code[2*IR_MAX], n, nc, ng, arity;
@@ -476,7 +477,7 @@ typedef struct {
   S globals[IR_MAX], context;
   K constants[IR_MAX], tree;
   UC initialized[IR_MAX];
-  I noStore,globalStore,hasCalls;
+  I noStore,globalStore,hasCalls,reachable;
 } IRBuilder;
 
 Z I irNumeric(K x){R x && (ABS(xt)==1 || ABS(xt)==2);}
@@ -497,35 +498,32 @@ Z I irVerb(V w,I arity){
   R c && stringHasChar(arity==1?"-*%|&~@#":"+-*%|&^!<>=~",c);
 }
 
-Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth);
+Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
+Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn);
 
-// Compile K's conditional clauses into forward branches. Only the chosen
-// arm runs; a missing default returns nil. Reject empty/malformed clauses
-// rather than attempting to give them new semantics.
+// Only paths which reach a join contribute definite assignments.
 Z void irIntersect(UC *a,UC *b){DO(IR_MAX,a[i]&=b[i])}
-
-// The initialized bitmap describes slots definitely written on every path
-// of this invocation, not the contents left by a previous call. Compile
-// each arm with its own bitmap and intersect the states at the join.
-Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
-  I exits[IR_MAX],ne=0,start=0,end,branch;
+Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
+  I exits[IR_MAX],ne=0,start=0,end,branch,live=0;
   UC next[IR_MAX],joined[IR_MAX];
   memset(joined,1,sizeof(joined));
   if(depth>=IR_MAX || n>IR_MAX)R 0;
   while(start<n){
     end=start;while(end<n && !bk(w[end]))end++;
-    if(!irExpr(b,fw,w+start,end-start,depth+1))R 0;
+    if(!irExpr(b,fw,w+start,end-start,depth+1,end==n?allowReturn:0))R 0;
     if(end==n)goto finished;
     branch=b->n;
     if(!irEmit(b,IR_JZ,0))R 0;
     memcpy(next,b->initialized,sizeof(next));
     start=end+1;end=start;
     while(end<n && !bk(w[end]))end++;
-    if(!irExpr(b,fw,w+start,end-start,depth+1))R 0;
-    irIntersect(joined,b->initialized);
-    memcpy(b->initialized,next,sizeof(next));
-    exits[ne++]=b->n;
-    if(!irEmit(b,IR_JUMP,0))R 0;
+    if(!irExpr(b,fw,w+start,end-start,depth+1,allowReturn))R 0;
+    if(b->reachable){
+      irIntersect(joined,b->initialized);live=1;
+      exits[ne++]=b->n;
+      if(!irEmit(b,IR_JUMP,0))R 0;
+    }
+    memcpy(b->initialized,next,sizeof(next));b->reachable=1;
     b->code[2*branch+1]=b->n;
     if(end==n){if(!irEmit(b,IR_NIL,0))R 0;goto finished;}
     start=end+1;
@@ -533,10 +531,35 @@ Z I irConditional(IRBuilder *b,K fw,V *w,I n,I depth){
   }
   R 0;
 finished:
-  irIntersect(joined,b->initialized);
+  if(b->reachable){irIntersect(joined,b->initialized);live=1;}
+  b->reachable=live;
   memcpy(b->initialized,joined,sizeof(joined));
   DO(ne,b->code[2*exits[i]+1]=b->n)
   R 1;
+}
+
+// if/while test a scalar integer; do evaluates its count once. A loop
+// may execute zero times, so body-only assignments cannot escape it.
+// The DO counter occupies one private operand-stack slot per active loop.
+Z I irControl(IRBuilder *b,K fw,V *w,I n,I depth,I kind,I allowReturn){
+  I split=0,test=b->n,branch;
+  UC next[IR_MAX];
+  if(depth>=IR_MAX || n>IR_MAX)R 0;
+  while(split<n && !bk(w[split]))split++;
+  if(!split || split>=n-1)R 0;
+  if(!irExpr(b,fw,w,split,depth+1,0))R 0;
+  memcpy(next,b->initialized,sizeof(next));
+  branch=b->n;
+  if(!irEmit(b,kind==7?IR_DO_ENTER:IR_JZ,0))R 0;
+  if(!irSequence(b,fw,w+split+1,n-split-1,depth+1,allowReturn))R 0;
+  if(b->reachable){
+    if(!irEmit(b,IR_POP,0))R 0;
+    if(kind==6 && !irEmit(b,IR_JUMP,test))R 0;
+    if(kind==7 && !irEmit(b,IR_DO_NEXT,branch+1))R 0;
+  }
+  b->code[2*branch+1]=b->n;
+  memcpy(b->initialized,next,sizeof(next));b->reachable=1;
+  R irEmit(b,IR_NIL,0);
 }
 
 Z I irSlot(IRBuilder *b,V word){
@@ -603,7 +626,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   b->noStore++;
   while(end>0){
     I start=end;while(start>0 && !bk(kW(args)[start-1]))start--;
-    if(start==end || !irExpr(b,args,kW(args)+start,end-start,depth+1))R 0;
+    if(start==end || !irExpr(b,args,kW(args)+start,end-start,depth+1,0))R 0;
     argc++;
     if(!start)break;
     end=start-1;if(!end)R 0;
@@ -615,7 +638,7 @@ Z I irBracket(IRBuilder *b,K fw,K x,I depth){
   R irEmit(b,IR_CALL,index*IR_MAX+argc);
 }
 
-Z I irOperand(IRBuilder *b,K fw,V word,I depth){
+Z I irOperand(IRBuilder *b,K fw,V word,I depth,I allowReturn,I guard){
   if((UI)word<=DT_SIZE)R 0;
   I slot=irSlot(b,word);
   if(slot>=0)R b->initialized[slot] && irEmit(b,IR_LOAD,slot);
@@ -631,16 +654,24 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth){
     }
     if(x && xt==7 && xn==0 && kV(x)[CONJ])R irBracket(b,fw,x,depth);
     // A parenthesized single expression uses a nested waiting word list.
-    if(x && xt==7 && (xn==0 || xn==4) && !kV(x)[CONJ]){
+    if(x && xt==7 && (xn==0 || (xn>=4 && xn<=7)) && !kV(x)[CONJ]){
       K c=kVC(x);I n=0;
       if(!c || c->t!=-4)R 0;
       while(n<c->n && kW(x)[n])n++;
       if(n==c->n)R 0;
-      if(xn==4)R irConditional(b,x,kW(x),n,depth+1);
+      if(xn>=4){
+        // ex2's single-word case discards the result on fer==2
+        // when followed by a statement separator (not the final word).
+        if(guard && !irEmit(b,IR_ERROR_ENTER,0))R 0;
+        I ok=xn==4?irConditional(b,x,kW(x),n,depth+1,allowReturn):
+                    irControl(b,x,kW(x),n,depth+1,xn,allowReturn);
+        if(!ok)R 0;
+        R !guard || !b->reachable || irEmit(b,IR_ERROR_EXIT,0);
+      }
       // Parenthesized assignment/list evaluation has additional legacy
       // return/error semantics. Leave it on the existing evaluator.
       b->noStore++;
-      I ok=irExpr(b,x,kW(x),n,depth+1);
+      I ok=irExpr(b,x,kW(x),n,depth+1,0);
       b->noStore--;
       R ok;
     }
@@ -654,9 +685,18 @@ Z I irOperand(IRBuilder *b,K fw,V word,I depth){
 
 // K evaluates expressions right to left, not with arithmetic precedence.
 // The right operand is pushed first, the left operand second.
-Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
+Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if(n<1 || n>IR_MAX || depth>=IR_MAX)R 0;
-  if(n==1)R irOperand(b,fw,*w,depth);
+  if(n==1)R irOperand(b,fw,*w,depth,allowReturn,bk(w[n]));
+  if(*w==offsetColon || ((UI)*w<DT_SIZE && (UI)*w>=DT_SPECIAL_VERB_OFFSET
+                         && DT[(UI)*w].arity==1 && !strcmp(DT[(UI)*w].text,":"))){
+    // Return is lowered only at a statement boundary, never within
+    // an assignment RHS, primitive operand or argument expression.
+    if(!allowReturn || b->noStore || !irExpr(b,fw,w+1,n-1,depth+1,0)
+       || !irEmit(b,IR_RETURN,0))R 0;
+    b->reachable=0;
+    R 1;
+  }
   if(n>=3 && w[1]==offsetColon){
     I slot=irSlot(b,*w);
     if(b->noStore)R 0;
@@ -665,7 +705,7 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
       if(global<0)R 0;
       slot=IR_MAX+global;b->globalStore=1;b->roles[global]|=1;
     }
-    if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1)
+    if(!irEmit(b,IR_BEGIN_STORE,0) || !irExpr(b,fw,w+2,n-2,depth+1,0)
        || !irEmit(b,IR_STORE,slot))R 0;
     if(slot<IR_MAX)b->initialized[slot]=1;
     R 1;
@@ -680,30 +720,77 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth){
     }else if(!b->initialized[slot])R 0;
     // The operation reads the slot after evaluating the RHS, just as
     // dot_ref does. Encode both the slot and the dispatch-table index.
-    R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1)
+    R irEmit(b,IR_BEGIN_STORE,0) && irExpr(b,fw,w+3,n-3,depth+1,0)
       && irEmit(b,IR_MODIFY,slot*DT_SIZE+op);
   }
   if(irVerb(*w,1))
-    R irExpr(b,fw,w+1,n-1,depth+1) && irEmit(b,(I)(UI)*w,0);
+    R irExpr(b,fw,w+1,n-1,depth+1,0) && irEmit(b,(I)(UI)*w,0);
   if(n>=3 && irVerb(w[1],2))
-    R irExpr(b,fw,w+2,n-2,depth+1) && irOperand(b,fw,*w,depth)
+    R irExpr(b,fw,w+2,n-2,depth+1,0) && irOperand(b,fw,*w,depth,0,0)
       && irEmit(b,(I)(UI)w[1],0);
   R 0;
 }
 
 // A function body is a left-to-right sequence of right-to-left
 // expressions. Discard each non-final result, including empty statements.
-Z I irSequence(IRBuilder *b,K fw,V *w,I n){
+Z I irSequence(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   I start=0,end;
-  if(n>IR_MAX)R 0;
+  if(n>IR_MAX || depth>=IR_MAX)R 0;
   for(;;){
     end=start;while(end<n && !bk(w[end]))end++;
     if(end==start){if(!irEmit(b,IR_NIL,0))R 0;}
-    else if(!irExpr(b,fw,w+start,end-start,0))R 0;
-    if(end==n)R 1;
+    else if(!irExpr(b,fw,w+start,end-start,depth,allowReturn))R 0;
+    if(!b->reachable || end==n)R 1;
     if(!irEmit(b,IR_POP,0))R 0;
     start=end+1;
   }
+}
+
+// Verify operand, assignment and error-scope depth at every reachable
+// instruction, including back edges. A return may leave active do
+// counters behind; the executor releases every remaining operand.
+typedef struct {I sp,stores,scopes;} IRState;
+Z I irReach(I target,IRState state,I n,IRState *states,I *queue,I *end){
+  if(target<0 || target>n || state.sp<0 || state.sp>IR_MAX
+     || state.stores<0 || state.stores>IR_MAX || state.scopes<0 || state.scopes>IR_MAX)R 0;
+  IRState *old=states+target;
+  if(old->sp>=0)R old->sp==state.sp && old->stores==state.stores && old->scopes==state.scopes;
+  *old=state;queue[(*end)++]=target;
+  R 1;
+}
+Z I irVerify(IRBuilder *b){
+  IRState states[IR_MAX+1],initial={0,0,0};
+  I queue[IR_MAX+1],end=0;
+  DO(IR_MAX+1,states[i].sp=-1)
+  if(!irReach(0,initial,b->n,states,queue,&end))R 0;
+  for(I i=0;i<end;i++){
+    I pc=queue[i],need=0,delta=0;
+    IRState state=states[pc];
+    if(pc==b->n){if(state.sp!=1 || state.stores || state.scopes)R 0;continue;}
+    I op=b->code[2*pc],arg=b->code[2*pc+1];
+    SW(op){
+      CSR(IR_LOAD,) CSR(IR_GLOBAL,) CSR(IR_CONST,) CS(IR_NIL,delta=1)
+      CS(IR_BEGIN_STORE,state.stores++)
+      CS(IR_ERROR_ENTER,state.scopes++)
+      CS(IR_ERROR_EXIT,state.scopes--)
+      CSR(IR_STORE,) CS(IR_MODIFY,need=1;state.stores--)
+      CS(IR_POP,need=1;delta=-1)
+      CS(IR_CALL,need=arg%IR_MAX;delta=1-need)
+      CS(IR_RETURN,if(state.sp<1 || state.stores)R 0;continue;)
+      CS(IR_JUMP,if(!irReach(arg,state,b->n,states,queue,&end))R 0;continue;)
+      CSR(IR_JZ,) CSR(IR_DO_ENTER,) CS(IR_DO_NEXT,
+        if(state.sp<1)R 0;
+        IRState branch=state;branch.sp-=op!=IR_DO_NEXT;
+        if(!irReach(arg,branch,b->n,states,queue,&end))R 0;
+        delta=op==IR_DO_ENTER?0:-1;)
+      CD: if(op<=0 || op>=DT_SIZE)R 0;
+        need=DT[op].arity;if(need!=1 && need!=2)R 0;delta=1-need;
+    }
+    if(state.sp<need)R 0;
+    state.sp+=delta;
+    if(!irReach(pc+1,state,b->n,states,queue,&end))R 0;
+  }
+  R 1;
 }
 
 Z I irFrame(K f,K tree){
@@ -723,11 +810,11 @@ Z K irCompile(K f,K fw,K tree){
   for(S u=kC(src);*u;u++)if(*u=='_' && (u[1]!='f' || isalnum((UC)u[2]) || u[2]=='_'))R _n();
   I n=0;while(n<c->n && kW(fw)[n])n++;
   if(n==c->n)R _n();
-  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=0;b.tree=tree;b.context=kV(f)[CONTeXT];
+  IRBuilder b; b.n=b.nc=b.ng=b.noStore=b.globalStore=b.hasCalls=0;b.reachable=1;b.tree=tree;b.context=kV(f)[CONTeXT];
   memset(b.initialized,0,sizeof(b.initialized));
   K params=kV(f)[PARAMS];b.arity=params->n;
   memset(b.initialized,1,params->n);
-  if(!irSequence(&b,fw,kW(fw),n))R _n();
+  if(!irSequence(&b,fw,kW(fw),n,0,1) || !irVerify(&b))R _n();
   // A store may replace a namespace that owns a different global slot.
   // Until general path amendments are supported, only use direct names
   // (all in this function's context) in a program containing global stores.
@@ -847,7 +934,7 @@ Z K irSelf(K ir,K f,K args){
 
 Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
   K z=0,a,b;
-  I sp=0,assigning=0;K ops=kK(ir)[0],constants=kK(ir)[1];
+  I sp=0,assigning=0,errorScopes=0,outerStores=0;K ops=kK(ir)[0],constants=kK(ir)[1];
   for(I pc=0;pc<ops->n;pc+=2){
     I op=kI(ops)[pc],arg=kI(ops)[pc+1];
     if(interrupted){interrupted=0;BE;goto cleanup;}
@@ -874,6 +961,8 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_NIL){stack[sp++]=_n();continue;}
     if(op==IR_POP){cd(stack[--sp]);continue;}
     if(op==IR_BEGIN_STORE){assigning++;continue;}
+    if(op==IR_ERROR_ENTER){if(!errorScopes++)outerStores=assigning;continue;}
+    if(op==IR_ERROR_EXIT){errorScopes--;continue;}
     if(op==IR_STORE){
       K *slot=arg<IR_MAX?frame[arg]:irRunGlobal(ir,f,globals,arg-IR_MAX);
       if(!slot || !*slot){VLE;goto cleanup;}
@@ -911,11 +1000,20 @@ Z K irRun(K ir,K f,K **frame,K **globals,K *stack){
       continue;
     }
     if(op==IR_JUMP){pc=2*arg-2;continue;}
-    if(op==IR_JZ){
+    if(op==IR_RETURN){z=stack[--sp];goto cleanup;}
+    if(op==IR_DO_NEXT){
+      if(--*kI(stack[sp-1])>0)pc=2*arg-2;
+      else cd(stack[--sp]);
+      continue;
+    }
+    if(op==IR_JZ || op==IR_DO_ENTER){
       a=delist(stack[--sp]);
       if(ABS(a->t)!=1 || a->n!=1){cd(a);TE;goto cleanup;}
       I yes=*kI(a);cd(a);
-      if(!yes)pc=2*arg-2;
+      if(op==IR_DO_ENTER){
+        if(yes<=0)pc=2*arg-2;
+        else {a=newK(1,1);if(!a)goto cleanup;*kI(a)=yes;stack[sp++]=a;}
+      }else if(!yes)pc=2*arg-2;
       continue;
     }
     a=stack[--sp];
@@ -933,6 +1031,7 @@ cleanup:
   while(sp)cd(stack[--sp]);
   // The legacy assignment evaluator returns nil (with fer still set)
   // when its RHS fails; an ordinary expression returns NULL instead.
+  if(fer==2 && errorScopes && !outerStores){cd(z);R 0;}
   if(assigning && fer>0){cd(z);R _n();}
   R z;
 }

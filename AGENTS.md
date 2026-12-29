@@ -121,7 +121,8 @@
   projections, single parenthesized expressions, lazy conditionals, local
   assignment/augmented assignment, statement sequencing, and late-bound
   global numeric reads plus direct-context global stores/augmented stores,
-  named bracket calls and full-arity _f recursion.
+  named bracket calls, full-arity _f recursion, if/while/do control
+  statements and statement-boundary early return.
   The instruction stream uses pairs of K integers; the first is a native
   dispatch-table index or an IR opcode, the second is a slot/index/target.
   Keep the existing 128-instruction, slot and compiler-depth limits.
@@ -161,9 +162,27 @@
   limit. Unsupported callee bodies may execute via the interpreter;
   do not replay the caller. Local/computed targets, explicit projection
   holes and juxtaposition syntax are still fallback cases.
-- Next: loops and early return (backward branches, checked stack heights,
-  definite assignment at zero-trip and join paths, cleanup on return);
-  vector indexing and indexed amendment (reuse native index/amend and
+- Control statements use backward JUMP (while) or DO_ENTER/DO_NEXT
+  (do), with a private owning integer counter on the operand stack for
+  each active counted loop. Evaluate the count once; negative/zero counts
+  skip the body. Preserve the native scalar-integer condition check.
+  Every normal control-statement completion pushes nil. Only assignments
+  definitely made during the test/count survive the zero-trip join.
+- RETURN exits only the current activation, without setting the legacy
+  global fer return flag. Unwind all remaining stack references, including
+  nested loop counters; self callers must be able to continue. Only
+  lower returns at statement boundaries or standalone conditional/control
+  arms, never in primitive operands, tests, parenthesized expressions or
+  bracket arguments. Definite-assignment joins exclude returning paths.
+- irVerify checks operand height, pending assignment depth and error-scope
+  depth at each reachable instruction and merge (including backedges).
+  A normal exit owns exactly one result, while RETURN may discard active
+  loop counters. Respect the legacy single-word control error rule:
+  a following semicolon changes how fer==2 results escape the evaluator.
+  Error scopes preserve this behavior without replay; cancellation remains
+  checked on each instruction. Keep missing/truncated control bodies and
+  other unsupported constructs on the word path.
+- Next: vector indexing and indexed amendment (reuse native index/amend and
   preserve COW); adverbs (reuse native iteration and valence semantics);
   nested functions/closures (explicit lifetime/environment ownership,
   no captured frame pointers in shared code).

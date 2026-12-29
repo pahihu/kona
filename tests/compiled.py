@@ -128,6 +128,52 @@ def test():
         "f:{:[x<1;0;1+_f[x-1]]};f 500",
         "f:{:[x<1;0;1+_f[x-1]]};f 501",
         "f:{:[x<1;0;1+_f[x-1]]};f 1000",
+        "f:{a:0;do[x;a+:1];a};(f 0;f -3;f 5)",
+        "f:{a:0;while[a<x;a+:1];a};(f 0;f -3;f 5)",
+        "f:{a:0;if[x;a:7];a};(f 0;f -3;f 5)",
+        "f:{a:0;do[x;do[3;a+:1]];a};(f 0;f 5)",
+        "f:{a:0;do[x;a+:1;x:0];a};(f 0;f 5)",
+        "f:{a:0;do[x;while[a<3;a+:1]];a};(f 0;f 5)",
+        "f:{a:0;do[x;do[3;a+:1;if[a=4;:a]]];a+9};(f 0;f 1;f 5)",
+        "f:{a:0;while[1;if[a=x;:a];a+:1];0};(f 0;f 5)",
+        "f:{:[x>0;:7;a:9];a};(f 1;f -1)",
+        "f:{:[x>0;:7;:9];100};(f 1;f -1)",
+        "f:{if[x<1;:1];x*_f[x-1]};(f 5;f 6)",
+        "g:{if[x<1;:5];x+1};f:{g[x]+3};(f 0;f 4)",
+        "f:{if[x;a:9];a};(f 1;f 0)",
+        "f:{do[x;a:9];a};(f 1;f 0)",
+        "f:{a:0;while[(a+:1)<x;0];a};(f 3;f 5)",
+        "f:{do[x;0]};(f 0;f 1;f -2)",
+        "f:{if[x;1;];};(f 0;f 1)",
+        "f:{do[x;0];9};(f ,2;@[f;2 3;:];@[f;1.5;:])",
+        "f:{a:0;while[x;a+:1;x:0];a};(f ,2;@[f;2 3;:];@[f;1.5;:])",
+        "g:0;f:{do[x;g+:1];g};f 3;f 2;g",
+        "g:0;f:{do[x;g+:1;1 2+1 2 3];g};@[f;3;:];g",
+        "g:0;f:{do[x;g+:1;g+:1 2;g+:1 2 3];g};@[f;3;:];g",
+        "f:{a:0;do[x;a+:1;if[a=2;:a]];9};(f 0;f 5)",
+        "f:{a:x;do[2;a+:1 2 3];a};@[f;1 2;:]",
+        "f:{a:do[x;1];a};f 2",
+        "f:{a:0;do[x;:a];a};(f 0;f 1)",
+        "f:{a:0;do[x;:[a=0;:7;:8]];a};(f 0;f 1)",
+        "f:{a:0;do[x;a:1 2+1 2 3];a};@[f;1;:]",
+        "f:{do[x;:1];2};(f 0;f 3)",
+        "f:{do[x;a:9];:9};(f 0;f 2)",
+        "f:{do[a:x;0];a};(f 0;f -2;f 3)",
+        "f:{a:0;if[a:x;a+:2];a};(f 0;f 2)",
+        "f:{while[x;a:9;x:0];a};(f 1;f 0)",
+        "f:{a:x;do[2;a+:1 2 3]};@[f;1 2;:]",
+        "f:{a:x;if[1;a+:1 2 3];a};@[f;1 2;:]",
+        "f:{a:x;:[1;a+:1 2 3;0];a};@[f;1 2;:]",
+        "f:{a:x;do[2;if[1;a+:1 2 3];0]};@[f;1 2;:]",
+        "f:{a:x;do[2;if[1;a:1 2+1 2 3];0]};@[f;1 2;:]",
+        "f:{a:x;b:do[2;if[1;a+:1 2 3];0];a};@[f;1 2;:]",
+        "f:{a:x;:a+:1};f 2",
+        "f:{a:x;:a+:1 2 3};@[f;1 2;:]",
+        "f:{:x+1 2 3};@[f;1 2;:]",
+        "f:{a:0;do[x;;a+:1;];a};f 3",
+        "f:{a:0;do[x;:[x;:a;0];a+:1];a};f 5",
+
+
 
 
     ]
@@ -149,6 +195,10 @@ def test():
         # only scalar conditions, with different argument values per call.
         body = "a:x+" + str(rng.randrange(1,8)) + ";b:a*y;:[x>0;c:a+b;c:a-b];c"
         expressions.append("f:{[x;y]" + body + "};(f[2;3];f[-5;7];f[3;4])")
+    for _ in range(20):
+        count, stop = rng.randrange(1, 7), rng.randrange(1, 20)
+        body = f"a:0;do[x;i:0;while[i<{count};i+:1;a+:1;if[a={stop};:a]]];a"
+        expressions.append("f:{" + body + "};(f -1;f 0;f 2;f 7)")
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")
@@ -166,6 +216,8 @@ def bench():
         ("Global modify", "g:0;f:{g+:x;g};+/f'!100000"),
         ("Named call", "g:{x+1};g 1;f:{g[x]*2};+/f'!100000"),
         ("Self recursion", "f:{:[x<2;1;x*_f[x-1]]};+/f'100#10"),
+        ("Counted loop", "f:{a:0;do[x;a+:1];a};+/f'1000#20"),
+        ("While loop", "f:{a:0;while[a<x;a+:1];a};+/f'1000#20"),
         ("Conditional locals", "f:{:[x<50000;a:x+1;a:x-1];a};+/f'!100000"),
     ]
     print("case,interpreted_s,compiled_s,speedup,result")

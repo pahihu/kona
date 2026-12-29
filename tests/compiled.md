@@ -17,7 +17,7 @@ DYAD -      / x-(y*z)
 
 Instructions are pairs of K integers. Positive opcodes are native dispatch
 table indices; negative opcodes load frame slots/constants, push nil,
-perform forward branches, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names, with an integer vector of
+perform branches, manage counted loops, return, assign or discard a statement result. The constant pool owns its K values; a separate symbol vector contains global names, with an integer vector of
 role flags (data/call target) and a final call-kind flag. Each
 function clone and projection may retain the same bytecode; no program
 references a particular activation's dictionary entries.
@@ -93,8 +93,33 @@ compiled caller. Calls with explicit projection holes, juxtaposition
 still on the word path, as are bracket indexing on non-function
 globals and complex closure-dependent cases.
 
+Control statements `if[test;body]`, `while[test;body]` and
+`do[count;body]` compile to branches, including nested loops and
+semicolon-separated bodies. For example, `{a:0;do[x;a+:1];a}`
+evaluates the count once and increments `a` that many times. A
+nonpositive count performs zero iterations. A while loop branches
+back to reevaluate its test, and if executes its body at most once.
+The test/count has the same singleton-integer requirement as the
+legacy evaluator. Normal completion of these statements returns nil.
+
+An explicit `:value` at a statement boundary, including in a
+standalone conditional arm or loop body, leaves the current activation
+immediately. A return in an inner recursive call does not leave its
+caller. Compiler joins intersect only paths that continue; a local
+created only in a loop body is not considered initialized after the
+loop, since it may run zero times. A worklist verifier checks operand
+stack heights and assignment/error-scope depths at joins and backward
+branches. Counted-loop counters are private owned integer values,
+released on normal exit, early return, or error. Execution also
+preserves the interpreter's different error-result behavior for a
+single-word control expression followed by a semicolon.
+
+Returns embedded in operands, assignment RHS, control tests, bracket
+arguments or parenthesized expressions and control constructs without
+a body remain on the legacy path.
+
 Unsupported bodies (including other system names, bracket indexing,
-adverbs, loops, early return and nested functions)
+adverbs and nested functions)
 retain the existing evaluator. Non-numeric arguments and incompatible
 environments also fall back before execution begins. The compiler limits
 a program to 128 instructions, frame slots and compiler recursion levels;
