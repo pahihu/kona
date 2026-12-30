@@ -33,6 +33,7 @@ I parallelTasks=0;
 #ifdef DEBUG
 I parallelJobs=0,parallelWorkerStarts=0,parallelTemplateBuilds=0,parallelTemplateHits=0;
 I parallelWorkerPrepared=0,parallelWorkerEvaluated=0;
+I parallelLazyDeferred=0,parallelLazyMaterialized=0;
 I parallelSnapshotFailWorker=-1,parallelSnapshotFailAt=0;
 #endif
 Z KONA_TLS I parallelDepth=0;
@@ -730,7 +731,9 @@ Z K *irPath(K *p,S name,K *ancestor,I *seen,K *owner){
 Z K *irGlobalPath(S context,S name,K *ancestor,I *seen,K *owner){
   K *p=&KTREE;
   if(*name!='.' && *name)p=irPath(p,context,ancestor,seen,owner);
-  R p?irPath(p,name,ancestor,seen,owner):0;
+  p=p?irPath(p,name,ancestor,seen,owner):0;
+  if(p && workerContext && workerContext->lazy)parallelBindingExpose(*p);
+  R p;
 }
 Z K *irGlobalSlot(S context,S name){R irGlobalPath(context,name,0,0,0);}
 
@@ -2727,7 +2730,7 @@ typedef struct {
   struct BindingChunk *binding;
   I prepare;
 #ifdef DEBUG
-  I prepared,evaluated;
+  I prepared,evaluated,lazyDeferred,lazyMaterialized;
 #endif
 #ifndef WIN32
   FILE *file;
@@ -2933,7 +2936,7 @@ Z K snapshotMappedCopy(SnapshotMap *pub,K x){
 }
 
 typedef struct { I node;K value; } BindingRef; // node >= 0: private, else shared
-typedef struct { I t,n,kind;size_t first,count;K source;size_t raw;V context,depth; } BindingNode;
+typedef struct { I t,n,kind;size_t first,count;K source;size_t raw;V context,depth;I lazyEnd,lazyTarget; } BindingNode;
 enum { BIND_NORMAL, BIND_WORDS, BIND_FOREIGN };
 enum { BROOT_TREE, BROOT_GSET, BROOT_IDX, BROOT_ARGS, BROOT_WHO,
        BROOT_PORT, BROOT_CLIENT, BROOT_PARENT, BROOT_GRANDPARENT,
@@ -2952,6 +2955,7 @@ enum { BWORD_PENDING=-1, BWORD_TREE=-2, BWORD_ANCHOR=-3 };
 // dest==-1 is the outer adverb word array; otherwise a private code node.
 // Raw dispatch indices and &NIL are copied directly, never relocated.
 typedef struct { I dest,offset,target,index;V source; } BindingFix;
+typedef struct { K entry;I first,end; } BindingLazySlot;
 typedef struct BindingChunk {
   BindingGraph graph;
   BindingRef *input,*anchors;
@@ -2959,6 +2963,12 @@ typedef struct BindingChunk {
   BindingFix *fix;size_t fixes,fixCap;
   K *copies;size_t copyCap;
   ParallelSnapshot snapshot;
+  BindingLazySlot *lazy;size_t lazyCap,lazyCount,lazyPending;
+  K *lazyDirectorySlot;
+  I lazyFailed, lazyFailAt;
+#ifdef DEBUG
+  I lazyMade,lazyDeferred;
+#endif
 } BindingChunk;
 typedef struct {
   BindingGraph graph;
@@ -2968,6 +2978,8 @@ typedef struct {
   BindingFix *fix;size_t fixes,fixCap;
   K inputVector;V *outer,*outerWords;size_t outerCap;I words;
   V treeSlot;
+  I *incoming,*lazyEntries;size_t incomingCap,lazyEntryCap;
+  I lazyDirectoryEntry;size_t lazyCount;
   uI version;
 } BindingTemplate;
 Z BindingTemplate bindingTemplate;
@@ -2991,11 +3003,11 @@ Z I bindingNode(BindingGraph *g,K x,I kind,size_t count){
      !BIND_RESERVE(g->edge,g->edgeCap,first+count)){
     g->map->failed=1;R -1;
   }
-  BindingNode node={xt,xn,kind,first,count,x,0,0,0};
+  BindingNode node={xt,xn,kind,first,count,x,0,0,0,0,0};
   if(g->changed || i>=g->oldNodes || g->node[i].t!=xt || g->node[i].n!=xn ||
      g->node[i].kind!=kind || g->node[i].first!=first || g->node[i].count!=count){
     g->changed=1;g->node[i]=node;
-  }else g->node[i].source=x;
+  }else {g->node[i].source=x;g->node[i].lazyEnd=g->node[i].lazyTarget=0;}
   g->nodes++;g->edges+=count;
   R (I)(g->base+i);
 }
@@ -3171,6 +3183,73 @@ fail:
   snapshotMapClear(&b->overlay);R 0;
 }
 
+// Defer only exclusive, contiguous private brace graphs in .k. Count
+// *all* references (including worker-specific inputs and borrowed words)
+// before selecting candidates. A second owner or outside relocation pins
+// the entire subtree. Namespace entry objects themselves remain eager:
+// their original order, attributes and slot addresses never change.
+Z void bindingIncoming(BindingTemplate *b,BindingRef r){
+  if(r.node>=0 && (size_t)r.node<b->graph.nodes)b->incoming[r.node]++;
+}
+Z I bindingPinnedFix(BindingTemplate *b,BindingFix f){
+  if(f.target==BWORD_TREE)R 1;
+  if(f.target>=0)bindingIncoming(b,(BindingRef){f.target,0});
+  R 0;
+}
+Z I bindingExclusive(BindingTemplate *b,I node,I depth){
+  if(depth>128 || node<0 || (size_t)node>=b->graph.nodes ||
+     b->incoming[node]!=1)R -1;
+  BindingNode *a=b->graph.node+node;
+  if(a->kind!=BIND_NORMAL)R -1;
+  I next=node+1;
+  for(size_t j=0;j<a->count;j++){
+    BindingRef r=b->graph.edge[a->first+j];
+    if(r.node<0)continue;
+    if(r.node!=next || (next=bindingExclusive(b,next,depth+1))<0)R -1;
+  }
+  R next;
+}
+Z I bindingEntry(BindingTemplate *b,I i){
+  if(i<0 || (size_t)i>=b->graph.nodes || b->incoming[i]!=1)R 0;
+  BindingNode *a=b->graph.node+i;
+  R a->t==0 && a->n==3 && a->count==3;
+}
+Z void bindingPlanLazy(BindingTemplate *b,I workers){
+  BindingGraph *g=&b->graph;V storage;
+  b->lazyCount=0;
+  I root=b->root[BROOT_TREE].node;
+  if(root<0 || g->nodes<128 || g->node[root].t!=5 ||
+     !BIND_RESERVE(b->incoming,b->incomingCap,g->nodes) ||
+     !BIND_RESERVE(b->lazyEntries,b->lazyEntryCap,g->nodes))R;
+  memset(b->incoming,0,g->nodes*sizeof(I));
+  DO(BROOT_COUNT,bindingIncoming(b,b->root[i]))
+  DO(g->edges,bindingIncoming(b,g->edge[i]))
+  DO(b->fixes,if(bindingPinnedFix(b,b->fix[i]))R;)
+  DO(workers,BindingChunk *c=b->chunks+i;
+    DO2(c->graph.edges,bindingIncoming(b,c->graph.edge[j]))
+    DO2(c->inputs,bindingIncoming(b,c->input[j]))
+    DO2(c->anchorCount,bindingIncoming(b,c->anchors[j]))
+    DO2(c->fixes,if(bindingPinnedFix(b,c->fix[j]))R;))
+  if(b->incoming[root]!=1)R;
+  BindingNode *r=g->node+root;I dir=-1,dirEntry=-1;
+  DO(r->count,I entry=g->edge[r->first+i].node;
+    if(!bindingEntry(b,entry))continue;
+    BindingNode *e=g->node+entry;
+    // The entry name is always a scalar symbol, either shared or private.
+    if(!e->source || (!kK(e->source)[0] || kK(e->source)[0]->t!=4 || *kS(kK(e->source)[0])!=sp("k")))continue;
+    dir=g->edge[e->first+1].node;dirEntry=entry;break;)
+  if(dir<0 || b->incoming[dir]!=1 || g->node[dir].t!=5)R;
+  b->lazyDirectoryEntry=dirEntry;
+  BindingNode *d=g->node+dir;
+  DO(d->count,I entry=g->edge[d->first+i].node;
+    if(!bindingEntry(b,entry))continue;
+    BindingNode *e=g->node+entry;I value=g->edge[e->first+1].node;
+    if(value<0 || g->node[value].t!=7 || g->node[value].n!=3)continue;
+    I end=bindingExclusive(b,value,0);
+    if(end<0)continue;
+    e->lazyTarget=value+1;g->node[value].lazyEnd=end;
+    b->lazyEntries[b->lazyCount++]=entry;)
+}
 // Seal all parent-dependent metadata before dispatch. Workers never
 // dereference a parent private object/slot, including raw code: copy only
 // immutable payload bytes and leave borrowed word positions for relocation.
@@ -3212,8 +3291,9 @@ Z I bindingSeal(BindingTemplate *b,I workers){
 Z K bindingValue(K *copies,BindingRef ref){
   R ci(ref.node<0?ref.value:copies[ref.node]);
 }
-Z I bindingShells(BindingGraph *g,K *copies,I failAt){
-  for(size_t i=0;i<g->nodes;i++){
+Z I bindingShellRange(BindingGraph *g,K *copies,I failAt,size_t first,size_t end,I lazy){
+  for(size_t i=first;i<end;i++){
+    if(g->node[i].lazyEnd && !lazy){i=g->node[i].lazyEnd-1;continue;}
     if(failAt>=0 && (size_t)failAt==g->base+i)R 0;
     BindingNode *a=g->node+i;K z=newK(a->t,a->t==7?TYPE_SEVEN_SIZE:a->n);
     if(!z)R 0;
@@ -3221,21 +3301,32 @@ Z I bindingShells(BindingGraph *g,K *copies,I failAt){
   }
   R 1;
 }
+Z I bindingShells(BindingGraph *g,K *copies,I failAt){
+  R bindingShellRange(g,copies,failAt,0,g->nodes,0);
+}
 // The common recipe is wired identically in every worker. Reserve its
 // shared edge references in bulk while the parent is still exclusive;
 // workers transfer those references into their own slots without atomic
 // increments. A worker failing before wiring returns its whole share.
 Z void bindingReturnShares(BindingGraph *g,size_t edges,I workers){
-  for(size_t i=0;i<edges;i++){
-    BindingRef r=g->edge[i];
-    if(r.node<0 && r.value)DO(workers,K x=r.value;cd(x);)
+  for(size_t i=0;i<g->nodes;i++){
+    BindingNode *a=g->node+i;
+    if(a->first>=edges)break;
+    if(a->lazyEnd){i=a->lazyEnd-1;continue;}
+    for(size_t j=a->first;j<a->first+a->count && j<edges;j++){
+      BindingRef r=g->edge[j];
+      if(r.node<0 && r.value)DO(workers,K x=r.value;cd(x);)
+    }
   }
 }
 Z I bindingReserveShares(BindingGraph *g,I workers){
-  for(size_t i=0;i<g->edges;i++){
-    BindingRef r=g->edge[i];
-    if(r.node<0 && !shareKRetain(r.value,workers)){
-      bindingReturnShares(g,i,workers);R 0;
+  for(size_t i=0;i<g->nodes;i++){
+    BindingNode *a=g->node+i;if(a->lazyEnd){i=a->lazyEnd-1;continue;}
+    for(size_t j=a->first;j<a->first+a->count;j++){
+      BindingRef r=g->edge[j];
+      if(r.node<0 && !shareKRetain(r.value,workers)){
+        bindingReturnShares(g,j,workers);R 0;
+      }
     }
   }
   R 1;
@@ -3243,8 +3334,9 @@ Z I bindingReserveShares(BindingGraph *g,I workers){
 Z K bindingEdgeValue(K *copies,BindingRef ref,I reserved){
   R reserved && ref.node<0?ref.value:bindingValue(copies,ref);
 }
-Z void bindingWire(BindingGraph *g,K *copies,I reserved,I sealed){
-  for(size_t i=0;i<g->nodes;i++){
+Z void bindingWireRange(BindingGraph *g,K *copies,I reserved,I sealed,size_t first,size_t end,I lazy){
+  for(size_t i=first;i<end;i++){
+    if(g->node[i].lazyEnd && !lazy){i=g->node[i].lazyEnd-1;continue;}
     BindingNode *a=g->node+i;K z=copies[g->base+i];
     if(a->t==7){
       kV(z)[CONTeXT]=sealed?a->context:kV(a->source)[CONTeXT];
@@ -3254,6 +3346,49 @@ Z void bindingWire(BindingGraph *g,K *copies,I reserved,I sealed){
       DO(a->n,kK(z)[i]=bindingEdgeValue(copies,g->edge[a->first+i],reserved))
     }else if(a->n)memcpy(kV(z),sealed?(V)(g->raw+a->raw):(V)kV(a->source),a->n*bp(a->t)); // payload only
   }
+}
+Z void bindingWire(BindingGraph *g,K *copies,I reserved,I sealed){
+  bindingWireRange(g,copies,reserved,sealed,0,g->nodes,0);
+}
+// Missing local parameter values also use NULL; only a registered
+// slot may be filled. Reuse an open-addressed index within the batch.
+Z BindingLazySlot *bindingLazyFind(BindingChunk *c,K entry){
+  size_t i=snapshotHash(entry,c->lazyCap-1);
+  while(c->lazy[i].entry && c->lazy[i].entry!=entry)i=(i+1)&(c->lazyCap-1);
+  R c->lazy+i;
+}
+Z void bindingMaterialize(BindingChunk *c,BindingLazySlot *slot){
+  if(slot->first<0)R;
+  BindingGraph *g=&bindingTemplate.graph;
+  I first=slot->first,end=slot->end;K *copies=c->copies;
+  I failAt=c->lazyFailAt==-4?MIN(first+1,end-1):-1;
+  I ok=!c->lazyFailed && bindingShellRange(g,copies,failAt,first,end,1);
+  if(ok){
+    bindingWireRange(g,copies,0,1,first,end,1);
+    kK(slot->entry)[1]=ci(copies[first]);
+#ifdef DEBUG
+    c->lazyMade++;
+#endif
+  }else{
+    // Do not publish a half-wired graph or leave a NULL binding for a
+    // legacy reader. The job fails even if K code traps the diagnostic.
+    kK(slot->entry)[1]=_n();c->lazyFailed=1;
+    kerr("parallel snapshot");
+  }
+  for(I i=first;i<end;i++){cd(copies[i]);copies[i]=0;}
+  slot->first=-1;
+  if(!--c->lazyPending)c->snapshot.context.lazy=0;
+}
+void parallelBindingValue(K entry){
+  BindingChunk *c=workerContext->lazy;
+  if(!c)R;
+  BindingLazySlot *slot=bindingLazyFind(c,entry);
+  if(slot->entry)bindingMaterialize(c,slot);
+}
+void parallelBindingExpose(K value){
+  BindingChunk *c=workerContext->lazy;
+  if(!c || (value!=c->snapshot.context.tree && value!=*c->lazyDirectorySlot))R;
+  DO(c->lazyCap,if(c->lazy[i].entry)bindingMaterialize(c,c->lazy+i))
 }
 Z void bindingPatch(BindingChunk *c,BindingFix f){
   ParallelSnapshot *s=&c->snapshot;
@@ -3325,11 +3460,25 @@ Z I bindingInstantiate(BindingTemplate *b,BindingChunk *c,I begin,I end,I failAt
   s->wordCount=b->words;memcpy(s->words,sealed?b->outerWords:b->outer,b->words*sizeof(V));
   for(size_t i=0;i<b->fixes;i++)if(b->fix[i].target!=BWORD_PENDING)bindingPatch(c,b->fix[i]);
   for(size_t i=0;i<c->fixes;i++)bindingPatch(c,c->fix[i]);
+  if(sealed && b->lazyCount){
+    if(b->lazyCount>SIZE_MAX/2 || !BIND_RESERVE(c->lazy,c->lazyCap,2*b->lazyCount))goto done;
+    memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
+    c->lazyCount=c->lazyPending=0;c->lazyFailed=0;c->lazyFailAt=failAt;
+    c->lazyDirectorySlot=kK(copies[b->lazyDirectoryEntry])+1;
+    DO(b->lazyCount,I entry=b->lazyEntries[i];I first=b->graph.node[entry].lazyTarget-1;
+      BindingLazySlot *slot=bindingLazyFind(c,copies[entry]);
+      *slot=((BindingLazySlot){copies[entry],first,b->graph.node[first].lazyEnd});
+      c->lazyCount++;)
+    c->lazyPending=c->lazyCount;s->context.lazy=c;
+#ifdef DEBUG
+    c->lazyMade=0;c->lazyDeferred=c->lazyCount;
+#endif
+  }
   ok=1;
 done:
   // All shells are pinned by the temporary array until references and
   // relocations are installed. Even partial allocation is unwound here.
-  DO(count,cd(copies[i]);copies[i]=0;)
+  DO(count,if(copies[i]){cd(copies[i]);copies[i]=0;})
   if(reserved)bindingReturnShares(&b->graph,b->graph.edges,1);
   R ok;
 }
@@ -3347,7 +3496,7 @@ Z void bindingFinish(BindingTemplate *b,I keepSnapshots){
   DO(BROOT_COUNT,b->root[i].value=0;)
   if(b->fixes)memset(b->fix,0,b->fixes*sizeof(*b->fix));
   if(b->outerWords && b->words<=b->outerCap)memset(b->outerWords,0,b->words*sizeof(V));
-  b->fixes=0;b->outer=0;b->inputVector=0;b->treeSlot=0;b->words=0;
+  b->lazyCount=0;b->fixes=0;b->outer=0;b->inputVector=0;b->treeSlot=0;b->words=0;
   for(size_t i=0;i<b->chunkSlots;i++){
     BindingChunk *c=b->chunks+i;
     bindingGraphClear(&c->graph);
@@ -3355,6 +3504,8 @@ Z void bindingFinish(BindingTemplate *b,I keepSnapshots){
     if(c->anchorCount)memset(c->anchors,0,c->anchorCount*sizeof(*c->anchors));
     if(c->fixes)memset(c->fix,0,c->fixes*sizeof(*c->fix));
     c->inputs=c->anchorCount=c->fixes=0;
+    if(c->lazyCount)memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
+    c->lazyCount=c->lazyPending=0;c->lazyDirectorySlot=0;c->lazyFailed=0;
     // Completed jobs already cleared their owning references. This also
     // resets scalar context metadata for unlaunched/preparation failures.
     if(!keepSnapshots)snapshotReset(&c->snapshot);
@@ -3366,7 +3517,7 @@ Z void snapshotStorageTrim(I n){
   for(size_t i=n;i<b->chunkSlots;i++){
     BindingChunk *c=b->chunks+i;
     bindingGraphFree(&c->graph);free(c->input);free(c->anchors);free(c->fix);
-    free(c->copies);free(c->snapshot.words);memset(c,0,sizeof(*c));
+    free(c->copies);free(c->lazy);free(c->snapshot.words);memset(c,0,sizeof(*c));
   }
   if((size_t)n<b->chunkSlots)b->chunkSlots=n;
 }
@@ -3374,7 +3525,7 @@ Z void snapshotStorageFree(void){
   BindingTemplate *b=&bindingTemplate;
   snapshotStorageTrim(0);free(b->chunks);
   snapshotMapFree(&b->map);snapshotMapFree(&b->overlay);snapshotMapFree(&b->published);
-  bindingGraphFree(&b->graph);free(b->fix);free(b->outerWords);memset(b,0,sizeof(*b));
+  bindingGraphFree(&b->graph);free(b->fix);free(b->outerWords);free(b->incoming);free(b->lazyEntries);memset(b,0,sizeof(*b));
 }
 
 // A result crossing back into the parent must not retain a borrowed slot
@@ -3388,6 +3539,9 @@ Z void *parallelGeneralThread(void *arg){
   ParallelJob *j=arg;BindingChunk *c=j->binding;ParallelSnapshot *s=&c->snapshot;
   parallelPoolEnter();workerContext=&s->context;parallelDepth=1;
   I ready=1;
+#ifdef DEBUG
+  c->lazyMade=c->lazyDeferred=0;
+#endif
   if(j->prepare){
     I failAt=-1;
 #ifdef DEBUG
@@ -3411,6 +3565,7 @@ Z void *parallelGeneralThread(void *arg){
     encp=s->enclosingParam;fsf=s->subfunction;prj=s->projection;prj2=s->projection2;fom=s->overMonad;
     K a=kK(s->input)[i-j->start];
     K z=dv_ex(0,s->words+s->wordCount-2,a);
+    if(c->lazyFailed){cd(z);kerr("parallel snapshot");break;}
     if(!z || fer==2 || !parallelData(z,0)){
       cd(z);if(fer!=2)kerr("parallel result");break;
     }
@@ -3420,6 +3575,13 @@ Z void *parallelGeneralThread(void *arg){
   KSET(prnt,0);KSET(grnt,0);KSET(cls,0);KSET(encf,0);
   // Release private caches and snapshots before returning the allocator lanes.
   parallelResetExecution(1);
+#ifdef DEBUG
+  j->lazyDeferred=c->lazyDeferred;j->lazyMaterialized=c->lazyMade;
+#endif
+  // The slot table borrows private entries. Clear it before dropping the
+  // namespace; a parked worker retains only allocation capacity.
+  if(c->lazyCount)memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
+  c->lazyCount=c->lazyPending=0;c->lazyDirectorySlot=0;
   workerContext=0;snapshotFree(s);parallelDepth=0;
   if(j->prepare)parallelPoolLeaveCached();else parallelPoolLeave();
   R 0;
@@ -3684,7 +3846,11 @@ Z K eachParallel(V *p,K b){
       workerPrepare=n>1 && largest>=512;
 #ifdef DEBUG
       if(parallelSnapshotFailWorker>=0)workerPrepare=1;
+      if(workerPrepare && (parallelSnapshotFailWorker<0 || parallelSnapshotFailAt<0))
+#else
+      if(workerPrepare)
 #endif
+        bindingPlanLazy(bindings,n);
       DO(n,jobs[i].prepare=workerPrepare;)
       if(workerPrepare){
         if(!bindingSeal(bindings,n) || !bindingReserveShares(&bindings->graph,n)){
@@ -3714,7 +3880,8 @@ Z K eachParallel(V *p,K b){
     }
     if(workerPrepare)bindingFinish(&bindingTemplate,0);
 #ifdef DEBUG
-    DO(started,parallelWorkerPrepared+=jobs[i].prepared;parallelWorkerEvaluated+=jobs[i].evaluated;)
+    DO(started,parallelWorkerPrepared+=jobs[i].prepared;parallelWorkerEvaluated+=jobs[i].evaluated;
+      parallelLazyDeferred+=jobs[i].lazyDeferred;parallelLazyMaterialized+=jobs[i].lazyMaterialized;)
 #endif
     DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
   }

@@ -5,6 +5,7 @@
 typedef struct KWorkerContext {
   K tree, gset, idx, anchors, args, who, port, client;
   S directory;
+  struct BindingChunk *lazy;
   K builtins[256];
 } KWorkerContext;
 extern KONA_TLS KWorkerContext *workerContext;
@@ -19,6 +20,10 @@ static inline K *konaIdxSlot(void){return parallelAlloc&&workerContext?&workerCo
 #define d_ (*konaDirSlot())
 #define KONA_GSET (*konaGsetSlot())
 #define KONA_IDX (*konaIdxSlot())
+/* Only namespace-name resolution may borrow an unexposed directory.
+ * Values handed to the evaluator must be complete ordinary K objects. */
+void parallelBindingValue(K entry);
+void parallelBindingExpose(K value);
 /* Side-effect entry points must reject before touching process state. */
 static inline I inThreadTask(void){return parallelAlloc&&workerContext!=0;}
 #endif

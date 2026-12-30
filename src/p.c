@@ -370,10 +370,10 @@ void parallelResetParser(void){
   lineA=lineB=0;fdc=1;fll=fbr=fbs=nsos=0;wdTopDict=0;
   memset(sos,0,sizeof(sos));
 }
-K wd(S s,int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameD(&KTREE,d_,1),0);}
+K wd(S s,int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameDirectory(&KTREE,d_,1),0);}
 K wdTop(S s,int n){
   lineA=s; fdc=0;WHERE;
-  K *dict=denameD(&KTREE,d_,1),*saved=wdTopDict;
+  K *dict=denameDirectory(&KTREE,d_,1),*saved=wdTopDict;
   wdTopDict=dict;
   K z=wd_(s,n,dict,0);
   wdTopDict=saved;

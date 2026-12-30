@@ -2015,6 +2015,35 @@ Z void testsWorkerPreparation(void){
     kI(z)[0]==3 && kI(z)[1]==6 && kI(z)[2]==1 &&
     parallelWorkerPrepared==prepared+9 && parallelWorkerEvaluated==evaluated+3);
   cd(z);
+  // Large unused brace namespaces must actually skip allocations. Use a
+  // nonnumeric result to keep this on the general worker tier.
+  I deferred=parallelLazyDeferred,materialized=parallelLazyMaterialized;
+  z=X("h:{p11[x],x};h':1 2 3");
+  symbolCheck("unused namespace bindings stay lazy, named lookup materializes one per worker",
+    z && z->t==0 && z->n==3 && kI(kK(z)[0])[0]==12 &&
+    kI(kK(z)[2])[0]==14 && parallelLazyDeferred-deferred>=450 &&
+    parallelLazyMaterialized-materialized==3);
+  cd(z);
+  deferred=parallelLazyDeferred;materialized=parallelLazyMaterialized;
+  z=X("h:{x;# ! .`.k};h':1 2 3");
+  symbolCheck("namespace exposure materializes all deferred binding values",
+    z && z->t==-1 && z->n==3 && kI(z)[0]>=180 &&
+    parallelLazyDeferred>deferred &&
+    parallelLazyMaterialized-materialized==parallelLazyDeferred-deferred);
+  cd(z);
+  // Dynamic lookup after directory growth must still see lazy values.
+  z=X("h:{.k.newslot::x;(.`p12)[x]};h':1 2 3");
+  symbolCheck("late-bound symbol lookup after namespace growth",z && z->t==-1 &&
+    z->n==3 && kI(z)[0]==13 && kI(z)[2]==15);
+  cd(z);
+  parallelSnapshotFailWorker=1;parallelSnapshotFailAt=-4;
+  z=X("h:{p13[x],x};h':1 2 3");
+  symbolCheck("lazy materialization failure aborts batch",!z && fer==2);
+  cd(z);parallelSnapshotFailWorker=-1;fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  z=X("h':1 2 3");
+  symbolCheck("lazy materialization recovers on next batch",z && z->t==0 &&
+    z->n==3 && kI(kK(z)[1])[0]==15);
+  cd(z);
   z=X("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)");
   symbolCheck("worker-side private dictionary aliases survive join",z && z->t==1 && *kI(z)==1);
   cd(z);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}

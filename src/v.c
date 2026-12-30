@@ -38,7 +38,7 @@ K DI(K d, I i){R kK(d)[i];}         //dictionary index, yields entry
 S ES(K d){ R *kS(kK(d)[0]);}        //dictionary entry's symbol
 K DE(K d,S b){DO(d->n,K x=DI(d,i);if(b==ES(x))R x)R 0;} //dictionary entry lookup
 Z K* EIA(K a,I i){R kK(a)+i;}         //dictionary entry's address of i-th index
-K* EVP(K e){R EIA(e,1);}            //dictionary entry's value-pointer address (K*)
+K* EVP(K e){if(!kK(e)[1] && workerContext && workerContext->lazy)parallelBindingValue(e);R EIA(e,1);}            //dictionary entry's value-pointer address (K*)
 K* EAP(K e){R EIA(e,2);}            //dictionary entry's attribute_dictionary-pointer address (K*)
 K   EV(K e){R *EVP(e);}             //dictionary entry's stored value
 
@@ -87,15 +87,21 @@ Z K* denameRecurse(K*p,S t,I create) {
   R denameRecurse(p,t,create);
 }
 
-K* denameD(K*d, S t, I create) {
+K* denameDirectory(K*d, S t, I create) {
   if(KONA_DEBUG)O("denameD: t=[%s] crea=%lld",t,create);
   if(!simpleString(t)) R 0; //some kind of error
   R denameRecurse('.'==*t||!*t?&KTREE:d,t,create);
 }
 
+K* denameD(K*d, S t, I create) {
+  K *p=denameDirectory(d,t,create);
+  if(p && workerContext && workerContext->lazy)parallelBindingExpose(*p);
+  R p;
+}
+
 K* denameS(S dir_string, S t, I create) {
   if(KONA_DEBUG)O("denameS: dir=[%s] t=[%s] crea=%lld",dir_string,t,create);
-  R denameD('.'==*t||!*t?&KTREE:denameD(&KTREE,dir_string,create),t,create);
+  R denameD('.'==*t||!*t?&KTREE:denameDirectory(&KTREE,dir_string,create),t,create);
   //duplicates '.' functionality in denameD to avoid dictionary initialization
 }
 

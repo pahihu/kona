@@ -32,6 +32,7 @@ I capture(S s,I n,I k,I *m,V *w,I *d,K *locals,K *dict,K func,K *names);
 void pdafree(PDA p);
 K backslash(S s,I n,K*dict);
 K *denameD(K *d,S t,I create);
+K *denameDirectory(K *d,S t,I create);
 K wd_(S s,int n,K *dict,K func);
 K wd(S s,int n);
 K wdTop(S s,int n);
