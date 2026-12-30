@@ -848,3 +848,27 @@ Repeated projection/composition calls assert direct native dispatch
 without a synthetic singleton word-result list. The differential suite
 also exercises dictionary paths, rank/length errors and both projection
 hole positions. All native kernels are retained.
+
+### Nested captured literals and numeric word execution
+
+The debug suite checks nested escaped captures at two levels, raw nested
+application reuse, short and long composition construction in a captured
+frame, cache eviction and private sibling snapshots. The name recognizer
+uses explicit nested parameter scopes solely for eligibility; native
+context linkage, declared-local behavior and exact-layout ownership
+remain authoritative.
+
+Numeric projections of +, -, *, % with exactly one hole and bound
+arithmetic compositions can consume the single evaluated IR argument
+directly without constructing argument or conjunction lists. Diagnostic
+counters assert direct execution, failure without replay, and warm error
+recovery. Differential tests exercise numeric vectors, floats, empty
+vectors, shape errors, nonnumeric fallbacks and rebinding.
+
+For repeated-dispatch performance, run on Linux/macOS:
+```sh
+python3 tests/word_dispatch_bench.py /path/to/old/k ./k
+```
+The script compares validated scalar and vector checksums and reports
+median child CPU and wall time from five alternating measured runs after
+a warm-up. It does not claim that scalar gains imply array gains.

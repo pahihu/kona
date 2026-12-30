@@ -1084,6 +1084,36 @@ def test():
         "p:+[10;];f:{p[x]};+/f'!1000",
         "p:2*3+;f:{p[x]};+/f'!1000",
     ])
+    # Nested explicit capture and numeric word dispatch (both engines).
+    expressions.extend([
+        'a:100;f:{[a]{[b]d:a+b;d}};p:f 3;p[2]',
+        'a:100;f:{[a]c:{[b]d:a+b;d};c};p:f 3;p[2]',
+        'a:100;f:{[a]c:{[b]d:a+b;d};c[2]};f 3',
+        'a:100;f:{[a]{[b]d:a+b;d}[2]};f 3',
+        'a:100;f:{[a]{[b]d:a+b;d} 2};f 3',
+        'f:{[a]{[b]{[c]a+b+c}}};p:f 3;q:p[2];q[4]',
+        'f:{[a]{[b]{[c]a+b+c}[4]}};p:f 3;p[2]',
+        'f:{[a]{[b]{[c]a+b+c} 4}};p:f 3;p[2]',
+        'f:{[a]{[b]a+b+}};p:f 3;q:p[2];q[4]',
+        'f:{[a]{[b]a*b+}};p:f 3;q:p[2];q[4]',
+        'f:{[a]{[b]a+b+}};p:f 3;q:p[2];q[4 5]',
+        'f:{[a]{[b]a+b+}};p:f 3;q:p[2];r:p[4];(q[5];r[5])',
+        'f:{[a]{[b]{[c]a+b+c}}};p:f 3;q:p[2];r:p[5];(q[6];r[4])',
+        'f:{[a]{[b]{[c]a+b+c}}};p:f 3;s:f 10;q:p[2];r:s[5];(q[6];r[4])',
+        'f:{[a]{[b]{[c]a+b+c}[4]}};p:f 3;(p[2];p[4])',
+        'f:{[a]{[b]{[c]a+b+c} 4}};p:f 3;(p[2];p[4])',
+        'f:{[a]{[b]a*b+}};p:f 3;q:p[2];r:p[4];(q[5];r[5])',
+        'f:{[a]{[b]a*b+a*b+}};p:f 3;q:p[2];q[4]',
+        'p:+[10;];f:{p[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'p:-[;10];f:{p[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'p:2*3+;f:{p[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'p:2*3+4-;f:{p[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'p:1 2+;f:{p[x]};@[f;1 2 3;:];f[3 4]',
+        'p:+[1 2;];f:{p[x]};@[f;1 2 3;:];f[3 4]',
+        'p:2*3+;f:{p[x]};p:+/;f[1 2 3]',
+        'p:+[10;];f:{p[x]};p:{x*2};f[1 2 3]',
+        'p:2*3+;f:{p[x]};f[1 2 3];f[(1 2;3 4)]',
+    ])
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

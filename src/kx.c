@@ -769,23 +769,48 @@ Z I irIndependentLiteral(K x){
 // source subset over definitely initialized outer names; the inner
 // compiler independently decides whether the body can execute as IR.
 // Implicit x/y/z enclosing-parameter linkage is deliberately excluded.
-Z I irCaptureLiteral(IRBuilder *b,K x){
-  if(!b->tree)R 0;
-  K source=kV(x)[CODE],params=kV(x)[PARAMS];
-  if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
-  S p=kC(source);
-  if(*p!='[' || !(p=strchr(p,']')) || !*++p)R 0;
-  I captured=0;
-  while(*p){
+typedef struct IRCaptureNames {
+  S names[IR_MAX];I n;
+  const struct IRCaptureNames *parent;
+} IRCaptureNames;
+
+// This recognizer checks names only, not executable semantics. Nested
+// explicit-parameter braces introduce a lexical name scope for the
+// eligibility check; native braceValue/BreakContext still establish
+// the actual (possibly different) runtime capture environment.
+Z I irCaptureSource(IRBuilder *b,S *source,const IRCaptureNames *parent,I depth,I *captured){
+  if(depth>=IR_MAX)R 0;
+  S p=*source;
+  IRCaptureNames names;names.n=0;names.parent=parent;
+  if(*p++!='[')R 0;
+  while(isspace((UC)*p))p++;
+  while(*p!=']'){
+    if(!isalpha((UC)*p) || names.n==IR_MAX)R 0;
+    S start=p++;while(isalnum((UC)*p))p++;
+    names.names[names.n++]=spn(start,p-start);
+    while(isspace((UC)*p))p++;
+    if(*p==']')break;
+    if(*p++!=';')R 0;
+    while(isspace((UC)*p))p++;
+  }
+  if(!*++p)R 0;
+  while(*p && *p!='}'){
+    if(*p=='{'){
+      p++;
+      if(!irCaptureSource(b,&p,&names,depth+1,captured) || *p++!='}')R 0;
+      continue;
+    }
     if(isalpha((UC)*p)){
       S end=p+1;while(isalnum((UC)*end))end++;
-      S name=spn(p,end-p);
-      if(!DE(params,name)){
+      S name=spn(p,end-p);I found=0;
+      for(const IRCaptureNames *scope=&names;scope && !found;scope=scope->parent)
+        DO(scope->n,if(scope->names[i]==name){found=1;break;})
+      if(!found){
         if(name==IFP[0] || name==IFP[1] || name==IFP[2])R 0;
         K entry=DE(b->tree,name);if(!entry)R 0;
         I slot=irSlot(b,EVP(entry));
         if(slot<0 || !b->initialized[slot])R 0;
-        captured=1;
+        *captured=1;
       }
       p=end;
     }else{
@@ -793,7 +818,14 @@ Z I irCaptureLiteral(IRBuilder *b,K x){
       p++;
     }
   }
-  R captured;
+  *source=p;R 1;
+}
+Z I irCaptureLiteral(IRBuilder *b,K x){
+  if(!b->tree)R 0;
+  K source=kV(x)[CODE];
+  if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
+  S p=kC(source);I captured=0;
+  R irCaptureSource(b,&p,0,0,&captured) && !*p && captured;
 }
 
 // The parent lowers the literal creation, not the literal source.
@@ -1645,7 +1677,7 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
   // Captured layouts use the same verified path and native callable
   // bridges as plain frames. The activation pins each entry across
   // calls, while the memo owns only exact ordered slot names. New
-  // declarations, nested capture literals and globals still decline.
+  // declarations and globals still decline.
   if(captured){
     if(b->ng)R 0;
     for(I i=0;i<b->n;i++){
@@ -1656,6 +1688,8 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
          op==IR_AMEND || op==IR_PATH || op==IR_EMPTY_PATH ||
          op==IR_PREFIX || op==IR_PRIMITIVE || op==IR_DERIVE || op==IR_DERIVED ||
          op==IR_VERB || op==IR_NATIVE_STAGED || op==IR_TOP_WORD ||
+         op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD ||
+         op==IR_CAPTURE || op==IR_CAPTURE_BREAK || op==IR_LITERAL_CALLABLE ||
          op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_SEEDED_CHAIN ||
          op==IR_JZ || op==IR_JUMP || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
          op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN)continue;
@@ -1941,7 +1975,7 @@ Z K irPendingCapture(K f){
   R pending && pending->t==7 && pending->n==3?pending:0;
 }
 #ifdef DEBUG
-__thread I irRawWarmHits=0,irWordDirectHits=0;
+__thread I irRawWarmHits=0,irWordDirectHits=0,irNumericWordHits=0;
 #endif
 
 // Normal functions store the program directly; independent instances
@@ -2012,6 +2046,56 @@ Z K irInvoke(K f,K args,I self){
   stk=oldstk;stk1=oldstk1;
   cd(target);
   R z;
+}
+
+// A narrow native arithmetic tier for fully applied word descriptors.
+// Validate the ENTIRE shape before any kernel executes. No cached
+// binding pointers, no new projection representation, no element loops.
+// Return 1 even on a kernel error: the caller must never replay it.
+Z I irNumericDyad(V w){
+  R irVerb(w,2) && stringHasChar("+-*%",verbsChar(w));
+}
+Z K irNumericApply(V w,K a,K b){
+  if(interrupted){interrupted=0;R BE;}
+  fnc=DT[(L)w].text;
+  if(fnci<127)fncp[fnci++]=w;
+  R ((K(*)(K,K))DT[(L)w].func)(a,b);
+}
+Z I irNumericWord(K target,K arg,K *result){
+  if(!target || target->t!=7 || target->n!=1 || !irNumeric(arg) ||
+     encp || encf || cls || fsf || fer || fer1 || prj || prj2 ||
+     fCheck || KONA_DEBUG || KONA_APL_DYAD || irCalls>=128 ||
+     stk>2e6 || (grnt && !prnt))R 0;
+  K code=kVC(target),conj=kV(target)[CONJ];
+  if(!code || code->t!=-4 || code->n<2 || code->n>IR_MAX ||
+     kW(target)[code->n-1])R 0;
+  V *w=kW(target);
+  if(conj){
+    // Exactly one missing position in an ordinary dyadic primitive.
+    // The target and stack already own both operands.
+    if(code->n!=2 || !irNumericDyad(w[0]) || conj->t!=0 || conj->n!=2)R 0;
+    K a=kK(conj)[0],b=kK(conj)[1];
+    if((!a)==(!b) || !irNumeric(a?a:b))R 0;
+    *result=irNumericApply(w[0],a?a:arg,b?b:arg);
+  }else{
+    // A chain of bound numeric nouns and ordinary dyads, e.g. 2*3+.
+    // Each kernel receives the complete vector or scalar, as in ex2.
+    I n=code->n-1;
+    if(n&1)R 0;
+    for(I i=0;i<n;i+=2){
+      if((UI)w[i]<=DT_SIZE || !irNumeric(*(K*)w[i]) || !irNumericDyad(w[i+1]))R 0;
+    }
+    K z=ci(arg);
+    for(I i=n-2;i>=0;i-=2){
+      K next=irNumericApply(w[i+1],*(K*)w[i],z);cd(z);z=next;
+      if(!z || fer>0)break;
+    }
+    *result=z;
+  }
+  #ifdef DEBUG
+  irWordDirectHits++;irNumericWordHits++;
+  #endif
+  R 1;
 }
 
 Z K *irRunGlobal(IRProgram *p,K f,K **globals,I index){
@@ -2255,6 +2339,13 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
          stack[sp-1] && !encf && !encp){
         K index=stack[--sp];
         z=at_verb(target,index);cd(index);cd(target);
+        if(!z || fer>0)goto cleanup;
+        stack[sp++]=z;z=0;continue;
+      }
+      // A complete numeric projection/composition can use the native
+      // array kernels without an argument or merged-conjunction list.
+      if(argc==1 && irNumericWord(target,stack[sp-1],&z)){
+        cd(stack[--sp]);cd(target);
         if(!z || fer>0)goto cleanup;
         stack[sp++]=z;z=0;continue;
       }

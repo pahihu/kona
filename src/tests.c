@@ -1316,12 +1316,62 @@ Z void testsIR(){
   };
   DO(AE(wordCalls),
     x=X(wordCalls[i].init);cd(x);f=X("f");K program=kV(f)[CACHE_IR];
-    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;I hits=irWordDirectHits;
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;I hits=irWordDirectHits;I fast=irNumericWordHits;
     x=X(wordCalls[i].call);K expected=X(wordCalls[i].expect);
     irCheck("warm projection/composition directly dispatches",x&&expected&&matchI(x,expected)&&
-      irWordDirectHits==hits+1&&program&&program->t==0&&kV(f)[CACHE_IR]==program&&!kV(f)[CACHE_WD]);
+      irWordDirectHits==hits+1&&irNumericWordHits==fast+1&&program&&program->t==0&&kV(f)[CACHE_IR]==program&&!kV(f)[CACHE_WD]);
     cd(x);cd(expected);cd(f);
   )
+  }
+  // A second capture level must own its own snapshot and share only
+  // the exact-layout memo. Evict parsed words at each level.
+  {
+    x=X("f:{[a]{[b]{[c]a+b+c}}};p:f 3;q:p[2];q[4]");p=X("p");q=X("q");f=X("f");
+    K pm=p?kV(p)[CACHE_IR]:0,qm=q?kV(q)[CACHE_IR]:0;
+    K pp=pm&&pm->t==0&&pm->n==2?kK(pm)[1]:0,qp=qm&&qm->t==0&&qm->n==2?kK(qm)[1]:0;
+    irCheck("nested capture publishes both exact-layout programs",x&&x->t==1&&*kI(x)==9&&
+      pp&&pp->t==0&&qp&&qp->t==0&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);
+    cd(x);cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;cd(kV(q)[CACHE_WD]);kV(q)[CACHE_WD]=0;
+    x=X("r:p[5];r[4]");K r=X("r");
+    irCheck("nested capture reuses program and retains private snapshots",x&&x->t==1&&*kI(x)==12&&
+      !kV(p)[CACHE_WD]&&r&&kV(r)[CACHE_IR]==qm&&!kV(r)[CACHE_WD]&&kV(r)[CACHE_TREE]!=kV(q)[CACHE_TREE]);cd(x);
+    x=X("q[6]");irCheck("escaped nested capture survives sibling creation",x&&x->t==1&&*kI(x)==11&&
+      !kV(q)[CACHE_WD]&&qm&&kK(qm)[1]==qp);cd(x);cd(r);cd(q);cd(p);cd(f);
+  }
+  {
+    x=X("f:{[a]{[b]a*b+}};p:f 3;q:p[2];q[4]");p=X("p");
+    K memo=p?kV(p)[CACHE_IR]:0,program=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured composition construction compiles",x&&x->t==1&&*kI(x)==18&&program&&program->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("r:p[4];(q[5];r[5])");K expected=X("21 27");
+    irCheck("captured compositions own their nouns after sibling creation",x&&expected&&matchI(x,expected)&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==program);cd(x);cd(expected);cd(p);
+  }
+  {
+    x=X("f:{[a]{[b]{[c]a+b+c}[4]}};p:f 3;p[2]");p=X("p");
+    K memo=p?kV(p)[CACHE_IR]:0,program=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured raw nested application publishes program",x&&x->t==1&&*kI(x)==9&&program&&program->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;I hits=irRawWarmHits;
+    x=X("p[5]");irCheck("captured raw nested application runs warm without reparsing",x&&x->t==1&&*kI(x)==12&&
+      irRawWarmHits==hits+1&&!kV(p)[CACHE_WD]&&kK(memo)[1]==program);cd(x);cd(p);
+  }
+  {
+    x=X("f:{[a]{[b]a*b+a*b+}};p:f 3;q:p[2];q[4]");p=X("p");
+    K memo=p?kV(p)[CACHE_IR]:0,program=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured long composition compiles",x&&x->t==1&&*kI(x)==60&&program&&program->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("r:p[4];r[5]");irCheck("captured long composition warms",x&&x->t==1&&*kI(x)==93&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==program);cd(x);cd(p);
+  }
+  {
+    x=X("g:+[1 2;];f:{g[x]};f[3 4]");cd(x);f=X("f");
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;I hits=irNumericWordHits;
+    x=X("f[1 2 3]");irCheck("numeric word kernel error is not replayed",!x&&fer>0&&
+      irNumericWordHits==hits+1&&!kV(f)[CACHE_WD]);cd(x);
+    fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+    x=X("f[4 5]");K expected=X("5 7");
+    irCheck("numeric word recovers on warm call",x&&expected&&matchI(x,expected)&&
+      irNumericWordHits==hits+2&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
   }
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={

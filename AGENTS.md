@@ -818,3 +818,34 @@ when their semantics and context are identical to the general application.
   arbitrary composition construction in a captured frame and ambiguous
   multiword prefix targets retain fallback. Extend those separately with
   exact-layout, native-context and cache-eviction tests.
+
+### Nested captures and allocation-free numeric word dispatch
+
+- The capture-literal name recognizer accepts nested explicit-parameter
+  braces with bounded name scopes. It checks eligibility only: native
+  braceValueContext, braceBreakContext and raw application still establish
+  the actual environment; no new lexical-capture semantics are introduced.
+  Verify exact-layout memos for both levels and independent snapshots
+  after invoking a sibling. Raw nested calls must reuse the inner memo
+  after evicting the outer word cache.
+- Admit short and long verified compositions, nested capture and raw
+  callable creation instructions in captured bodies. Composition nouns
+  retain evaluated values in native descriptor entries, never borrowed
+  activation pointers. New inner declarations and captured globals remain
+  conservative: native terminal/assigned/raw contexts can differ when a
+  literal has LOCALS, so do not implicitly merge declarations into a
+  captured tree.
+- For a complete single-argument IR application of a materialized word
+  descriptor, recognize a two-position arithmetic primitive projection
+  with one hole, or a chain of bound numeric nouns and arithmetic dyads
+  (+, -, *, %). Validate the whole descriptor and context before any
+  kernel executes. The existing native array kernels take whole arrays;
+  no shell verbs, adverbs, partial projections or callable operands enter
+  the fast path. Own both operands through the stack/target, preserve
+  diagnostic records and interrupt checks, and never retry a kernel error.
+  Other forms retain the native bridge.
+- Benchmark dispatch separately from array cost using
+  tests/word_dispatch_bench.py (POSIX Python). Compare CPU and wall time,
+  alternating executable order and validating checksums. Array workloads
+  can be memory-bandwidth/allocator dominated; do not infer scalar-loop
+  gains imply array-kernel speedups.
