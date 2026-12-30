@@ -30,6 +30,8 @@ K _kclone(K a)//Deep copy -- eliminate where possible
 {
   if(!a) R 0;
   I t=a->t,n=a->n;
+  // NIL is a process-wide immutable singleton. Do not write its type.
+  if(t==6)R _n();
   // Independent literal instances have immutable source and declaration
   // dictionaries. Their one-slot program memo is installed only by the
   // compiler for that subset. Avoid recursively cloning declarations and
@@ -48,7 +50,7 @@ K _kclone(K a)//Deep copy -- eliminate where possible
       R z;
     }
   }
-  K z= 7==t?Kv():6==t?_n():newK(-5==t?-1:t,n);z->t=t;
+  K z= 7==t?Kv():newK(-5==t?-1:t,n);z->t=t;
   if     (4==ABS(t)) DO(n, kS(z)[i]=kS(a)[i])  //memcpy everywhere is better
   else if(3==ABS(t)) DO(n, kC(z)[i]=kC(a)[i])
   else if(2==ABS(t)) DO(n, kF(z)[i]=kF(a)[i])

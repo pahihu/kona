@@ -63,6 +63,8 @@ general_cases = [
     "{x _rematch \"a.*\"}':(\"abc\";\"bbb\";\"acd\")",
     "f:{x+1};g:{(f[x];x)};do[5;r:g':1 2 3 4];r",
     "f:{a:x+1;a};f[0];g:{f[x],x};g':1 2 3 4",
+    "outer:{[a]c:{x+a};c':1 2 3 4};outer[10]",
+    "f:{:[x<2;1;x*_f[x-1]]};do[20;r:f':!12];r",
 ]
 for no_ir in [False, True]:
     for source in general_cases:
