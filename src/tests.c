@@ -2003,12 +2003,17 @@ Z void testsWorkerPreparation(void){
   z=X("f':({x+1};{x*3};{x-1})");
   symbolCheck("failed wired snapshot releases reserved references without evaluation",!z && fer==2 &&
     parallelWorkerPrepared==prepared+4 && parallelWorkerEvaluated==evaluated);
+  cd(z);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  parallelSnapshotFailAt=-3;
+  z=X("{x,x+1}':1 2 3");
+  symbolCheck("failed input materialization unwinds partial prepared views",!z && fer==2 &&
+    parallelWorkerPrepared==prepared+6 && parallelWorkerEvaluated==evaluated);
   cd(z);parallelSnapshotFailWorker=-1;fer=fer1=fom=fbr=0;
   if(cls){cd(cls);cls=0;}
   z=X("f':({x+1};{x*3};{x-1})");
   symbolCheck("worker pool recovers after preparation failure",z && z->t==-1 && z->n==3 &&
     kI(z)[0]==3 && kI(z)[1]==6 && kI(z)[2]==1 &&
-    parallelWorkerPrepared==prepared+7 && parallelWorkerEvaluated==evaluated+3);
+    parallelWorkerPrepared==prepared+9 && parallelWorkerEvaluated==evaluated+3);
   cd(z);
   z=X("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)");
   symbolCheck("worker-side private dictionary aliases survive join",z && z->t==1 && *kI(z)==1);
@@ -2086,12 +2091,6 @@ Z I testsIO()
       !isMappedK(kK(returned)[0]) && matchI(a,kK(returned)[0]);
     if(shared)DO(3,if(kK(returned)[i]!=kK(returned)[0])shared=0;)
     ioCheck("mapped binding sampled once per thread batch",shared);
-    cd(returned);
-    I prepared=parallelWorkerPrepared;
-    returned=X("g:{x+1};f:{g[x]};f':mappedsource");
-    ioCheck("mapped vector input sampled before worker-side preparation",returned &&
-      returned->t==-1 && returned->n==a->n && kI(returned)[0]==kI(a)[0]+1 &&
-      kI(returned)[a->n-1]==kI(a)[a->n-1]+1 && parallelWorkerPrepared==prepared+3);
     cd(returned);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
     parallelTasks=saved;
     K alias=ci(a);
@@ -2116,6 +2115,27 @@ Z I testsIO()
   if(f>=0)close(f);
   ioCheck("reference count header unchanged on disk",unchanged);
   ioCheck("mapping accounting after release",mMap==maps);
+
+  // Just over the worker-preparation crossover with three chunks.
+  // Reuse the now-unmapped file, not the 8193-element fixture above:
+  // debug legacy execution has a deliberately expensive allocation tracker.
+  K input=newK(-1,1600);DO(input->n,kI(input)[i]=i*3-7)
+  wr=_1d(file,input);a=_1m(file);cd(wr);
+  I sampled=0;
+  if(a && isMappedK(a)){
+    I saved=parallelTasks;parallelTasks=3;KTREE=Kd();
+    K *slot=denameS(".k","mappedsource",1);
+    if(slot){cd(*slot);*slot=ci(a);}
+    I prepared=parallelWorkerPrepared;
+    K returned=X("g:{x+1};f:{g[x]};f':mappedsource");
+    sampled=returned && returned->t==-1 && returned->n==a->n &&
+      kI(returned)[0]==kI(a)[0]+1 && kI(returned)[a->n-1]==kI(a)[a->n-1]+1 &&
+      parallelWorkerPrepared==prepared+3;
+    cd(returned);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+    parallelTasks=saved;
+  }
+  cd(a);cd(input);
+  ioCheck("mapped vector input sampled before worker-side preparation",sampled&&mMap==maps);
 
   // The second vector header crosses a page boundary with 4K pages.
   // An embedded 2-byte string makes the last vector deliberately unaligned.

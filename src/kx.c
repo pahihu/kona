@@ -3275,6 +3275,16 @@ Z void snapshotFree(ParallelSnapshot *s){
   DO(AE(s->context.builtins),if(s->context.builtins[i])cd(s->context.builtins[i]))
   snapshotReset(s);
 }
+// The legacy scalar constructors used by itemAtIndex assume allocation
+// succeeds. In preparation, a failed scalar allocation must reach the
+// readiness barrier as a failure rather than dereferencing a null K.
+Z K bindingVectorItem(K x,I i){
+  if(xt<-4 || xt>=0)R itemAtIndex(x,i);
+  if(xt==-4 && !kS(x)[i])R 0;
+  K z=newK(-xt,1);if(!z)R 0;
+  size_t width=bp(xt);memcpy(z->k,(C*)x->k+i*width,width);
+  R z;
+}
 Z I bindingInstantiate(BindingTemplate *b,BindingChunk *c,I begin,I end,I failAt,I reserved){
   ParallelSnapshot *s=&c->snapshot;V storage;
   size_t count=b->graph.nodes+c->graph.nodes;
@@ -3300,12 +3310,16 @@ Z I bindingInstantiate(BindingTemplate *b,BindingChunk *c,I begin,I end,I failAt
   if(c->anchorCount){s->context.anchors=newK(5,c->anchorCount);if(!s->context.anchors)goto done;}
   DO(c->anchorCount,K e=newK(0,3);if(!e)goto done;
     kK(s->context.anchors)[i]=e;
-    kK(e)[0]=Ks(LS);if(!kK(e)[0])goto done;
+    K name=newK(4,1);if(!name)goto done;
+    *kS(name)=LS;kK(e)[0]=name;
     kK(e)[1]=bindingValue(copies,c->anchors[i]);kK(e)[2]=_n();)
   s->input=newK(0,end-begin);if(!s->input)goto done;
   for(I i=begin;i<end;i++){
-    if(b->inputVector){if(!(kK(s->input)[i-begin]=itemAtIndex(b->inputVector,i)))goto done;}
+    if(b->inputVector){if(!(kK(s->input)[i-begin]=bindingVectorItem(b->inputVector,i)))goto done;}
     else kK(s->input)[i-begin]=bindingValue(copies,c->input[i-begin]);
+#ifdef DEBUG
+    if(failAt==-3)goto done; // fail after the first input has been installed
+#endif
   }
   if(!BIND_RESERVE(s->words,s->wordCapacity,b->words))goto done;
   s->wordCount=b->words;memcpy(s->words,sealed?b->outerWords:b->outer,b->words*sizeof(V));
