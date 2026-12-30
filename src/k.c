@@ -583,6 +583,7 @@ S krecF[NKREC];
 
 void finally()
 {
+  parallelWorkersShutdown();
   nfinish();
 #ifdef DEBUG
   tf(SYMBOLS); cd(KTREE); cd(KFIXED);

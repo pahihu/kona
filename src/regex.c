@@ -183,6 +183,7 @@
  */
 
 #include <stdlib.h>
+#include <string.h>
 #include <stdio.h>
 #include "regex.h"
 
@@ -740,6 +741,14 @@ re_modw(char *s)
 	else
 		while(*s)
 			iswordc(*s++) = 1;
+}
+
+// A new worker job has no previous regular expression or captures.
+void re_reset(void){
+  sta=NOP;nfa[0]=END;bol=0;
+  memset(bittab,0,sizeof(bittab));memset(tagstk,0,sizeof(tagstk));
+  memset(bopat,0,sizeof(bopat));memset(eopat,0,sizeof(eopat));
+  re_modw(0);
 }
 
 /*

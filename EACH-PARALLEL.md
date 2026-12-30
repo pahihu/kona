@@ -20,7 +20,18 @@ each demotion. Atoms, empty lists and dictionaries use ordinary each.
 Negative counts are rejected on native Windows. The old script stepping
 command `\s f` has been replaced.
 
-**Thread mode:** verified numeric expressions, native kernels and numeric
+**Thread mode:** a persistent pool is created lazily, using at most one
+thread per nonempty chunk. Consecutive batches reuse existing threads,
+including batches that switch between numeric kernels and general functions.
+A smaller input parks surplus threads without destroying them; a lower
+positive `\s` limit retires surplus threads, and `\s 0` or a negative
+count retires the entire pool. Increasing the limit does not create threads
+until a batch needs them. Normal interpreter shutdown joins idle threads.
+All active jobs finish before returning from each-parallel; failures never
+replay an already executed chunk. An unsuccessful pool expansion starts
+no jobs from the failed batch.
+
+Verified numeric expressions, native kernels and numeric
 projections still use the lightweight private-frame path, even with
 `KONA_NO_IR=1`. General functions execute in independent interpreter
 contexts, including named calls, recursion, projections, captured functions,
@@ -64,9 +75,14 @@ timer and IPC evaluators remain serialized. Atoms, empty lists,
 dictionaries, debugger/stepping execution and zero subtasks still use
 ordinary each; in these cases ordinary serial effects apply.
 
+Each general job installs a fresh namespace view and random stream.
+Parser, evaluator, regex and hash scratch state is reset at the job
+boundary, so idle threads hold no owning interpreter references and do
+not carry state into another batch.
+
 Workers use private free lists with bounded refills from the central pool.
-On join their unused blocks and allocation accounting are merged; returned
-objects can be freed by the parent without copying. The ordinary release
+At batch completion their unused blocks and allocation accounting are
+merged; returned objects can be freed by the parent without copying. The ordinary release
 allocator takes no per-object mutex. Symbol interning and complete grade,
 group and distinct mark operations are serialized by a separate mutex.
 DEBUG builds still serialize allocator tracking. Memory statistics after
@@ -89,5 +105,5 @@ supported. Namespace, RNG and other child state changes do not merge back.
 Use independent, side-effect-free functions; ordering of external effects
 is unspecified and foreign libraries or interactive I/O in a child are
 not supported. Nested each-parallel within a process worker is serial.
-Worker failures are reported without re-executing the input. Threads or
-processes are joined/reaped before returning.
+Worker failures are reported without re-executing the input. Processes
+are reaped before returning, and the thread pool is stopped before fork.

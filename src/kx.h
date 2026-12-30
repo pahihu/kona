@@ -49,8 +49,9 @@ K last(K a);
 I kdefClass(I n);
 K builtin_script(S s);
 
+void parallelWorkersShutdown(void);
 extern I KONA_IR;
 #ifdef DEBUG
-extern I parallelJobs;
+extern I parallelJobs,parallelWorkerStarts;
 extern KONA_TLS I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif

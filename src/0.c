@@ -828,7 +828,12 @@ Z void execute(S *argvP, I fWait) {
   pid_t  pid; I status;
   if((pid = fork()) < 0) { O("*** ERROR: forking child process failed\n"); exit(1); }
   else if(pid == 0) {
-    if(execvp(*argvP,argvP) < 0) { O("*** ERROR: exec failed\n"); exit(1); } }
+    if(execvp(*argvP,argvP) < 0) {
+      // Never run the parent's exit hooks in a fork/exec child: its
+      // inherited worker records do not describe live child threads.
+      static const char msg[]="*** ERROR: exec failed\n";
+      write(STDERR_FILENO,msg,sizeof(msg)-1);_Exit(1);
+    } }
   else {
     if(fWait) { while (wait((int*)&status) != pid)  ; } } }
 

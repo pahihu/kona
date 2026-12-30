@@ -42,3 +42,5 @@ K last(K a);
 K newH(I t,I n);
 uint32_t fnv1a(UC *x,I n);
 I hgI(K h,uI hk,I k,uI *p);
+
+void parallelResetHash(void);

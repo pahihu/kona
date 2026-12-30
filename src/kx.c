@@ -20,6 +20,8 @@
 #include "ks.h"
 #include "mt.h"
 #include "r.h"
+#include "regex.h"
+#include "vg.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -29,10 +31,11 @@ Z K bv_ex(V *p,K k);
 Z K eachParallel(V *p,K b);
 I parallelTasks=0;
 #ifdef DEBUG
-I parallelJobs=0;
+I parallelJobs=0,parallelWorkerStarts=0;
 #endif
 Z KONA_TLS I parallelDepth=0;
 Z KONA_TLS I parallelWorker=0;
+Z void parallelWorkersTrim(I n);
 I parallelSet(S s){
   S end;errno=0;I n=strtoll(s,&end,10);
   if(end==s || errno || n>INT_MAX || n<-INT_MAX)R 0;
@@ -41,7 +44,7 @@ I parallelSet(S s){
 #ifdef WIN32
   if(n<0)R 0;
 #endif
-  parallelTasks=n;R 1;
+  parallelWorkersTrim(MAX(0,n));parallelTasks=n;R 1;
 }
 K dv_ex(K a,V *p,K b);
 Z K _ex0(V *v,K k,I r,int _f);
@@ -2717,13 +2720,124 @@ typedef struct {
   K input, output;
   I start, end;
   C error[256];
-  pthread_t thread;
   ParallelSnapshot *snapshot;
 #ifndef WIN32
   FILE *file;
   pid_t pid;
 #endif
 } ParallelJob;
+
+// One coordinator (the evaluation gate) publishes a whole batch. A
+// worker owns a stable record, even when the pointer array grows.
+// Separate wakeups avoid waking surplus parked threads for small batches.
+typedef struct {
+  pthread_t thread;
+  pthread_cond_t wake;
+  ParallelJob *job;
+  void *(*run)(void *);
+  I stop;
+} ParallelWorker;
+Z ParallelWorker **parallelWorkers=0;
+Z I parallelWorkerCount=0,parallelRemaining=0,parallelClosing=0;
+Z pthread_mutex_t parallelControl=PTHREAD_MUTEX_INITIALIZER;
+Z pthread_mutex_t parallelLock=PTHREAD_MUTEX_INITIALIZER;
+Z pthread_cond_t parallelDone=PTHREAD_COND_INITIALIZER;
+
+Z void *parallelWorkerLoop(void *arg){
+  ParallelWorker *w=arg;
+  pthread_mutex_lock(&parallelLock);
+  for(;;){
+    while(!w->job && !w->stop)pthread_cond_wait(&w->wake,&parallelLock);
+    if(w->stop)break;
+    ParallelJob *job=w->job;
+    void *(*run)(void *)=w->run;
+    pthread_mutex_unlock(&parallelLock);
+    run(job);
+    pthread_mutex_lock(&parallelLock);
+    w->job=0;w->run=0;
+    if(!--parallelRemaining)pthread_cond_signal(&parallelDone);
+  }
+  pthread_mutex_unlock(&parallelLock);
+  R 0;
+}
+
+// Called with parallelControl held, only between batches. Parked workers
+// have finished all K cleanup and returned their allocator lanes.
+Z void parallelWorkersTrimLocked(I n){
+  if(n>=parallelWorkerCount)R;
+  pthread_mutex_lock(&parallelLock);
+  for(I i=n;i<parallelWorkerCount;i++){
+    ParallelWorker *w=parallelWorkers[i];w->stop=1;pthread_cond_signal(&w->wake);
+  }
+  pthread_mutex_unlock(&parallelLock);
+  for(I i=n;i<parallelWorkerCount;i++){
+    ParallelWorker *w=parallelWorkers[i];
+    if(pthread_join(w->thread,0))abort();
+    pthread_cond_destroy(&w->wake);free(w);
+  }
+  parallelWorkerCount=n;
+  if(!n){free(parallelWorkers);parallelWorkers=0;}
+}
+Z void parallelWorkersTrim(I n){
+  pthread_mutex_lock(&parallelControl);
+  parallelWorkersTrimLocked(n);
+  pthread_mutex_unlock(&parallelControl);
+}
+void parallelWorkersShutdown(void){
+  pthread_mutex_lock(&parallelControl);
+  parallelClosing=1;parallelWorkersTrimLocked(0);
+  pthread_mutex_unlock(&parallelControl);
+}
+// Allocate all required worker records before publishing any jobs; a
+// creation failure can leave idle capacity, but never a partially run batch.
+Z I parallelWorkersGrow(I n){
+  if(n<=parallelWorkerCount)R 1;
+  if((uI)n>SIZE_MAX/sizeof(*parallelWorkers))R 0;
+  ParallelWorker **a=realloc(parallelWorkers,(size_t)n*sizeof(*a));
+  if(!a)R 0;
+  parallelWorkers=a;
+  while(parallelWorkerCount<n){
+    ParallelWorker *w=calloc(1,sizeof(*w));
+    if(!w)R 0;
+    if(pthread_cond_init(&w->wake,0)){free(w);R 0;}
+    if(pthread_create(&w->thread,0,parallelWorkerLoop,w)){
+      pthread_cond_destroy(&w->wake);free(w);R 0;
+    }
+    parallelWorkers[parallelWorkerCount++]=w;
+#ifdef DEBUG
+    parallelWorkerStarts++;
+#endif
+  }
+  R 1;
+}
+Z I parallelWorkersRun(ParallelJob *jobs,I n,void *(*run)(void *)){
+  pthread_mutex_lock(&parallelControl);
+  if(parallelClosing || !parallelWorkersGrow(n)){
+    pthread_mutex_unlock(&parallelControl);R 0;
+  }
+  parallelPoolBegin();
+  pthread_mutex_lock(&parallelLock);
+  parallelRemaining=n;
+  DO(n,ParallelWorker *w=parallelWorkers[i];w->job=jobs+i;w->run=run;pthread_cond_signal(&w->wake);)
+  while(parallelRemaining)pthread_cond_wait(&parallelDone,&parallelLock);
+  pthread_mutex_unlock(&parallelLock);
+  parallelPoolEnd();
+  pthread_mutex_unlock(&parallelControl);
+  R n;
+}
+
+// Reestablish the initial evaluator state of a fresh thread at each job.
+// No parser pointers, error state or lexical references survive a batch.
+Z void parallelResetExecution(I general){
+  fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=fom=nfam=fnci=0;
+  fam=1;fnc=0;errmsg[0]=0;
+  memset(fncp,0,sizeof(fncp));
+  irActive=0;irCalls=0;
+#ifdef DEBUG
+  irRawWarmHits=irWordDirectHits=irNumericWordHits=irBraceDirectHits=irTopHits=0;
+#endif
+  if(general){parallelResetParser();parallelResetHash();re_reset();}
+}
 
 // A worker binding view remaps borrowed K* slots embedded in parsed words.
 // The per-worker map owns new mutable objects until fixups complete.
@@ -2932,7 +3046,7 @@ Z I parallelData(K x,I depth){
 Z void *parallelGeneralThread(void *arg){
   ParallelJob *j=arg;ParallelSnapshot *s=j->snapshot;
   parallelPoolEnter();workerContext=&s->context;parallelDepth=1;
-  init_genrand64(s->seed);fer=0;fnci=0;
+  init_genrand64(s->seed);
   for(I i=j->start;i<j->end;i++){
     if(interrupted){BE;break;}
     KSET(prnt,ci(s->parent));KSET(grnt,ci(s->grandparent));
@@ -2948,6 +3062,7 @@ Z void *parallelGeneralThread(void *arg){
   if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
   KSET(prnt,0);KSET(grnt,0);KSET(cls,0);KSET(encf,0);
   // Release private caches and snapshots before returning the allocator lanes.
+  parallelResetExecution(1);
   workerContext=0;snapshotFree(s);j->snapshot=0;parallelDepth=0;
   parallelPoolLeave();R 0;
 }
@@ -3059,7 +3174,7 @@ Z I parallelPlan(ParallelPlan *plan,V *p,K x){
 
 Z void *parallelThread(void *arg){
   ParallelJob *j=arg;ParallelPlan *plan=j->plan;
-  parallelPoolEnter();parallelWorker=1;fer=0;fnci=0;
+  parallelPoolEnter();parallelWorker=1;
   K constants[IR_MAX]={0},globals[IR_MAX]={0},stack[IR_MAX],bound=0;
   K *globalSlots[IR_MAX];
   IRProgram q={0};
@@ -3099,7 +3214,7 @@ done:
   if(plan->program){DO(kK(plan->program)[1]->n,cd(constants[i])) DO(q.ng,cd(globals[i]))}
   cd(bound);
   if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
-  parallelWorker=0;parallelPoolLeave();R 0;
+  parallelResetExecution(0);parallelWorker=0;parallelPoolLeave();R 0;
 }
 
 #ifndef WIN32
@@ -3197,17 +3312,15 @@ Z K eachParallel(V *p,K b){
       }
       snapshotMapFree(&published);
     }
-    parallelPoolBegin();
-    for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,general?parallelGeneralThread:parallelThread,jobs+started)){
-      strcpy(error,"thread");break;
-    }
-    DO(started,if(pthread_join(jobs[i].thread,0))abort();)
-    parallelPoolEnd();
+    started=parallelWorkersRun(jobs,n,general?parallelGeneralThread:parallelThread);
+    if(started!=n)strcpy(error,"thread");
     if(general)DO(n,snapshotFree(jobs[i].snapshot))
     DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
   }
 #ifndef WIN32
   else{
+    // Do not fork an interpreter child with parked pool threads.
+    parallelWorkersTrim(0);
     fflush(NULL);
     for(;started<n;started++){
       ParallelJob *j=jobs+started;

@@ -366,6 +366,10 @@ I mark(I*m,I k,I t){DO(k, m[i]=i?t:-t) R k;}
 // eligible for top-level name metadata. Implicit parameter discovery and
 // dictionary-string evaluation use other dictionaries.
 Z KONA_TLS K *wdTopDict=0;
+void parallelResetParser(void){
+  lineA=lineB=0;fdc=1;fll=fbr=fbs=nsos=0;wdTopDict=0;
+  memset(sos,0,sizeof(sos));
+}
 K wd(S s,int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameD(&KTREE,d_,1),0);}
 K wdTop(S s,int n){
   lineA=s; fdc=0;WHERE;

@@ -106,6 +106,7 @@ I hgI(K h,uI hk,I k,uI*p)
 
 Z uI mainHcc[8]={0};
 Z KONA_TLS uI workerHcc[8];
+void parallelResetHash(void){memset(workerHcc,0,sizeof(workerHcc));}
 #define hcc (inThreadTask()?workerHcc:mainHcc)
 Z void hcinit(){if(!hcc[0])DO(8,hcc[i]=genrand64_int64());}
 Z uI hc(uI u)

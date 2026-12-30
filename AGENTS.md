@@ -930,6 +930,14 @@ when their semantics and context are identical to the general application.
   detaches the published object and retains old storage until its source
   bytes are consumed; never memcpy a concurrently changing refcount word.
   Do not read an object after releasing a nonfinal reference.
+- Positive each-parallel uses a lazy persistent pool under the existing
+  evaluation gate. Publish jobs only after all required threads exist;
+  wait for every job's cleanup before disabling the parallel allocator.
+  Idle workers must retain no K objects or borrowed pointers. Clear TLS
+  parser/evaluator/regex/hash state and reseed each general job; thread
+  lifetime is not chunk lifetime. Shrinking `\s` retires surplus threads;
+  zero/process mode and normal shutdown retire the pool. Nested jobs
+  remain serial. Debug tests count physical starts separately from jobs.
 - Worker-local allocator lanes refill from and return to the central pool
   in batches; release-build private allocation takes no central lock.
   DEBUG retains its global tracking gate. Protect interning and complete
@@ -951,9 +959,9 @@ when their semantics and context are identical to the general application.
   parent namespace. Child effects are not merged; nested process jobs
   run serially. Process mode is not a general fork-safe FFI environment.
 - Run the debug suite both ways; its worker-count assertions verify real
-  launches rather than just equality with serial output. Also run
-  `make test-parallel` for CLI, optimized allocator/symbol concurrency stress, and POSIX
-  console/process coverage.
+  dispatches and physical thread reuse rather than just equality with serial
+  output. Also run `make test-parallel` for CLI, optimized allocator/symbol
+  concurrency stress, and POSIX console/process coverage.
 
 - Worker allocations can cross the join boundary without copying; free
   them on the receiving thread. Merge accounting at join, with a conservative

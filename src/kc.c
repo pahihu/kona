@@ -496,7 +496,9 @@ I attend() {  //K3.2 uses fcntl somewhere
 SOCKET listener=INVALID_SOCKET;
 
 PHANDLER_ROUTINE handle_SIGINT(int sig) {
-  finally();
+  // Forced exit can arrive during an active batch; do not join its
+  // workers or tear down interpreter objects from the control handler.
+  nfinish();
   //no point in setting "interrupted=1", as exit happens anyway.
   _Exit(0); }
 
