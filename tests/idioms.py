@@ -111,6 +111,26 @@ CASES = [
      "(4 9;4;9)"),
     ("98 deferred string read", 'x1:4;."y1:x1";."y1"', "4"),
     ("98 qualified binding", '.k.id98.x:4;.".k.id98.y:.k.id98.x";.`.k.id98.y', "4"),
+    # Minimized third-pass observations. These are explicit Kona
+    # adaptations, not changes to the archived K3 oracle.
+    ("182 repeated-character groups", 'x:"aaabccccdeee";{x[&1<#:\'x]}[=x]', "(0 1 2;4 5 6 7;9 10 11)"),
+    ("195 triangular mask", r"{~x>\:x}[!5]", "(1 1 1 1 1;0 1 1 1 1;0 0 1 1 1;0 0 0 1 1;0 0 0 0 1)"),
+    ("256 run labels", r"y:0 0 0 1 1 1 1 1 1 0 0 1 1 1 1 1;+\(>':0,y)", "0 0 0 1 1 1 1 1 1 1 1 2 2 2 2 2"),
+    ("256 first mask", r"y:0 0 0 1 1 1 1 1 1 0 0 1 1 1 1 1;x:0 0 0 1 0 0 0 0 1 0 0 1 0 0 0 1;a:+\(>':0,y);y&a=|\x*a",
+     "0 0 0 1 1 1 1 1 1 0 0 1 1 1 1 1"),
+    ("256 second mask repaired input", r"y:0 0 0 1 1 1 1 1 1 0 0 1 1 1 1 1;x:0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 1;a:+\(>':0,y);y&a=|\x*a",
+     "0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 1"),
+    ("256 segmented mask repaired input", r"y:0 0 0 1 1 1 1 1 1 0 0 1 1 1 1 1;x:0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 1;,/&\'(0,&x)_ y",
+     "0 0 0 1 1 1 1 1 1 0 0 0 0 0 0 1"),
+    ("95 invalid digit conditional", 'x:"123 45a 789";d:"0123456789 ";:[&/x _lin d;1 _ . "0 ",x;0]', "0"),
+    ("95 valid digit conditional", 'x:"123 438";d:"0123456789 ";:[&/x _lin d;1 _ . "0 ",x;0]', "123 438"),
+    ("173 first histogram", "f:{[x;y;g;h] -1+ -1 _ #:'=(1+!y),-_-(x-g)%1.0*h};f[32 56 36 48 36 24 28 44 52 32;4;10;10]", "0 2 4 2"),
+    ("173 clipped histogram", "f:{[x;y;g;h] -1+#:'y#=(1+!y),-_-(x-g)%1.0*h};f[72 32 56 36 48 36 24 28 44 52 32;4;10;10]", "0 2 4 2"),
+    ("201 each-left windows", r'x:"abcdef";y:3;(!(#x)-y-1)+\:!y', "(0 1 2;1 2 3;2 3 4;3 4 5)"),
+    ("126 normalized cubic least-squares", "x:64 70 77 82 92 107 125 143 165 189;y:(5*x^3)+(-1*x^2)+(4*x)+182;0.001>|/_abs(5 -1 4 182.0)-(|y _lsq (x%100.0)^/:!4)%1000000 10000 100 1", "1"),
+    # Underdetermined SVD has zero-padded rows, not extra RHS elements.
+    ("lsq underdetermined vector", "0.000001>|/_abs(1 2 _lsq (1 0;0 1;0 0))-1 2 0.0", "1"),
+    ("lsq underdetermined multiple RHS", "0.000001>|/,/_abs((1 2;3 4) _lsq (1 0;0 1;1 1))-(0 1 1.0;0.6666666666666667 1.6666666666666667 2.3333333333333333)", "1"),
     # Explicit, deliberate Kona dialect behavior and K3 rewrites.
     ("index first axis", "x:(1 2;3 4);x@1 0", "(3 4;1 2)"),
     ("index at depth", "x:(1 2;3 4);x 1 0", "3"),

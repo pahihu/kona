@@ -520,7 +520,9 @@ K _lsq(K a,K b)
   DO3(at?1:an,  //backsubstitution (see svdbksb from Numerical Recipes)
     y=at?a:kK(a)[k];
     x=at?z:kK(z)[k];
-    DO(n,s=0.;if(w[i]){DO2(m,s+=u[j][i]*(-2==y->t?kF(y)[j]:kI(y)[j]))s/=w[i];}t[i]=s)
+    // The SVD pads U to m rows, but the RHS has only r actual
+    // observations. The omitted RHS rows are zero, not readable data.
+    DO(n,s=0.;if(w[i]){DO2(r,s+=u[j][i]*(-2==y->t?kF(y)[j]:kI(y)[j]))s/=w[i];}t[i]=s)
     DO(n,s=0.;DO2(n,s+=v[i][j]*t[j];kF(x)[i]=s))
   )
 

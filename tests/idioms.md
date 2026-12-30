@@ -106,7 +106,7 @@ reproduced on 8950f45. Observation numbers are one-based indices into the
 archived cases.json (not idiom numbers, which can repeat). Each record
 includes the exact extracted setup, expression, expected text and actual
 Kona output, so that a later reviewer can reproduce or correct it.
-These are working triage decisions, not 176 conformance assertions.
+These were working triage decisions, not 176 conformance assertions. The third-pass review below updates the CSV dispositions without modifying the archived observations.
 
 | Disposition | Observations |
 | --- | ---: |
@@ -120,9 +120,7 @@ These are working triage decisions, not 176 conformance assertions.
 
 A blank display in the historical runner is not proof of a successful
 calculation: the runner concatenates source entries and may lose
-diagnostics or suppress assignment output. The 12 investigation rows
-remain open; do not promote them to expected-value tests until minimized
-against the original source. No changes were made to historical
+diagnostics or suppress assignment output. The 12 investigation rows were subsequently minimized as described below; do not promote the historical extraction itself to an expected-value test. No changes were made to historical
 expectations or to Kona's dialect.
 
 For #98, compare the single entry
@@ -135,3 +133,42 @@ two-row matrix, a qualified destination, and the fresh-source case.
 The permanent suite also tests composition application, captured nouns,
 repeated projections, projected each, warm nested reductions, and
 multidimensional replacements/augmented amendments on a local copy.
+
+## Third-pass minimization of 12 investigation observations
+
+The CSV now records an explicit explanation and adaptation for each of the
+12 former investigation rows. All archived expected/actual fields remain
+unchanged. Current dispositions: 75 dialect, 35 input, 32 fixture, 20
+extraction, 11 format, 2 numerical and 1 scope. These classifications are
+not a claim that Kona implements every K3 idiom.
+
+- #182 and #195: use explicit brace bracket application to the grouped
+  indices or enumeration; juxtaposition with a verb is not the same
+  application in Kona.
+- #256: use `+\(>':0,y)` for the scanned run labels. The second
+  extracted marker vector lacks the 1 at index 3; restoring it gives
+  the two published masks. The tests distinguish the input correction
+  from the required parentheses.
+- #95: explicitly branch on digit validation so the invalid-input
+  case returns 0 instead of evaluating a string consisting of a zero
+  and trailing space. Valid input still parses the numeric vector.
+- #126: the SVD solver discards singular values below 1e-6 times the
+  maximum. The unscaled cubic design is ill-conditioned; normalize
+  x by 100.0 and rescale the fitted coefficients. Both solvers use
+  the same native _lsq kernel. The cutoff is unchanged.
+- #173: a floating denominator before ceiling fixes both histogram
+  formulas. Preserve integer division in Kona; a leading negative
+  literal after a parameter list also needs separating whitespace or
+  parentheses.
+- #201: the actual each-left operands give four rows of three elements,
+  not the extracted four-element expected vector. The intended
+  original context for that expected vector is unknown; regression
+  tests assert the actual explicit matrix operation.
+
+While investigating #126, an independent native _lsq bounds issue
+was identified: the SVD pads the design matrix to m rows for an
+underdetermined system, but the RHS contains only r actual observations.
+Back-substitution now sums over r, implicitly treating absent rows as
+zero. This preserves the mathematical solution and avoids reading beyond
+the RHS. Tests cover a single RHS and multiple RHS vectors with a
+known minimum-norm solution.
