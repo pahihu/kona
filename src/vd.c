@@ -138,7 +138,10 @@ K dot_ref(K *p, K *x, K *z, I s, K c, K y)
   else R NYI;
   if(y) {yn0=countI(y);}
 
-  if(rc(*p)>1){K x=*p;*p=kclone(x);cd(x);}
+  // The recursive multidimensional case must descend into the detached
+  // value, not the original shared list/dictionary. d was borrowed
+  // from the slot before cloning; refresh it before indexing children.
+  if(rc(d)>1){K copy=kclone(d);U(copy);*p=copy;cd(d);d=copy;}
 
   if(-1==s && 0==fn && -3!=ft)
   {

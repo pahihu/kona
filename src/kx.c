@@ -1201,7 +1201,9 @@ Z I irIndexedStore(IRBuilder *b,K fw,V *w,I n,I depth,I verb,I rhs){
   I argc=0;
   if(!irArguments(b,ac,depth,0,&argc))R 0;
   b->general=1;
-  if(DT[verb].arity==1 || (!irVerb((V)(L)verb,2) && !(b->top && (V)(L)verb==offsetColon)))b->hasCalls|=IR_DYNAMIC_CALL;
+  // dot_tetradic_2 can invoke native application for general data.
+  // Keep the frame entries pinned across the entire operation.
+  b->hasCalls|=IR_DYNAMIC_CALL;
   // Empty indexed brackets enumerate dictionary keys before RHS; an
   // empty path on a vector is whole-value amendment.
   if(!irEmit(b,argc?IR_PATH:IR_EMPTY_PATH,argc?argc:slot) || !irEmit(b,IR_BEGIN_STORE,0))R 0;
@@ -1640,12 +1642,10 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
 
   }else if(!irSequence(b,fw,kW(fw),n,0,1))R 0;
   if(b->scans!=scans || b->underscores!=underscores || !irVerify(b))R 0;
-  // Captured layouts may combine numeric binding amendments and
-  // explicit bracket calls. The activation pins each referenced entry
-  // across native calls; the whitelist excludes other context-sensitive
-  // applications, new declarations and global names. Native primitive
-  // adverbs, explicit projection holes and conditional branches do not
-  // require additional environment binding rules.
+  // Captured layouts use the same verified path and native callable
+  // bridges as plain frames. The activation pins each entry across
+  // calls, while the memo owns only exact ordered slot names. New
+  // declarations, nested capture literals and globals still decline.
   if(captured){
     if(b->ng)R 0;
     for(I i=0;i<b->n;i++){
@@ -1653,6 +1653,10 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
       if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST ||
          op==IR_NIL || op==IR_POP || op==IR_NEXT || op==IR_BEGIN_STORE || op==IR_STORE ||
          op==IR_MODIFY || op==IR_APPLY || op==IR_LIST || op==IR_HOLE ||
+         op==IR_AMEND || op==IR_PATH || op==IR_EMPTY_PATH ||
+         op==IR_PREFIX || op==IR_PRIMITIVE || op==IR_DERIVE || op==IR_DERIVED ||
+         op==IR_VERB || op==IR_NATIVE_STAGED || op==IR_TOP_WORD ||
+         op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_SEEDED_CHAIN ||
          op==IR_JZ || op==IR_JUMP || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
          op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN)continue;
       R 0;
@@ -1766,19 +1770,20 @@ Z I irReady(K ir,K f,K tree,K **globals){
     K ops=kK(ir)[0];
     for(I i=0;i<ops->n;i+=2){
       I op=kI(ops)[i],slot=kI(ops)[i+1];
-      if(op==IR_MODIFY)slot/=DT_SIZE;
-      else if(op!=IR_LOAD && op!=IR_TARGET_LOAD && op!=IR_STORE)continue;
+      if(op==IR_MODIFY || op==IR_AMEND)slot/=DT_SIZE;
+      else if(op!=IR_LOAD && op!=IR_TARGET_LOAD && op!=IR_STORE && op!=IR_EMPTY_PATH)continue;
       if(slot<0 || slot>=tree->n)R 0;
       K value=EV(DI(tree,slot));
       if(!irNumeric(value)){
         // Bracket targets may be materialized arrays, dictionaries or
         // callables; application/indexing is still the native bridge.
-        // General read-only operands may be materialized data, exactly
-        // as in plain frames. A store/modification destination still
-        // requires numeric data on entry; pure each chains accept lists.
+        // General read-only operands and indexed destinations may be
+        // materialized data. Direct STORE/MODIFY still require numeric
+        // destinations on entry; pure each chains accept lists.
         if(op==IR_TARGET_LOAD && value &&
            (value->t!=7 || (value->n>=1 && value->n<=3)))continue;
         if(op==IR_LOAD && value && ((general && value->t!=7) || (lists && value->t==0)))continue;
+        if((op==IR_AMEND || op==IR_EMPTY_PATH) && value && value->t<=6)continue;
         R 0;
       }
     }
@@ -1936,7 +1941,7 @@ Z K irPendingCapture(K f){
   R pending && pending->t==7 && pending->n==3?pending:0;
 }
 #ifdef DEBUG
-__thread I irRawWarmHits=0;
+__thread I irRawWarmHits=0,irWordDirectHits=0;
 #endif
 
 // Normal functions store the program directly; independent instances
@@ -1981,7 +1986,28 @@ Z K irInvoke(K f,K args,I self){
   V w[2]={&target,0};
   I oldstk=stk,oldstk1=stk1;
   irCalls++;
-  K z=_ex0(w,args,1,0);
+  K z;
+  // A materialized word function ending in an ordinary verb has no
+  // brace-value context transition or bracket-adverb special case.
+  // With complete argument positions, _ex0 merely wraps then unwraps
+  // the target before invoking vf_ex. Leave holes, adverbs, overloaded
+  // verbs and enclosing-function linkage on the full native bridge.
+  I direct=0;
+  if(!self && !active && KONA_IR && target->t==7 && target->n==1 &&
+     !encp && !encf && !cls && !fsf && !fer && !fer1 && !prj && !prj2 &&
+     !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && args->t==0 && args->n){
+    K code=kVC(target);
+    if(code && code->t==-4 && code->n>=2){
+      V last=kW(target)[code->n-2];
+      if(irArrayVerb(last,1) || irArrayVerb(last,2)){
+        direct=1;DO(args->n,if(!kK(args)[i])direct=0)
+      }
+    }
+  }
+  #ifdef DEBUG
+  if(direct)irWordDirectHits++;
+  #endif
+  z=direct?vf_ex(&target,args):_ex0(w,args,1,0);
   irCalls--;
   stk=oldstk;stk1=oldstk1;
   cd(target);
@@ -2079,7 +2105,7 @@ Z K irAmend(K *slot,K indices,I verb,K rhs){
 Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
   K z=0,a,b;
   I sp=0,assigning=0,errorScopes=0,outerStores=0;K *constants=p->constants;
-  I topData=p->flags&IR_TOP_DATA;
+  I topData=p->flags&IR_TOP_DATA,captured=ir && irCaptureCache(f);
   for(I pc=0;pc<p->n;pc+=2){
     I op=p->code[pc],arg=p->code[pc+1];
     if(interrupted){interrupted=0;BE;goto cleanup;}
@@ -2305,7 +2331,8 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       // A sequence can change the type of its destination after entry.
       // Do not restart the statement: use the native empty-path amend
       // with the already evaluated RHS. Numeric loops retain the fast path.
-      if((topData || ((p->flags&IR_LIVE_WRITES) && index>=IR_MAX)) && (!irNumeric(*slot) || !irNumeric(stack[sp-1]))){
+      if((topData || captured || ((p->flags&IR_LIVE_WRITES) && index>=IR_MAX)) &&
+         (!irNumeric(*slot) || !irNumeric(stack[sp-1]))){
         K owner=0,path=newK(0,0);if(!path)goto cleanup;
         if(index>=IR_MAX)slot=irAmendGlobal(p,f,globals,index-IR_MAX,&owner);
         if(!slot || !*slot){cd(path);cd(owner);VLE;goto cleanup;}
@@ -2472,7 +2499,7 @@ Z K exIR(K ir,K f,K tree,K **globals){
 
 //For -7 (7-0) CONJ is unexecuted brackets. For 7-{1,2,3} it's 0-type with NULLs
 //K3.2 Bug - {b:1_,/";a",/:$a:!x; "{[",b,"]a3}[" ,(1_,/";",/:$a ),"]" } 67890  --> Sometimes works, sometimes stack error, sometimes crash
-K vf_ex(V q, K g)
+Z K vfKnown(V q, K g,I known)
 {
   VCHK(g);
   if (interrupted) {interrupted=0; R BE;}
@@ -2493,7 +2520,7 @@ K vf_ex(V q, K g)
       if(kK(h)[CODE]->n==3 && (*(K*)(kS(kK(h)[CODE])[0]))->t==0 ) { z=dot(*(K*)(kS(kK(h)[CODE])[0]),g); GC; }
       if((UI)kK(kK(h)[CODE])[1]==0x3a && g->t==0 ){ z=dot( *(K*)(kS(kK(h)[CODE])[0]), kK(g)[0] ); GC; } } }
 
-  n=valence(q); I ee=0;
+  n=known>=0?known:valence(q); I ee=0;
   if(q>(V)DT_SIZE){
     // O("DBG: q>(V)DT_SIZE valence=%lld\n",n);
     K e=*(K*)q;
@@ -2747,6 +2774,8 @@ cleanup:
   R z;
 }
 
+K vf_ex(V q,K g){R vfKnown(q,g,-1);}
+
 //Could probably fold ex0 into this function
 Z V ex_(V a, I r)//Expand wd()->7-0 types, expand and evaluate brackets
 {
@@ -2924,7 +2953,7 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
 
     if(z->t!=7 ||z->n!=1||(j<k->n && !(0==j && k->n==1))) {    //(0==j untested) project if necessary, reuse vf_ex.
       if(encf && DT_SIZE<(UI)&z)x=vf_ex(&encf,k);
-      else x=vf_ex(&z,k);
+      else x=vfKnown(&z,k,j);
       if(encp!=3)cd(z);
       CDk(R z=x);
     }
@@ -2934,8 +2963,9 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
       I i=p->n-2; //not the terminating NULL, but the entry before
       V*q=(V*) kK(p)+i;
 
-      K t=0; if(k->n==1) t=first(k);
-      if((k->n>1 || (t && t->n==1)) && !sva(*q) && adverbClass(*q))
+      K t=0; I adv=adverbClass(*q);
+      if(adv && k->n==1) t=first(k);
+      if(adv && (k->n>1 || (t && t->n==1)) && !sva(*q))
       { if(k->n==1 && !prj2){
 	  // === 181010AP resize, because of KP_MIN=5 ===
           if(6!=k->t){I v=0;kap(&k,&v);}
@@ -2954,7 +2984,7 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
       /////////////////////////
       if(z->t==7 && z->n==1 && kK(kK(z)[CODE])[0]==offsetSSR && k->t==0 && k->n==3 && ABS(kK(k)[2]->t)==-3)
          {kK(k)[2]=enlist(kK(k)[2]); cd(x);}
-      x=vf_ex(&z,k); cd(z); z=x; //copy/paste
+      x=vfKnown(&z,k,j); cd(z); z=x;
       /////////////////////////
     }
   }

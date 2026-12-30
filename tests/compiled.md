@@ -836,3 +836,15 @@ numeric-to-character argument changes, callable operands, and
 right/target/left order (including a trapped left failure). DEBUG
 tests evict CACHE_WD to verify reusable eligible programs; a
 context-changing callable-left case also checks safe reuse or fallback.
+
+### Captured paths and native callable dispatch
+
+The DEBUG suite checks cold publication and warm execution after removal
+of CACHE_WD for multidimensional replacement and augmentation, wildcard
+and empty paths, native primitive brackets, named prefix/adverb calls,
+and seeded nested adverbs. A separate retained-result fixture verifies
+copy-on-write and sibling environment independence with a callable RHS.
+Repeated projection/composition calls assert direct native dispatch
+without a synthetic singleton word-result list. The differential suite
+also exercises dictionary paths, rank/length errors and both projection
+hole positions. All native kernels are retained.

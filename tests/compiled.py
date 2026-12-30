@@ -1058,6 +1058,32 @@ def test():
         expressions.append(f"f:{{[a]{{[b]+/a+b}}[{b}]}};f {v};f {v}")
         expressions.append(f"f:{{[a;h]{{[b]a+:h[b];a}}[{b}]}};"
                            f"(f[{a};{{x*2}}];f[{c};{{x+1}}])")
+    # Captured paths and native callable bridges, including warm projections.
+    expressions.extend([
+        'f:{[a]{[b]a[1;0]+:b;a}};p:f(1 2;3 4);p[2];p[4]',
+        'f:{[a]{[b]a[;1]+:b;a}};p:f(1 2;3 4);p[2];p[4]',
+        'f:{[a]{[b]a[0;1]:b;a}};p:f(1 2;3 4);p[8];p[9]',
+        'f:{[a]{[b]a[1;0]+:b;a}};p:f(1 2;3 4);q:f(5 6;7 8);p[2];(p[1];q[4])',
+        'f:{[a]{[b]a[;1]+:b;a}};p:f(1 2;3 4);p[2];@[p;1 2 3;:];p[4]',
+        'f:{[a;h]{[b]h a+b}};p:f[3;{x*2}];(p[2];p[4])',
+        "f:{[a;h]{[b]h' a+b}};p:f[1 2 3;{x*2}];(p[2];p[4])",
+        'f:{[a;h]{[b]a h/b}};p:f[3;{x+y}];(p[1 2];p[4 5])',
+        'f:{[a]{[b]+[a;b]}};p:f 3;(p[2];p[4])',
+        'f:{[a]{[b]a+/:b}};p:f 3;(p[1 2];p[4 5])',
+        "f:{[a;h]{[b]h'[a+b]}};p:f[1 2 3;{x*2}];(p[2];p[4])",
+        "f:{[a]{[b]a +/'b}};p:f 3;(p[(1 2;3 4)];p[(4 5;6 7)])",
+        'f:{[a]{[b]a[]+:b;a}};p:f(1 2;3 4);p[2];p[4]',
+        'f:{[a;h]{[b]h (a+b)}};p:f[3;{x*2}];(p[2];p[4])',
+        'f:{[a;h]{[b]a[1;0]+:h[b];a}};p:f[(1 2;3 4);{x*2}];p[2];p[3]',
+        'f:{[a]{[b]a[1;0]+:b;a}};p:f(1 2;3 4);q:f(5 6;7 8);old:p[2];p[1];(old;q[4])',
+        'f:{[a]{[b]a[1;0]+:b;a}};p:f(1 2;3 4);p[2];@[p;1 2 3;:];p[4]',
+        'd:.((`row;10 20);(`other;30 40));f:{[a]{[b]a[`row;1]+:b;a}};p:f[d];p[2];p[4]',
+        'p:+[10;];f:{p[x]};(f[2];f[1 2 3];f[5])',
+        'p:-[;10];f:{p[x]};(f[20];f[1 2 3];f[5])',
+        'p:2*3+;f:{p[x]};(f[2];f[1 2 3];f[5])',
+        "p:+[10;];f:{p[x]};+/f'!1000",
+        "p:2*3+;f:{p[x]};+/f'!1000",
+    ])
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

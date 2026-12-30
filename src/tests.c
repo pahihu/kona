@@ -1270,6 +1270,16 @@ Z void testsIR(){
     {"f:{[a]{[b]a[b]}};p:f (10;\"ab\";30);p[1]","p[2]","\"ab\"","30"},
     {"f:{[a]{[h]h[a]}};p:f 3;p[{x*2}]","p[10 20 30 40]","6","40"},
     {"d:.((`a;10);(`b;20));f:{[a]{[b]a[b]}};p:f[d];p[`b]","p[`a]","20","10"},
+    {"f:{[a]{[b]a[1;0]+:b;a}};p:f(1 2;3 4);p[2]","p[4]","(1 2;5 4)","(1 2;9 4)"},
+    {"f:{[a]{[b]a[;1]+:b;a}};p:f(1 2;3 4);p[2]","p[4]","(1 4;3 6)","(1 8;3 10)"},
+    {"f:{[a]{[b]a[0;1]:b;a}};p:f(1 2;3 4);p[8]","p[9]","(1 8;3 4)","(1 9;3 4)"},
+    {"f:{[a]{[b]a[]+:b;a}};p:f(1 2;3 4);p[2]","p[4]","(3 4;5 6)","(7 8;9 10)"},
+    {"f:{[a;h]{[b]h (a+b)}};p:f[3;{x*2}];p[2]","p[4]","10","14"},
+    {"f:{[a;h]{[b]h' a+b}};p:f[1 2 3;{x*2}];p[2]","p[4]","6 8 10","10 12 14"},
+    {"f:{[a;h]{[b]a h/b}};p:f[3;{x+y}];p[1 2]","p[4 5]","6","12"},
+    {"f:{[a]{[b]+[a;b]}};p:f 3;p[2]","p[4]","5","7"},
+    {"f:{[a;h]{[b]h'[a+b]}};p:f[1 2 3;{x*2}];p[2]","p[4]","6 8 10","10 12 14"},
+    {"f:{[a]{[b]a +/'b}};p:f 3;p[(1 2;3 4)]","p[(4 5;6 7)]","6 10","12 16"},
   };
   DO(AE(capturedMore),
     x=X(capturedMore[i].cold);p=X("p");
@@ -1283,6 +1293,36 @@ Z void testsIR(){
     irCheck(capturedMore[i].warm,x&&expected&&matchI(x,expected)&&body&&body->t==0
         &&!kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(expected);cd(p);
   )
+  // The same layout memo is shared, but mutation targets must be private.
+  {
+  x=X("f:{[a;h]{[b]a[1;0]+:h[b];a}};p:f[(1 2;3 4);{x*2}];q:f[(5 6;7 8);{x+1}]");cd(x);
+  p=X("p");q=X("q");
+  x=X("p[2]");K old=ci(x);captureCache=kV(p)[CACHE_IR];
+  captureIR=captureCache&&captureCache->t==0&&captureCache->n==2?kK(captureCache)[1]:0;
+  K expected=X("(1 2;7 4)");
+  irCheck("captured path with callable RHS compiles",x&&expected&&matchI(x,expected)&&captureIR&&captureIR->t==0);cd(x);cd(expected);
+  cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+  x=X("p[3]");expected=X("(1 2;13 4)");
+  irCheck("captured path warms after callable RHS",x&&expected&&matchI(x,expected)&&!kV(p)[CACHE_WD]);cd(x);cd(expected);
+  expected=X("(1 2;7 4)");irCheck("captured path detaches shared result",old&&expected&&matchI(old,expected));cd(old);cd(expected);
+  x=X("q[4]");expected=X("(5 6;12 8)");
+  irCheck("captured path sibling has independent environment",x&&expected&&matchI(x,expected)&&
+    kV(q)[CACHE_IR]==captureCache&&!kV(q)[CACHE_WD]&&DI(kV(p)[CACHE_TREE],1)!=DI(kV(q)[CACHE_TREE],1));
+  cd(x);cd(expected);cd(p);cd(q);
+  struct {S init,call,expect;} wordCalls[]={
+    {"g:+[10;];f:{g[x]};f[1]","f[1 2 3]","11 12 13"},
+    {"g:-[;10];f:{g[x]};f[1]","f[1 2 3]","-9 -8 -7"},
+    {"g:2*3+;f:{g[x]};f[1]","f[1 2 3]","8 10 12"},
+  };
+  DO(AE(wordCalls),
+    x=X(wordCalls[i].init);cd(x);f=X("f");K program=kV(f)[CACHE_IR];
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;I hits=irWordDirectHits;
+    x=X(wordCalls[i].call);K expected=X(wordCalls[i].expect);
+    irCheck("warm projection/composition directly dispatches",x&&expected&&matchI(x,expected)&&
+      irWordDirectHits==hits+1&&program&&program->t==0&&kV(f)[CACHE_IR]==program&&!kV(f)[CACHE_WD]);
+    cd(x);cd(expected);cd(f);
+  )
+  }
   // Every single-adverb instruction must be usable without the word cache.
   struct {S cold,warm,cv,wv;} adverbs[]={
     {"f:{+/x};f 1 2 3","f 4 5 6","6","15"},

@@ -792,3 +792,29 @@ when their semantics and context are identical to the general application.
   integer division and the existing SVD relative cutoff; when the
   design is underdetermined sum only over actual RHS observations,
   not padded SVD rows. No historical oracle was changed.
+
+### Captured paths and native word dispatch
+
+- Exact-layout captured bytecode accepts verified AMEND, PATH and
+  EMPTY_PATH and staged native prefix/infix, primitive brackets, derived
+  descriptors and seeded primitive chains. Resolve the destination only
+  after evaluating the path and RHS; omitted path selectors are nil,
+  not projection holes. Preflight checks each referenced destination
+  and target; direct STORE/MODIFY still require numeric entry values.
+  Native amendments and callable bridges pin individual entries over
+  calls, not the expandable dictionary or a cached activation pointer.
+- Detaching a shared list/dictionary in dot_ref must also refresh the
+  local borrowed value used for recursive descent. Otherwise a nested
+  amendment writes into the old shared object instead of its new slot.
+  Test a retained result, a second warm call and private sibling capture
+  slots even when both instances share the same exact-layout program.
+- A materialized type-7 word function ending in a whitelisted array verb
+  can enter vf_ex directly from IR when arguments have no holes and
+  special enclosing, projection, error and debugger state is absent.
+  The full native bridge remains authoritative for adverbs, explicit-hole
+  projections and brace linkage. Reuse an already computed valence only
+  when the target is unchanged; do not cache valence in descriptors.
+- Captured globals, new inner declarations, nested capture literals,
+  arbitrary composition construction in a captured frame and ambiguous
+  multiword prefix targets retain fallback. Extend those separately with
+  exact-layout, native-context and cache-eviction tests.
