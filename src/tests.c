@@ -8,6 +8,7 @@
 #include "0.h"
 #include "ko.h"
 #include "kx.h"
+#include "kr.h"
 #include "vg.h"
 #include "vc.h"
 
@@ -485,6 +486,25 @@ Z void testsIR(){
   irCheck("top-level loop error unwinds once",fer>0&&irTopHits==hits+1);cd(result);
   fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
   result=X("seq");irCheck("top loop stops on second iteration",result&&result->t==1&&*kI(result)==2);cd(result);
+  // A file record must execute its decoded instructions, not merely
+  // produce the same result by reparsing its saved source.
+  K record=krCompileEntry("krbase:40");
+  I ready=record && kK(record)[4]->t==0 && krValidateEntry(record);
+  I before=irTopHits;
+  result=ready?krExecuteEntry(record,"invalid fallback source"):0;
+  irCheck("persistent IR direct dispatch",ready && result && result->t==1 &&
+      *kI(result)==40 && irTopHits==before+1);
+  cd(result);cd(record);
+  record=krCompileEntry("krfn:{x+2}");
+  ready=record && kK(record)[4]->t==0 && krValidateEntry(record);
+  before=irTopHits;
+  result=ready?krExecuteEntry(record,"invalid fallback source"):0;
+  irCheck("persistent IR independent literal dispatch",ready && result && irTopHits==before+1);
+  cd(result);cd(record);
+  result=X("krfn[krbase]");K saved=X("krfn");
+  irCheck("persistent brace first call has no parsed words",result && result->t==1 &&
+      *kI(result)==42 && saved && saved->t==7 && kV(saved)[CACHE_IR] && !kV(saved)[CACHE_WD]);
+  cd(result);cd(saved);
   cd(KTREE);KTREE=Kd();
   }
   K x=X("f:{x-y*z};f[10;2;3]"),f=X("f");

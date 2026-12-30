@@ -1019,3 +1019,20 @@ when their semantics and context are identical to the general application.
 - Preserve compiler and independent parallel fast paths when possible.
   General thread snapshots must not claim reactive semantics until their
   private dependency cache is faithfully transferred. See REACTIVE.md.
+
+### Persistent scripts
+
+- Keep `\\kr` non-executing: compile entries against a private namespace,
+  record name-creation policies and relocate at load time. Do not retain
+  parser addresses or capture live globals. Preserve the source-only and
+  preflight fallback paths; never replay an executed IR entry.
+- Validate the entire .kr artifact (including all operand bounds and
+  stack/control flow) before executing any record. Maintain the format
+  version and dispatch ABI hash; do not extend the opcode whitelist
+  without an equivalent validation rule. Do not alter native K data
+  serialization to implement this separate format.
+- Publish a complete artifact atomically. Explicit .k bypasses .kr;
+  extensionless load prefers .kr even if the source is newer. Document
+  any newly compiled or fallback constructs in KR.md. Run make test-kr
+  in addition to the normal debug, compiled, idiom, parallel and reactive
+  regressions.
