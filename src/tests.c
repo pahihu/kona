@@ -1881,6 +1881,22 @@ Z void testsParallel(void)
     TC_("(,\"0\";,\"1\";,\"2\")", "{$x}':!3")
     TC_("(1 2;2 3;3 4)", "{x,x+1}':1 2 3")
     TC_("3 5 7", "{x+1}':2 4 6")
+    before=parallelJobs;
+    TC_("2 5 10 17", "g:{x*x};f:{g[x]+1};f':1 2 3 4")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),4):0)))O("\nFailed: general named call worker count\n");
+    before=parallelJobs;
+    TC_("8 9 10 11", "maker:{[a]{x+a}};c:maker[7];c':1 2 3 4")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),4):0)))O("\nFailed: captured closure worker count\n");
+    before=parallelJobs;
+    TC_("1 2 6 24", "f:{:[x<2;1;x*_f[x-1]]};f':1 2 3 4")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),4):0)))O("\nFailed: recursive worker count\n");
+    before=parallelJobs;
+    TC_("-3 -7 -11", "{+/(-:':x)}':(1 2;3 4;5 6)")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),3):0)))O("\nFailed: nested worker count\n");
+    if(count[i]){
+      TC_("0", "g:0;f:{.k.g+:x;.k.g};r:f':1 2 3 4;g")
+    }
+
   )
   parallelTasks=saved;
 }

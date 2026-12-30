@@ -909,20 +909,30 @@ when their semantics and context are identical to the general application.
   dyadic each-pair semantics, including nested and seeded forms. Signed
   subtask counts are configured by `-s N` and `\s N`; zero is serial,
   and negative process counts are unavailable on Windows.
-- Do not run the general evaluator concurrently in threads. Thread jobs
-  use a verified numeric-only IR subset or audited native kernels,
-  private operand/frame/global copies and TLS diagnostics. Worker-local
-  allocator lanes refill from and return to the central pool in batches;
-  release-build object allocation and private reference counting do not
-  take the central lock. DEBUG retains its global tracking gate.
-  Protect interning and complete symbol scratch-mark operations with the
-  symbol lock (always acquire it before the allocator lock); immutable
-  symbol names and hashes are safe to read without the lock. Refcounts
-  and arbitrary interpreter state are NOT generally thread-safe.
-  Decline unsafe shapes before executing any item; do not retry an
-  execution error on the legacy path. Keep the console/timer evaluation
-  gate held while workers are live. The private certification compiler
-  may run even when ordinary IR dispatch is disabled.
+- Keep verified numeric IR/native kernels as the cheap parallel tier.
+  General thread jobs install a TLS interpreter context with a private
+  namespace, input range, lexical contexts, mutable callable state and
+  remapped borrowed word slots. Never expose mutable parent slots or
+  activation caches to workers. Only immutable brace source and verified
+  plain-data IR graphs may be shared; mark their reference counts shared
+  before publishing jobs. Shared counts use atomic updates (or a pool
+  lock fallback); private counts use ordinary arithmetic. Do not read an
+  object after releasing a nonfinal reference.
+- Worker-local allocator lanes refill from and return to the central pool
+  in batches; release-build private allocation takes no central lock.
+  DEBUG retains its global tracking gate. Protect interning and complete
+  symbol scratch-mark operations with the symbol lock (always acquire it
+  before the allocator lock); immutable symbol names/hashes are safe.
+- General-worker global changes stay within their contiguous chunk, and
+  nested parallel calls run serially inside that context. Reject foreign
+  calls, external I/O, backslash commands, tracing, process/environment
+  changes and workspace statistics before touching external state.
+  Only ordinary data results may escape a general worker; functions may
+  be invoked/created there but must not escape with borrowed slots.
+- Never retry a failed snapshot or execution on the parent. Keep the
+  console/timer/IPC evaluation gate held while workers are live.
+  The private certification compiler may run even when ordinary IR
+  dispatch is disabled. See EACH-PARALLEL.md for the precise semantics.
 - Process jobs inherit a snapshot and return only native serialized data
   from contiguous ranges through private temporary files. Reap all child
   PIDs on every exit and preserve input order, ordinary demotion and the

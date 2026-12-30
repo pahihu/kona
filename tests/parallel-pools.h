@@ -60,6 +60,33 @@ Z I poolAccountingTest(void)
   }
   R ok;
 }
+// Multiple simultaneous owners of one immutable object, including the
+// last release on a worker and recursive release of a shared child.
+Z void *sharedRefWorker(void *arg){
+  K x=arg;
+  parallelPoolEnter();
+  for(I i=0;i<100000;i++){
+    K a=ci(x),b=ci(kK(a)[0]);cd(b);cd(a);
+  }
+  cd(x);
+  parallelPoolLeave();
+  R 0;
+}
+Z I sharedRefTest(void){
+  K before=mstat();I used=kI(before)[0];cd(before);
+  K x=newK(0,1);kK(x)[0]=newK(-1,32);
+  shareK(kK(x)[0]);shareK(x);
+  K values[4];pthread_t threads[4];I started=0;
+  DO(4,values[i]=ci(x))
+  cd(x);
+  parallelPoolBegin();
+  for(;started<4;started++)if(pthread_create(threads+started,0,sharedRefWorker,values[started]))break;
+  DO(started,if(pthread_join(threads[i],0))abort();)
+  parallelPoolEnd();
+  for(I i=started;i<4;i++)cd(values[i]);
+  K after=mstat();I ok=kI(after)[0]==used;cd(after);
+  R started==4&&ok;
+}
 Z I testsParallelPools(void)
 {
   PoolTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
@@ -74,5 +101,6 @@ Z I testsParallelPools(void)
     cd(jobs[i].result);
   }else cd(jobs[i].input);)
   I accounting=poolAccountingTest();
-  R started==4&&ok&&accounting;
+  I refs=sharedRefTest();
+  R started==4&&ok&&accounting&&refs;
 }

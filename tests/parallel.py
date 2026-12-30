@@ -46,6 +46,38 @@ for no_ir in [False, True]:
             assert actual == expected, (mode, no_ir, source, expected, actual)
 print("Each-parallel expressions: %d PASS" % (2 * len(modes) * len(cases)))
 
+# General evaluator on private worker snapshots, including cold/warm code,
+# recursive lookup, captured activations, projections and nested adverbs.
+general_cases = [
+    "f:{:[x<2;1;x*_f[x-1]]};f':1 2 3 4 5",
+    "g:{x*x};f:{g[x]+1};f':1 2 3 4",
+    "maker:{[a]{x+a}};c:maker[7];c':1 2 3 4",
+    "maker:{[a]{x+a}};f:{c:maker[x];c[10]};f':1 2 3 4",
+    "f:{[x;y]x,y};g:f[5;];g':1 2 3 4",
+    "f:{(+/x;#x)};f':(1 2;3 4 5;6 7)",
+    "{?x}':(`a`b`a;`c`b`c;`b`a)",
+    "{<x}':(`a`b`a;`c`b`c;`b`a)",
+    "{(x _in 2 4)}':1 2 3 4",
+    "{+/(-:':x)}':(1 2;3 4;5 6)",
+    "f:{a:!x;do[2;a:a+1];a};f':1 2 3 4",
+    "{x _rematch \"a.*\"}':(\"abc\";\"bbb\";\"acd\")",
+    "f:{x+1};g:{(f[x];x)};do[5;r:g':1 2 3 4];r",
+    "f:{a:x+1;a};f[0];g:{f[x],x};g':1 2 3 4",
+]
+for no_ir in [False, True]:
+    for source in general_cases:
+        expected = run(0, source, no_ir)
+        for mode in [1, 3, 16]:
+            assert run(mode, source, no_ir) == expected, (mode, no_ir, source)
+    source = "g:0;f:{.k.g+:x;.k.g};r:f':1 2 3 4 5 6;(r;g)"
+    assert run(3, source, no_ir) == "(1 3 3 7 5 11\n 0)"
+    # Seed a deterministic independent stream per chunk. Parent seed is
+    # stable across invocations, so scheduling cannot reorder the draws.
+    source = "{3 _draw x}':10 20 30 40"
+    assert run(3, source, no_ir) == run(3, source, no_ir)
+print("General thread snapshot expressions: %d PASS" % (2 * 3 * len(general_cases)))
+print("Worker namespace isolation and deterministic chunk RNG: PASS")
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args
@@ -71,7 +103,7 @@ else:
     os.close(slave)
     try:
         # Worker error must not terminate the console or replay the call.
-        os.write(master, b"\\e 0\n\\s\n{x+1 2}':(1 2;1 2 3;1 2)\n\\s -2\n\\s\n{x*x}':1 2 3\n{x+`bad}':!4\n{[x]{x}}':1 2\n{_exit x}':1 2\n\\s 0\n\\s\n1+1\n\\\\\n")
+        os.write(master, b"\\e 0\n\\s\n{x+1 2}':(1 2;1 2 3;1 2)\n{_exit x}':1 2\n{`0:$x}':1 2\n{[x]{x}}':1 2\n\\s -2\n\\s\n{x*x}':1 2 3\n{x+`bad}':!4\n{[x]{x}}':1 2\n{_exit x}':1 2\n\\s 0\n\\s\n1+1\n\\\\\n")
         data = bytearray()
         until = time.monotonic() + 15
         while time.monotonic() < until:
@@ -89,7 +121,7 @@ else:
                 break
         assert child.wait(timeout=2) == 0
         lines = [line.strip() for line in data.decode().splitlines() if line.strip()]
-        assert lines == ["3", "length error", "-2", "1 4 9", "type error", "nonce error", "subtask error", "0", "2"], lines
+        assert lines == ["3", "length error", "parallel side effect error", "parallel side effect error", "parallel result error", "-2", "1 4 9", "type error", "nonce error", "subtask error", "0", "2"], lines
     finally:
         if child.poll() is None:
             child.kill()
