@@ -4,11 +4,12 @@ Source: *K Reference Manual*, Kx Systems, version 2.0, edition 1 revision 4
 (1998), supplied as `kreflite.pdf`. References below are printed page
 numbers. Reviewed against `misc_fixes` at 5164a9f98923cdc62051a04d21ba619064294893.
 Kona targets K3-style semantics plus local extensions, not exact K2 behavior.
-This review does not change runtime semantics or the original K3 idiom oracle.
+The follow-up aligns reactive semantics and malformed reshape validation;
+it does not change the original K3 idiom oracle.
 
 ## Permanent regressions
 
-Run `make test-k2-reference` (Python 3, optimized `k`). It executes 131
+Run `make test-k2-reference` (Python 3, optimized `k`). It executes 144
 reference-derived cases and 3 explicitly adapted expressions in both the
 normal execution mode and `KONA_NO_IR=1`. All cases are independently
 reviewed against the manual's definition or result; examples are sometimes
@@ -35,8 +36,7 @@ separately. No case is expected to fail.
 
 ## Confirmed differences and compatibility decisions
 
-These probes were run with both execution modes (or verified in source for
-`\i`). They are not unexpected-failure cases in the passing suite. Do not
+These probes were run with both execution modes. They are not unexpected-failure cases in the passing suite. Do not
 change Kona's established K3-compatible behavior simply to match this manual.
 
 | Pages | K2 rule | Current Kona behavior / disposition |
@@ -45,15 +45,14 @@ change Kona's established K3-compatible behavior simply to match this manual.
 | 59, 146–147 | Error trap example `.[=;0;:]` reports a valence error. | Kona returns a successful projection `(0;=[0;])`. This is consistent with Kona's partial-application rules; do not make all underapplication an error. |
 | 74 | A short positive formatting width selects rightmost characters. | `2$2.345` yields `"**"`, not `"45"`; `-2# $2.345` gets that suffix. Width padding agrees in tested cases. |
 | 96, 118 | Dictionary attributes and dynamic value access. | `. d` (unmake) requires separation from `d`; `.d` names an absolute referent. The manual enters dictionary creation and `c.b..c` in separate source entries. Combining them in the same parsed entry can yield nil in Kona (eager resolution of qualified names). Deferred ` ."c.b..c"` returns the intended value. This follows the known namespace limitation in `idioms.md`. |
-| 115–116 | Reshape permits only one negative dimension, exactly -1, otherwise domain error. | `2 -1 -1#1 2` yields shape `2 1 1`; `2 -2 3#1 2` yields two empty lists. This looks like relaxed or missing validation; review separately before tightening because callers may rely on current behavior. |
+| 115–116 | Reshape permits only one negative dimension, exactly -1, otherwise domain error. | Now enforced. The prior check added `-x` for every negative dimension and tested the wrong sign, also risking signed overflow. Inferred extents must divide the input count exactly. See below for intentional Kona extensions and resource guards. |
 | 132, 137 | The text describes a seeded empty fold returning an empty list (but also gives a contradictory concatenation equivalence); seeded empty scan returns an enlisted seed. | `10+/!0` and `10+\!0` both return scalar 10. Preserve current fold behavior; distinguish the scan shape if pursuing K2 compatibility. |
 | 157–158 | Strict local scope and a nested function captures the value at definition. | The published snapshot example passes, including repeated calls. This does not imply full lexical-scope equivalence; the evaluator deliberately retains its existing parent/grandparent linkage. |
 | 226–227 | Vector-from-scalar puts digits in rows and source values in columns. | `10 _vs 1995 1996 1997` returns three rows of four digits. Transpose with `+(10 _vs 1995 1996 1997)` for the rectangular K2 result. Existing scalar-width differences documented in `idioms.md` still apply. |
 
-## Reactive semantics deserve an explicit decision
+## Reactive semantics and inspection
 
-This is the most relevant newly identified mismatch, since Kona recently
-implemented dependencies/triggers. The manual's dependency behavior on pages
+This was the most relevant mismatch in the initial review. The manual's dependency behavior on pages
 35–36 is consistent with the new implementation: last computed value until
 read, manual override until input changes, relative names in the owner's
 directory. Its printed last vector on page 36 is inconsistent with `b[1]:25`;
@@ -76,6 +75,30 @@ source references and transitive invalidation state. See `REACTIVE.md`.
 The `_d`, `_v`, `_i` callback context described on pages 203–204 still merits
 a dedicated audit if full K2 reactive compatibility becomes a goal.
 
+## Validated reshape construction
+
+Malformed negative dimensions (multiple -1, values below -1, integer null)
+now produce `domain`. Nonintegral inferred extents or an explicit zero
+combined with -1 produce `length`. For empty right arguments and otherwise
+positive extents an inferred zero is permitted (`^2 -1#!0` is `2 0`).
+The inferred extent uses the right object's logical item count, including
+an atom count of one for dictionaries/functions.
+
+The existing 50-million per-axis bound also applies to the inferred axis.
+Reachable prefix and aggregate slot counts are checked using division
+before multiplication, against addressable/allocator size arithmetic.
+Construction is bounded to 128 reachable dimensions to protect the native
+recursion stack. A zero axis stops construction; valid trailing dimensions
+are checked but cannot overflow a nonexistent subtree. These are resource
+limits, not a guarantee that every representable allocation fits in memory.
+
+Keep Kona's established K3-compatible empty-input prototype fill and empty
+shape First behavior: for example `3 3#!0` still produces a 3-by-3 zero
+matrix. Also preserve scalar negative take. Null scalar take is rejected
+before computing its absolute value; infinite scalar take continues to
+report `wsfull`. Recursive allocation failures now release partially
+constructed rows rather than returning a list with missing items.
+
 ## Scope and next steps
 
 This is a selective, deterministic language/runtime review, not a claim
@@ -84,8 +107,7 @@ GUI classes, K-Lite product limitations, proprietary file/IPC format
 interop, foreign linking, live console debugging, clock and randomized
 examples are intentionally outside the new suite. Existing compiled,
 idiom, reactive, KR, and C tests still exercise their own contracts.
-Most important follow-ups: decide the trigger rules before making any
-behavior change, implement/define `\i` if desired, audit malformed reshape
-validation and seeded empty scan. Keep the tests with the existing
+The remaining follow-ups include callback context variables and seeded
+empty scan. Keep the tests with the existing
 compiler/word differential workflow; no whole-array operations are replaced
 by scalar execution.

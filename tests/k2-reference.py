@@ -149,6 +149,23 @@ CASES += [
     ('164 self-trigger suppression', 'a:1;a..t:"a:3";a:2;a', '3'),
 ]
 
+# K2 malformed dimension cases and checked construction extensions.
+CASES += [
+    ('116 repeated inferred dimension', '@[.:;"2 -1 -1#1 2";:]', '(1;"domain")'),
+    ('116 invalid negative dimension', '@[.:;"2 -2 3#1 2";:]', '(1;"domain")'),
+    ('116 indivisible extent', '@[.:;"2 -1#1 2 3";:]', '(1;"length")'),
+    ('116 ambiguous inferred extent', '@[.:;"0 -1#1";:]', '(1;"length")'),
+    ('116 inferred empty extent', '^2 -1#!0', '2 0'),
+    ('116 null dimension', '@[.:;"2 0N#1";:]', '(1;"domain")'),
+    ('116 null scalar take', '@[.:;"0N#1";:]', '(1;"domain")'),
+    ('116 overflow before allocation', '@[.:;"50000000 50000000 50000000#1";:]', '(1;"limit")'),
+    ('116 overflow in inferred product', '@[.:;"50000000 50000000 -1#1";:]', '(1;"length")'),
+    ('116 zero short-circuit shape', '^0 50000000 50000000 50000000#1', ',0'),
+    ('116 depth bound', '@[.:;"(129#1)#1";:]', '(1;"limit")'),
+    ('116 atom inference', '^ -1 1# .((`a;1);(`b;2))', '1 1'),
+    ('116 warm reshape validation', 'f:{x#y};p:f[2 -1;!4];q:f[2 -1;!6];(^p;^q)', '(2 2;2 3)'),
+]
+
 # Explicit Kona adaptations (not claims that the K2 expressions agree).
 ADAPTATIONS = [
 ('62 floating division','1e-12>_abs (5%3.0)-1.6666666666666667','1'),

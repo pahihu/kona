@@ -1053,3 +1053,16 @@ when their semantics and context are identical to the general application.
   definition and occurrence before starting evaluation; bound every
   length, count, operand and reference. Benchmark repeated and distinct
   entries and native array workloads against the previous format.
+
+### Reshape validation
+
+- Validate all shape components before allocating rows. Permit at most one
+  -1, no other negative dimensions; infer only an integral extent from the
+  logical right count. An explicit zero plus -1 is ambiguous; infer zero
+  for an empty right argument with otherwise positive axes. Preserve Kona's
+  prototype fill for explicit positive shapes and negative scalar take.
+- Check reachable prefix/aggregate sizes before multiplication, keep the
+  per-axis limit, and bound recursive construction depth. A zero extent
+  ends construction but trailing dimension syntax must still be valid.
+  Never take the signed absolute value of integer null. Release partially
+  allocated rows on error.

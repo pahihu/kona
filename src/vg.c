@@ -8,6 +8,7 @@
 #include "vg.h"
 
 #include "mt.h"
+#include <stdint.h>
 
 /* grade / grouping / sorting / shape verbs */
 
@@ -420,14 +421,14 @@ K last(K a)
 }
 
 Z K reshaper(K a, K b, I d, I f, I* p)
-{ //a is non-empty int vector with: (0 0s, 0 -1s),(1 -1),or(1+ 0s)
+{ // Shape and inferred extent were fully validated before allocation.
   I bt=b->t, bn=b->n;
   I v=kI(a)[d];
   I g=!v||a->n==d+1?1:0;//hit bottom?
   I t= (g && bt<5)?-ABS(bt):0;// 2 3 4 0 #/: (_n;{x})
   I n=-1==v?f:v;//f is missing factor
   K z=newK(t,n); U(z)
-  if(!g)DO(n,kK(z)[i]=reshaper(a,b,d+1,f,p))
+  if(!g)DO(n,kK(z)[i]=reshaper(a,b,d+1,f,p);if(!kK(z)[i]){cd(z);R 0;})
   else if(4==ABS(bt))DO(n,kS(z)[i]=bn?kS(b)[++*p%bn]:LS)
   else if(3==ABS(bt))DO(n,kC(z)[i]=bn?kC(b)[++*p%bn]:' ')
   else if(2==ABS(bt))DO(n,kF(z)[i]=bn?kF(b)[++*p%bn]:0.0)
@@ -437,27 +438,55 @@ Z K reshaper(K a, K b, I d, I f, I* p)
   R z;
 }
 
+/* Keep the existing per-axis limit, including an inferred axis. The
+ * recursive constructor must not start until all dimensions are valid and
+ * every reachable prefix/aggregate allocation count is representable. */
+#define RESHAPE_AXIS_LIMIT 50000000
+#define RESHAPE_DEPTH_LIMIT 128
 K reshape(K a, K b)
 {
-  I an=a->n, bn=b->n;
-  if(!an)R first(b);//sic
-  I ns=0,x,y=-1;
-  DO(an,
-     x=kI(a)[i];
-     if(50000000<x) R LMT;
-     if(0>x){ns-=x;})//If any <0, only one -1
-  P(ns < -1,DOE)
-  I p=1; DO(an, p*=kI(a)[i])//Product over
-  P(ns<0 && (!p || !bn || bn%p),LE)
-  R reshaper(a,b,0,p?ABS(bn/p):0,&y);
+  I an=a->n,bn=countI(b),inferred=-1,zero=0,f=0,y=-1;
+  if(!an)R first(b); // Kona accepts empty shape as First.
+  DO(an,I x=kI(a)[i];
+    if(x<0){if(x!=-1 || inferred>=0)R DOE;inferred=i;}
+    else{if(x>RESHAPE_AXIS_LIMIT)R LMT;if(!x)zero=1;})
+  if(inferred>=0){
+    // With an explicit zero the missing extent is not determined.
+    if(zero)R LE;
+    if(bn){
+      I factor=1;
+      DO(an,if(i!=inferred){I x=kI(a)[i];if(factor>bn/x)R LE;factor*=x;})
+      if(bn%factor)R LE;
+      f=bn/factor;
+    } // Empty input with positive other axes uniquely infers zero.
+    if(f>RESHAPE_AXIS_LIMIT)R LMT;
+  }
+  /* Account for total slots of the nested result, not only the leaf
+   * product. A zero axis ends construction; later axes are validated
+   * above but cannot overflow a nonexistent subtree. Bound counts by
+   * addressable storage and the allocator's signed size arithmetic. */
+  uI maxBytes=MIN((uI)SIZE_MAX,(uI)LLONG_MAX);
+  uI limit=maxBytes/(3*sizeof(I)+MAX(sizeof(K),sizeof(I))+1),prefix=1,total=0;
+  DO(an,I x=i==inferred?f:kI(a)[i];
+    if(i>=RESHAPE_DEPTH_LIMIT)R LMT;
+    if(!x)break;
+    if(prefix>limit/(uI)x)R LMT;
+    prefix*=x;
+    if(total>limit-prefix)R LMT;
+    total+=prefix;)
+  R reshaper(a,b,0,f,&y);
 }
 
 K take(K a, K b)
 {
  I bt=b->t, bn=b->n;
- I n=ABS(*kI(a)), m=MAX(1,bn), k= *kI(a) % m;
+ I requested=*kI(a);
+ P(requested==IN,DOE)
+ P(requested==II || requested==-II,ME)
+ I n=ABS(requested), m=MAX(1,bn), k=requested%m;
  k=k<0?bn+k:0;
  I t=bt<5?-ABS(bt):0;
+ P((uI)n>(MIN((uI)SIZE_MAX,(uI)LLONG_MAX)-3*sizeof(I)-1)/bp(t),LMT)
  K z=newK(t,n);U(z)
  if     (4==ABS(bt))DO(n,kS(z)[i]=bn?kS(b)[(i+k)%m]:LS) //sp("")
  else if(3==ABS(bt))DO(n,kC(z)[i]=bn?kC(b)[(i+k)%m]:' ')
@@ -470,7 +499,7 @@ K take(K a, K b)
 
 K take_reshape(K a, K b)
 { //K3.2 will accept empty lists that aren't type -1 (as left arg)
-  P(a->n && 1!=ABS(a->t),IE)
+  P(1!=ABS(a->t) && (a->n || a->t>0),IE)
   R 0<a->t?take(a,b):reshape(a,b);
 }
 
