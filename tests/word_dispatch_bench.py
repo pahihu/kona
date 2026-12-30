@@ -24,22 +24,26 @@ def cpu():
     return usage.ru_utime + usage.ru_stime
 
 
-for desc, word, count, size in [
-    ("primitive projection", "+[10;]", 300000, 1),
-    ("composition", "2*3+", 300000, 1),
-    ("primitive projection", "+[10;]", 20000, 256),
-    ("composition", "2*3+", 20000, 256),
-    ("primitive projection", "+[10;]", 8000, 1024),
-    ("composition", "2*3+", 8000, 1024),
+for desc, word, application, count, size, multiplier, offset in [
+    ("primitive projection", "+[10;]", "p[x]", 300000, 1, 1, 10),
+    ("composition", "2*3+", "p[x]", 300000, 1, 2, 6),
+    ("mixed composition", "-:2*", "p[x]", 300000, 1, -2, 0),
+    ("complete dyad", "-", "p[x;2]", 300000, 1, 1, -2),
+    ("primitive projection", "+[10;]", "p[x]", 20000, 256, 1, 10),
+    ("composition", "2*3+", "p[x]", 20000, 256, 2, 6),
+    ("mixed composition", "-:2*", "p[x]", 20000, 256, -2, 0),
+    ("complete dyad", "-", "p[x;2]", 20000, 256, 1, -2),
+    ("primitive projection", "+[10;]", "p[x]", 8000, 1024, 1, 10),
+    ("composition", "2*3+", "p[x]", 8000, 1024, 2, 6),
 ]:
-    start = f"p:{word};f:{{p[x]}};"
+    start = f"p:{word};f:{{{application}}};"
     if size == 1:
         expr = start + f"+/f'!{count}"
         n, total = count, count * (count - 1) // 2
     else:
         expr = start + f"v:!{size};+//f'{count}#,v"
         n, total = count * size, count * size * (size - 1) // 2
-    expected = total + 10 * n if word.startswith("+") else 2 * (total + 3 * n)
+    expected = multiplier * total + offset * n
     wall, cpus = [[] for _ in executables], [[] for _ in executables]
     for round_num in range(6):
         order = list(range(len(executables)))

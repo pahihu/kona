@@ -1323,6 +1323,48 @@ Z void testsIR(){
     cd(x);cd(expected);cd(f);
   )
   }
+  // Independent inner declarations may share code, never local entries.
+  {
+    x=X("f:{[a]{[b]d:b+1;d*2}}");cd(x);
+    x=X("p:f 3");cd(x);x=X("q:f 4");cd(x);x=X("p[5]");f=X("f");p=X("p");q=X("q");
+    K memo=p?kV(p)[CACHE_IR]:0,inner=memo&&memo->t==0&&memo->n==1?kK(memo)[0]:0;
+    irCheck("independent terminal literal with locals compiles",x&&x->t==1&&*kI(x)==12&&
+      inner&&inner->t==0&&q&&kV(q)[CACHE_IR]==memo&&kV(f)[CACHE_IR]&&kK(f)[CACHE_IR]->t==0);cd(x);
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("q[9]");irCheck("independent locals warm across instances",x&&x->t==1&&*kI(x)==20&&
+      !kV(q)[CACHE_WD]&&kV(p)[CACHE_TREE]!=kV(q)[CACHE_TREE]&&
+      DI(kV(p)[CACHE_TREE],1)!=DI(kV(q)[CACHE_TREE],1));cd(x);
+    x=X("p[7]");irCheck("independent locals retain private activation",x&&x->t==1&&*kI(x)==16&&
+      !kV(p)[CACHE_WD]);cd(x);cd(q);cd(p);cd(f);
+  }
+  {
+    x=X("f:{[a]{[b]d:b+1;d*2}[a]};f 3");f=X("f");
+    K program=f?kV(f)[CACHE_IR]:0,raw=0;
+    if(program&&program->t==0){K pool=kK(program)[1];DO(pool->n,if(kK(pool)[i]->t==7)raw=kK(pool)[i])}
+    K memo=raw?kV(raw)[CACHE_IR]:0,inner=memo&&memo->t==0&&memo->n==1?kK(memo)[0]:0;
+    irCheck("raw independent literal with locals compiles",x&&x->t==1&&*kI(x)==8&&inner&&inner->t==0);cd(x);
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    x=X("f 7");irCheck("raw independent locals reuse shared program",x&&x->t==1&&*kI(x)==16&&
+      !kV(f)[CACHE_WD]&&memo&&kK(memo)[0]==inner&&!kV(raw)[CACHE_TREE]);cd(x);cd(f);
+  }
+  {
+    struct {S init,call,expect;} calls[]={
+      {"g:-:-:;f:{g[x]};f[1]","f[1 2 3]","1 2 3"},
+      {"g:2*-:;f:{g[x]};f[1]","f[1 2 3]","-2 -4 -6"},
+      {"g:-:2*;f:{g[x]};f[1]","f[1 2 3]","-2 -4 -6"},
+      {"g:10<;f:{g[x]};f[1]","f[1 20]","0 1"},
+      {"g:|[10;];f:{g[x]};f[1]","f[1 20]","10 20"},
+      {"g:-;f:{g[x;y]};f[2;1]","f[10 20;1 2]","9 18"},
+      {"f:{-[x;y]};f[2;1]","f[10 20;1 2]","9 18"},
+      {"g:-:;f:{g[x]};f[1]","f[1 2 3]","-1 -2 -3"},
+    };
+    DO(AE(calls),x=X(calls[i].init);cd(x);f=X("f");
+       K program=kV(f)[CACHE_IR];cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;I hits=irNumericWordHits;
+       x=X(calls[i].call);K expected=X(calls[i].expect);
+       irCheck(calls[i].init,x&&expected&&matchI(x,expected)&&irNumericWordHits==hits+1&&
+         program&&program->t==0&&kV(f)[CACHE_IR]==program&&!kV(f)[CACHE_WD]);
+       cd(x);cd(expected);cd(f);)
+  }
   // A second capture level must own its own snapshot and share only
   // the exact-layout memo. Evict parsed words at each level.
   {

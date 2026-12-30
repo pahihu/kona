@@ -1114,6 +1114,28 @@ def test():
         'p:+[10;];f:{p[x]};p:{x*2};f[1 2 3]',
         'p:2*3+;f:{p[x]};f[1 2 3];f[(1 2;3 4)]',
     ])
+    # Independent declared locals, mixed numeric words and exact-arity brackets.
+    expressions.extend([
+        'f:{[a]{[b]d:b+1;d*2}[a]};(f 3;f 7)',
+        'f:{[a]{[b]d:b+1;d*2} a};(f 3;f 7)',
+        'f:{[a]{[b]d:b+1;d*2}};p:f 3;q:f 4;(p[5];q[9];p[7])',
+        'f:{[a]{[b;c]d:b+c;d*2}[a;]};p:f 3;q:f 4;(p[5];q[9])',
+        'f:{[a]{[b]d:b+1;d+:2;d}[a]};(f 3;f 7)',
+        'f:{[a]{[b]d:b+1;d[0]+:2;d}[a]};(f[1 2];f[3 4])',
+        'g:-:-:;f:{g[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'g:2*-:;f:{g[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'g:-:2*;f:{g[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'g:#:-:;f:{g[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'g:10<;f:{g[x]};(f[1 20];f[1.5 20.5];f[!0])',
+        'g:|[10;];f:{g[x]};(f[1 20];f[1.5 20.5];f[!0])',
+        'g:-;f:{g[x;y]};(f[10 20;1 2];f[5;1.5])',
+        'f:{-[x;y]};(f[10 20;1 2];f[5;1.5])',
+        'f:{-:[x]};(f[1 2 3];f[1.5 2.5];f[!0])',
+        'g:-;f:{g[x;y]};@[f[1 2;];1 2 3;:];f[10 20;1 2]',
+        'g:-:2*;f:{g[x]};f[(1 2;3 4)]',
+        'g:2*-:;f:{g[x]};g:{x+3};f[1 2 3]',
+        'f:{[a]{[b]a[;0]+:b;a}};p:f[(1 2;3 4)];q:f[(5 6;7 8)];(p[2];q[3];p[4])',
+    ])
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

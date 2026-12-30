@@ -849,3 +849,27 @@ when their semantics and context are identical to the general application.
   alternating executable order and validating checksums. Array workloads
   can be memory-bandwidth/allocator dominated; do not infer scalar-loop
   gains imply array-kernel speedups.
+
+### Captured slot requirements and independent local declarations
+
+- Captured program role metadata follows the global-role vector and flags:
+  one mask per exact-layout slot (read, target, direct write, path).
+  Build it from verified operations, reject out-of-layout indices and
+  check the intersection of all required roles at activation. Unreferenced
+  captured entries still need not have values. Never retain slot addresses
+  or values in this metadata. Ordinary program metadata is unchanged.
+- An explicit-parameter nested literal whose body mentions only its own
+  parameters and parser-declared locals can share the independent one-slot
+  program memo. Raw applications and terminal brace values use native
+  linkage; assignment/separator literals with declarations remain
+  conservative. Each instance creates its own frame entries. Shared
+  programs require an actual plain layout and no globals. Do not treat
+  an inner declaration as permission to capture free outer names.
+- Extend allocation-free numeric dispatch to exact-arity primitive
+  brackets, single-verb dyads, mixed numeric monads/bound dyads, and
+  numeric min/max/comparison projections. Validate the entire word
+  descriptor and complete argument positions before entering a kernel.
+  Native special contexts, holes and nonnumeric inputs remain on the
+  general bridge. A kernel error is never retried. Preserve the existing
+  native merge for partial brace applications; complete unprojected
+  calls can bind entries directly.

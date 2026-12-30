@@ -742,22 +742,28 @@ Z I irNamedTarget(IRBuilder *b,K fw,V word){
 // A brace literal in this position does not itself execute the latter's
 // parent/grandparent transitions. Keep an unactivated template, then
 // instantiate a fresh function for each evaluation, never a cached frame.
-// Independent bodies and the explicit-parameter capture subset below
+// Independent bodies (including explicit own locals) and the capture subset below
 // are admitted for direct applications. The latter must still execute the
 // native context bridge, not the standalone brace-value transition.
 Z I irIndependentLiteral(K x){
-  K source=kV(x)[CODE],params=kV(x)[PARAMS];
-  if(!source || source->t!=-3 || !source->n || kK(x)[LOCALS]->n)R 0;
+  K source=kV(x)[CODE],params=kV(x)[PARAMS],locals=kV(x)[LOCALS];
+  if(!source || source->t!=-3 || !source->n)R 0;
+  // Only explicit declarations enter this wider subset. The parser
+  // must already have recognized every local name.
+  if(locals->n && *kC(source)!='[')R 0;
   S p=kC(source);
   if(*p=='['){p=strchr(p,']');if(!p)R 0;p++;}
   if(!*p)R 0;
   while(*p){
     if(isalpha((UC)*p)){
       S end=p+1;while(isalnum((UC)*end) || *end=='_')end++;
-      if(!DE(params,spn(p,end-p)))R 0;
+      S name=spn(p,end-p);
+      if(!DE(params,name) && !DE(locals,name))R 0;
       p=end;
     }else{
-      if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()",*p))R 0;
+      if(*p==':' && p[1]==':')R 0;
+      if(!isdigit((UC)*p) && !isspace((UC)*p) &&
+         !stringHasChar(locals->n?"+-*%|&^!<>=~#,()[];:":"+-*%|&^!<>=~#,()",*p))R 0;
       p++;
     }
   }
@@ -952,7 +958,8 @@ Z I irCaptureOperand(IRBuilder *b,K fw,V word,I guard){
   DO(locals->n,if(word==EVP(DI(locals,i))){
     K x=EV(DI(locals,i));
     if(!x || x->t!=7 || x->n!=3 || kV(x)[CONJ] ||
-       kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] || !irCaptureLiteral(b,x) || b->nc==IR_MAX)R 0;
+       kV(x)[CACHE_TREE] || kV(x)[CACHE_WD] ||
+       (!irCaptureLiteral(b,x) && !(guard==0 && kK(x)[LOCALS]->n && irIndependentLiteral(x))) || b->nc==IR_MAX)R 0;
     irLiteralScans(b,x);
     b->constants[b->nc]=x;b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
     R irEmit(b,guard?IR_CAPTURE_BREAK:IR_CAPTURE,b->nc++);
@@ -1732,10 +1739,33 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
   R 1;
 }
 
+// A captured layout is immutable. Summarize entry requirements once,
+// so a warm call checks slots, not the entire instruction stream.
+enum {IR_SLOT_READ=1,IR_SLOT_TARGET=2,IR_SLOT_WRITE=4,IR_SLOT_PATH=8};
+Z I irCaptureRoles(IRBuilder *b,I *roles,I n){
+  DO(b->n,
+     I op=b->code[2*i];I slot=b->code[2*i+1];I role=0;
+     if(op==IR_MODIFY || op==IR_AMEND)slot/=DT_SIZE;
+     SW(op){
+       CS(IR_LOAD,role=IR_SLOT_READ)
+       CS(IR_TARGET_LOAD,role=IR_SLOT_TARGET)
+       CSR(IR_STORE,) CS(IR_MODIFY,role=IR_SLOT_WRITE)
+       CSR(IR_EMPTY_PATH,) CS(IR_AMEND,role=IR_SLOT_PATH)
+     }
+     if(role){if(slot<0 || slot>=n)R 0;roles[slot]|=role;})
+  R 1;
+}
 Z K irCompile(K f,K fw,K tree){
   IRBuilder b; if(!irBuild(f,fw,tree,0,0,&b))R _n();
   K ir=newK(0,4);U(ir)
-  K ops=newK(-1,2*b.n),constants=newK(0,b.nc),globals=newK(-4,b.ng),roles=newK(-1,b.ng+1);M(ir,ops,constants,globals,roles)
+  I slots=irCaptureFrame(f,tree)?tree->n:0;
+  K ops=newK(-1,2*b.n),constants=newK(0,b.nc),globals=newK(-4,b.ng),roles=newK(-1,b.ng+1+slots);M(ir,ops,constants,globals,roles)
+  if(slots){
+    memset(kI(roles)+b.ng+1,0,slots*sizeof(I));
+    if(!irCaptureRoles(&b,kI(roles)+b.ng+1,slots)){
+      cd(ir);cd(ops);cd(constants);cd(globals);cd(roles);R _n();
+    }
+  }
   memcpy(kI(ops),b.code,2*b.n*sizeof(I));
   DO(b.nc,K x=b.constants[i];K value=xt==7?kclone(x):ci(x);
      kK(constants)[i]=value;
@@ -1801,26 +1831,17 @@ Z I irReady(K ir,K f,K tree,K **globals){
   if(irCaptureCache(f)){
     // Only the captured slots actually read by the program require a
     // value. Unused outer locals may have been uninitialized at capture.
-    K ops=kK(ir)[0];
-    for(I i=0;i<ops->n;i+=2){
-      I op=kI(ops)[i],slot=kI(ops)[i+1];
-      if(op==IR_MODIFY || op==IR_AMEND)slot/=DT_SIZE;
-      else if(op!=IR_LOAD && op!=IR_TARGET_LOAD && op!=IR_STORE && op!=IR_EMPTY_PATH)continue;
-      if(slot<0 || slot>=tree->n)R 0;
-      K value=EV(DI(tree,slot));
-      if(!irNumeric(value)){
-        // Bracket targets may be materialized arrays, dictionaries or
-        // callables; application/indexing is still the native bridge.
-        // General read-only operands and indexed destinations may be
-        // materialized data. Direct STORE/MODIFY still require numeric
-        // destinations on entry; pure each chains accept lists.
-        if(op==IR_TARGET_LOAD && value &&
-           (value->t!=7 || (value->n>=1 && value->n<=3)))continue;
-        if(op==IR_LOAD && value && ((general && value->t!=7) || (lists && value->t==0)))continue;
-        if((op==IR_AMEND || op==IR_EMPTY_PATH) && value && value->t<=6)continue;
-        R 0;
-      }
-    }
+    K roles=kK(ir)[3];I offset=kK(ir)[2]->n+1;
+    if(roles->n!=offset+tree->n)R 0;
+    DO(tree->n,
+      I role=kI(roles)[offset+i];if(!role)continue;
+      K value=EV(DI(tree,i));
+      if(irNumeric(value))continue;
+      if(!value || (role&IR_SLOT_WRITE))R 0;
+      if((role&IR_SLOT_TARGET) && value->t==7 && (value->n<1 || value->n>3))R 0;
+      if((role&IR_SLOT_READ) && !((general && value->t!=7) || (lists && value->t==0)))R 0;
+      if((role&IR_SLOT_PATH) && value->t>6)R 0;
+    )
   }
   DO(p->n,K x=*EVP(DI(tree,i));if(!irNumeric(x) && !(lists && x && x->t==0)
     && !(general && x && (x->t!=7 || (x->n>=1 && x->n<=3))))R 0)
@@ -2048,52 +2069,72 @@ Z K irInvoke(K f,K args,I self){
   R z;
 }
 
-// A narrow native arithmetic tier for fully applied word descriptors.
+// A narrow native numeric tier for fully applied word descriptors and
+// raw primitive brackets.
 // Validate the ENTIRE shape before any kernel executes. No cached
 // binding pointers, no new projection representation, no element loops.
 // Return 1 even on a kernel error: the caller must never replay it.
 Z I irNumericDyad(V w){
-  R irVerb(w,2) && stringHasChar("+-*%",verbsChar(w));
+  R irVerb(w,2) && stringHasChar("+-*%|&<>=~",verbsChar(w));
+}
+Z I irNumericMonad(V w){
+  R irVerb(w,1) && stringHasChar("-*%~#|",verbsChar(w));
+}
+Z I irNumericContext(void){
+  R !encp && !encf && !cls && !fsf && !fer && !fer1 && !prj && !prj2 &&
+    !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && irCalls<128 &&
+    stk<=2e6 && !(grnt && !prnt);
 }
 Z K irNumericApply(V w,K a,K b){
   if(interrupted){interrupted=0;R BE;}
+  if(!b)R ((K(*)(K))DT[(L)w].func)(a);
   fnc=DT[(L)w].text;
   if(fnci<127)fncp[fnci++]=w;
   R ((K(*)(K,K))DT[(L)w].func)(a,b);
 }
-Z I irNumericWord(K target,K arg,K *result){
-  if(!target || target->t!=7 || target->n!=1 || !irNumeric(arg) ||
-     encp || encf || cls || fsf || fer || fer1 || prj || prj2 ||
-     fCheck || KONA_DEBUG || KONA_APL_DYAD || irCalls>=128 ||
-     stk>2e6 || (grnt && !prnt))R 0;
-  K code=kVC(target),conj=kV(target)[CONJ];
-  if(!code || code->t!=-4 || code->n<2 || code->n>IR_MAX ||
-     kW(target)[code->n-1])R 0;
-  V *w=kW(target);
-  if(conj){
-    // Exactly one missing position in an ordinary dyadic primitive.
-    // The target and stack already own both operands.
-    if(code->n!=2 || !irNumericDyad(w[0]) || conj->t!=0 || conj->n!=2)R 0;
-    K a=kK(conj)[0],b=kK(conj)[1];
-    if((!a)==(!b) || !irNumeric(a?a:b))R 0;
-    *result=irNumericApply(w[0],a?a:arg,b?b:arg);
+Z I irNumericWord(K target,V primitive,I argc,K a,K b,K *result){
+  if(!irNumeric(a) || (argc==2 && !irNumeric(b)) || !irNumericContext())R 0;
+  if(!target){
+    if(!(argc==1?irNumericMonad(primitive):irNumericDyad(primitive)))R 0;
+    *result=irNumericApply(primitive,a,b);
   }else{
-    // A chain of bound numeric nouns and ordinary dyads, e.g. 2*3+.
-    // Each kernel receives the complete vector or scalar, as in ex2.
-    I n=code->n-1;
-    if(n&1)R 0;
-    for(I i=0;i<n;i+=2){
-      if((UI)w[i]<=DT_SIZE || !irNumeric(*(K*)w[i]) || !irNumericDyad(w[i+1]))R 0;
+    if(target->t!=7 || target->n!=1)R 0;
+    K code=kVC(target),conj=kV(target)[CONJ];
+    if(!code || code->t!=-4 || code->n<2 || code->n>IR_MAX ||
+       kW(target)[code->n-1])R 0;
+    V *w=kW(target);
+    if(conj){
+      // Exactly one missing position in an ordinary dyadic primitive.
+      if(argc!=1 || code->n!=2 || !irNumericDyad(w[0]) || conj->t!=0 || conj->n!=2)R 0;
+      K left=kK(conj)[0],right=kK(conj)[1];
+      if((!left)==(!right) || !irNumeric(left?left:right))R 0;
+      *result=irNumericApply(w[0],left?left:a,right?right:a);
+    }else if(argc==2){
+      if(code->n!=2 || !irNumericDyad(w[0]))R 0;
+      *result=irNumericApply(w[0],a,b);
+    }else{
+      // Mixed monads and bound numeric dyads. Validate all words
+      // before executing anything; ex2 evaluates from right to left.
+      I n=code->n-1;
+      for(I i=0;i<n;){
+        if(irNumericMonad(w[i])){i++;continue;}
+        if(i+1>=n || (UI)w[i]<=DT_SIZE || !irNumeric(*(K*)w[i]) || !irNumericDyad(w[i+1]))R 0;
+        i+=2;
+      }
+      K z=ci(a);
+      for(I i=n-1;i>=0;i--){
+        K next;
+        if(irNumericMonad(w[i]))next=irNumericApply(w[i],z,0);
+        else {next=irNumericApply(w[i],*(K*)w[i-1],z);i--;}
+        cd(z);z=next;
+        if(!z || fer>0)break;
+      }
+      *result=z;
     }
-    K z=ci(arg);
-    for(I i=n-2;i>=0;i-=2){
-      K next=irNumericApply(w[i+1],*(K*)w[i],z);cd(z);z=next;
-      if(!z || fer>0)break;
-    }
-    *result=z;
   }
   #ifdef DEBUG
-  irWordDirectHits++;irNumericWordHits++;
+  if(target)irWordDirectHits++;
+  irNumericWordHits++;
   #endif
   R 1;
 }
@@ -2342,10 +2383,12 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
         if(!z || fer>0)goto cleanup;
         stack[sp++]=z;z=0;continue;
       }
-      // A complete numeric projection/composition can use the native
-      // array kernels without an argument or merged-conjunction list.
-      if(argc==1 && irNumericWord(target,stack[sp-1],&z)){
-        cd(stack[--sp]);cd(target);
+      // Complete numeric primitive applications, projections and
+      // compositions use the native kernels without an argument list.
+      if((argc==1 || argc==2) && (target || op==IR_PRIMITIVE) &&
+         irNumericWord(target,(V)(L)(arg/IR_MAX),argc,stack[sp-1],
+                       argc==2?stack[sp-2]:0,&z)){
+        DO(argc,cd(stack[--sp]))cd(target);
         if(!z || fer>0)goto cleanup;
         stack[sp++]=z;z=0;continue;
       }
@@ -2770,7 +2813,11 @@ Z K vfKnown(V q, K g,I known)
         KSET(kV(prnt)[CACHE_TREE],Djoin(kV(prnt)[LOCALS],kV(prnt)[CACHE_TREE]));
         otree=(tree=kV(prnt)[CACHE_TREE]); irInvalidateWords(prnt); }
 
-      DO(p->n,e=EVP(DI(tree,i)); cd(*e); *e=0; if(r && i<r->n) *e=ci(kK(r)[i]); if(!*e && j<g->n) *e=ci(kK(g)[j++])) //merge in: CONJ with function args
+      if(!r && gn==p->n && argc==gn){
+        DO(p->n,e=EVP(DI(tree,i));KSET(*e,ci(kK(g)[i])))
+      }else{
+        DO(p->n,e=EVP(DI(tree,i)); cd(*e); *e=0; if(r && i<r->n) *e=ci(kK(r)[i]); if(!*e && j<g->n) *e=ci(kK(g)[j++]))
+      } //merge in: CONJ with function args
 
       #ifdef DEBUG
       if(stk1>5) {kerr("stack");z=_n();goto clear_args;}

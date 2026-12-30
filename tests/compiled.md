@@ -872,3 +872,25 @@ python3 tests/word_dispatch_bench.py /path/to/old/k ./k
 The script compares validated scalar and vector checksums and reports
 median child CPU and wall time from five alternating measured runs after
 a warm-up. It does not claim that scalar gains imply array gains.
+
+### Captured preflight and independent locals
+
+Captured program metadata summarizes each ordered frame slot's read,
+target, write and amendment-path requirements. Warm preflight checks
+each role intersection once per slot, not once per instruction. Existing
+captured target, retained-value, error and layout-change tests continue
+to check the owning environment and warm cache eviction.
+
+Explicit independent inner bodies with parser-declared locals now use
+the one-slot program memo for raw applications and terminal brace values.
+DEBUG tests check private local entries and shared warm bytecode across
+instances, including a raw literal instantiated after outer word
+eviction. Free-name and assignment/separator contexts still use native
+linkage; no inner declaration is implicitly merged into a capture.
+
+Numeric word dispatch also handles complete two-argument primitive
+descriptors, mixed monadic/bound-dyadic compositions, comparison and
+min/max projections, and complete raw primitive brackets. Differential
+and warm-hit tests cover argument order, scalars, arrays, empty vectors,
+errors, projections, and callable rebinding. All paths retain native
+array kernels.
