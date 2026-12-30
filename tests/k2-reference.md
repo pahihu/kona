@@ -8,7 +8,7 @@ This review does not change runtime semantics or the original K3 idiom oracle.
 
 ## Permanent regressions
 
-Run `make test-k2-reference` (Python 3, optimized `k`). It executes 128
+Run `make test-k2-reference` (Python 3, optimized `k`). It executes 131
 reference-derived cases and 3 explicitly adapted expressions in both the
 normal execution mode and `KONA_NO_IR=1`. All cases are independently
 reviewed against the manual's definition or result; examples are sometimes
@@ -59,17 +59,15 @@ read, manual override until input changes, relative names in the owner's
 directory. Its printed last vector on page 36 is inconsistent with `b[1]:25`;
 the correct recomputation is `110 125 130`, also used in `REACTIVE.md`.
 
-Page 164 explicitly excludes dependency-result installation from trigger
-execution, and says a trigger that writes its own variable is not invoked
-recursively. Kona currently *includes* formula installation and rejects a
-recursive write (`REACTIVE.md`, `src/reactive.c`, existing `testsReactive`).
-These are observable incompatibilities, not new bytecode discrepancies:
+Page 164 excludes dependency-result installation from trigger execution,
+and says a trigger that writes its own variable is not invoked recursively.
+Kona now follows these rules (see `REACTIVE.md` and `testsReactive`):
 
 ```k
-/ K2: c remains 0; Kona: 1
+/ c remains 0
  a:1;b..d:"a+1";b;b..t:"c+:1";c:0;a:2;b;c
-/ K2: self-write succeeds without recursive triggering; Kona: trigger cycle
- a:1;a..t:"a:3";@[.:;"a:2";:]
+/ Self-write succeeds without recursive triggering; a becomes 3.
+ a:1;a..t:"a:3";a:2;a
 ```
 
 The `\i [name]` invalid/dependent variable command (page 200) is still

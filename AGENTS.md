@@ -1015,7 +1015,10 @@ when their semantics and context are identical to the general application.
   the owner's directory and restore caller parser/activation state.
 - Keep the amendment bridge authoritative for notifications; verify same-value
   writes, dependency chains, overrides, cycles and namespace context.
-  Trigger errors do not roll back a completed specification.
+  Trigger errors do not roll back a completed specification. Formula result
+  installation never invokes triggers; an already-active trigger is
+  suppressed on self-specification. Permit explicit self-writes of a
+  running formula, not recursive reads or ancestor replacement.
 - Preserve compiler and independent parallel fast paths when possible.
   General thread snapshots must not claim reactive semantics until their
   private dependency cache is faithfully transferred. See REACTIVE.md.

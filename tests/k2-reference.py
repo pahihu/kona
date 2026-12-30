@@ -143,6 +143,12 @@ CASES += [
 ('214 epoch','_dj 0','20350101'),
 ('218 inverse matrix','a:(2 3 4;1 2 3;0 2 1);&/,//1e-10>_abs (a _mul _inv a)-3 3#1 0 0 0 1 0 0 0 1','1'),
 ]
+CASES += [
+    ('162 formula self-specification', 'a:1;a..d:"a:5;7";a', '7'),
+    ('164 no trigger on dependency result', 'a:1;b..d:"a+1";b;v:0;b..t:"v+:b";a:2;b;v', '0'),
+    ('164 self-trigger suppression', 'a:1;a..t:"a:3";a:2;a', '3'),
+]
+
 # Explicit Kona adaptations (not claims that the K2 expressions agree).
 ADAPTATIONS = [
 ('62 floating division','1e-12>_abs (5%3.0)-1.6666666666666667','1'),

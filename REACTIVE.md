@@ -34,16 +34,21 @@ last
   Same-value simple-data specification does not invalidate dependents.
   Whole dictionary replacement is conservatively considered a change.
 - A trigger executes synchronously after a successful specification or
-  amendment, including same-value specifications and formula result
-  installation. It is not executed when its attribute is initially set.
+  amendment, including same-value specifications. Installing a formula
+  result does not execute the trigger (K2, p.164), nor does setting the
+  trigger attribute itself. A trigger may write its own variable, directly
+  or through another trigger; the already-active trigger is not invoked
+  again.
   Its result is discarded; side effects are retained. The trigger sees the
   new value. The initiating write remains committed if the trigger fails.
 - Both sources execute in the containing directory of the variable, not
   the attribute dictionary or the caller's local activation.
 - Use `v..d:_n` or `x..t:_n` to remove the attribute. Invalid expressions
   and direct/indirect dependency cycles report an error on evaluation.
-  Recursive triggers and changes replacing an active callback's own
-  binding/ancestor are rejected. Callback nesting is bounded.
+  A formula can explicitly specify its own binding while it runs, without
+  re-entering itself; actual reads of a busy dependency remain errors.
+  Replacing a strict ancestor of an active callback is rejected to preserve
+  live slots. Callback nesting is bounded.
 
 ## Runtime integration and limits
 

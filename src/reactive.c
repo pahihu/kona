@@ -93,7 +93,9 @@ Z I addInput(Formula *f,S name){
 void reactiveObserve(K *slot){
   if(!collecting)R;
   S name;K entry;
-  if(locate(slot,&name,&entry))addInput(collecting,name);
+  /* A name on the left of specification is resolved by the parser too.
+   * Reject a self-read at execution, not a self-write at resolution. */
+  if(locate(slot,&name,&entry) && name!=collecting->name)addInput(collecting,name);
 }
 /* Dirty propagation is by absolute name, not borrowed word pointers. */
 Z void invalidate(S name,I definition){
@@ -129,7 +131,9 @@ Z I validExpression(K x){
 Z I runTrigger(K entry,S name){
   K t=attr(entry,"t");if(!expression(t))R 1;
   if(!validExpression(t))R 0;
-  for(Trigger *q=triggers;q;q=q->prev)if(q->entry==entry){kerr("trigger cycle");R 0;}
+  /* An active trigger may specify its own binding (also via another
+   * trigger). Commit the write, but do not invoke that trigger again. */
+  for(Trigger *q=triggers;q;q=q->prev)if(q->entry==entry)R 1;
   if(triggerDepth>=128){kerr("trigger cycle");R 0;}
   Trigger q={entry,triggers};triggers=&q;triggerDepth++;
   ci(entry);ci(t);
@@ -163,7 +167,7 @@ I reactiveRead(K *slot){
     cd(old);
     if(changed)invalidate(name,0);
     f->dirty=0;
-    ok=runTrigger(entry,name);
+    /* Installing a dependency result is not an explicit specification. */
   }else f->dirty=1;
   cd(z);cd(d);cd(entry);R ok;
 }
@@ -183,16 +187,18 @@ I reactiveBegin(ReactiveWrite *w,K *slot,I readOld,K rhs){
   S name;K entry;if(!locate(slot,&name,&entry))R fer!=2;
   if(inThreadTask()){kerr("parallel reactive binding");R 0;}
   /* Reject replacement of an active callback's borrowed ancestor. */
+  I ownFormula=0;
   for(Formula *f=formulas;f;f=f->next)if(f->busy && ancestor(name,f->name)){
-    kerr("dependency cycle");R 0;
+    if(name!=f->name || f!=collecting){kerr("dependency cycle");R 0;}
+    ownFormula=1;
   }
   for(Trigger *q=triggers;q;q=q->prev){
     S target;K owner;
-    if(locate(kK(q->entry)+1,&target,&owner) && ancestor(name,target)){
+    if(locate(kK(q->entry)+1,&target,&owner) && name!=target && ancestor(name,target)){
       kerr("trigger cycle");R 0;
     }
   }
-  if(readOld && !reactiveRead(slot))R 0;
+  if(readOld && !ownFormula && !reactiveRead(slot))R 0;
   w->slot=slot;w->name=name;w->entry=ci(entry);
   w->container=readOld==2 && *slot && (*slot)->t==5;
   /* Retain data for equality/COW, not namespace or closure dictionaries. */
