@@ -17,6 +17,10 @@ cases = [
     ('a:1;b..d:"a+1";v:0;b..t:"v+:b";b;a:2;b;r:v;b:8;(r;v)', "0 8"),
     ('a:1;a..d:"a:5;7";a', "7"),
     ('a:1;a..d:"a+:1;7";a', "7"),
+    ('a:1;v:0;a..t:"v+:1";a..d:"a:5;7";a;(a;v)', "7 0"),
+    ('b:0;c:0;b..t:"c+:b";a..d:"b:2;7";a;c', "2"),
+    ('x:1 2;x..t:"x[0]:99";x[1]:3;x', "99 3"),
+    (r'd:.,(`a;1);v:0;d..t:"d:.,(`a;2);v:.\"d.a\"";d:.,(`a;3);v', "2"),
 ]
 # Queries must not read any dependency or create a missing symbol binding.
 inspect_cases = [
@@ -71,3 +75,45 @@ for no_ir in (False, True):
     if os.name == "posix":
         assert run(prefix + "{v+x}':!6", -3) == "2 3 4 5 6 7"
     print("Reactive CLI and parallel guard:", "word" if no_ir else "default", "PASS")
+
+    if os.name == "posix":
+        import errno
+        import pty
+        import select
+        import termios
+        import time
+
+        master, slave = pty.openpty()
+        attrs = termios.tcgetattr(slave)
+        attrs[3] &= ~termios.ECHO
+        termios.tcsetattr(slave, termios.TCSANOW, attrs)
+        child = subprocess.Popen([exe, "-q"], env=env, stdin=slave,
+                                 stdout=slave, stderr=slave)
+        os.close(slave)
+        try:
+            os.write(master, b'a:1\nb..d:"a+1"\nc..d:"b+1"\n'
+                            b'\\i\n\\i a\nc\n\\i\na:3\n\\i\n\\\\\n')
+            data = bytearray()
+            until = time.monotonic() + 15
+            while time.monotonic() < until:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(master, 8192)
+                    except OSError as e:
+                        if e.errno == errno.EIO:
+                            break
+                        raise
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                elif child.poll() is not None:
+                    break
+            assert child.wait(timeout=2) == 0
+            lines = [line.strip() for line in data.decode().splitlines() if line.strip()]
+            assert lines == ["`.k.b `.k.c", ",`.k.b", "3", "0#`", "`.k.b `.k.c"], lines
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
+            os.close(master)
+        print("Reactive console inspection:", "word" if no_ir else "default", "PASS")

@@ -130,10 +130,13 @@ Z I validExpression(K x){
 }
 Z I runTrigger(K entry,S name){
   K t=attr(entry,"t");if(!expression(t))R 1;
-  if(!validExpression(t))R 0;
-  /* An active trigger may specify its own binding (also via another
-   * trigger). Commit the write, but do not invoke that trigger again. */
+  /* Suppression precedes expression validation: an active trigger
+   * can change its own definition without invoking the new definition on
+   * a nested write. A formula's explicit self-specifications are also
+   * part of evaluating that dependency, rather than external writes. */
   for(Trigger *q=triggers;q;q=q->prev)if(q->entry==entry)R 1;
+  for(Formula *f=formulas;f;f=f->next)if(f->entry==entry && f->busy)R 1;
+  if(!validExpression(t))R 0;
   if(triggerDepth>=128){kerr("trigger cycle");R 0;}
   Trigger q={entry,triggers};triggers=&q;triggerDepth++;
   ci(entry);ci(t);
@@ -234,7 +237,7 @@ I reactiveBegin(ReactiveWrite *w,K *slot,I readOld,K rhs){
   /* Reject replacement of an active callback's borrowed ancestor. */
   I ownFormula=0;
   for(Formula *f=formulas;f;f=f->next)if(f->busy && ancestor(name,f->name)){
-    if(name!=f->name || f!=collecting){kerr("dependency cycle");R 0;}
+    if(name!=f->name){kerr("dependency cycle");R 0;}
     ownFormula=1;
   }
   for(Trigger *q=triggers;q;q=q->prev){

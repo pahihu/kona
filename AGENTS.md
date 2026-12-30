@@ -1018,7 +1018,8 @@ when their semantics and context are identical to the general application.
   Trigger errors do not roll back a completed specification. Formula result
   installation never invokes triggers; an already-active trigger is
   suppressed on self-specification. Permit explicit self-writes of a
-  running formula, not recursive reads or ancestor replacement. `\i` walks
+  running formula without invoking its trigger, not recursive reads or
+  ancestor replacement. `\i` walks
   live attributes; named inspection uses lexical references, not executing
   formulas or confusing runtime/transitive edges with direct references.
 - Preserve compiler and independent parallel fast paths when possible.

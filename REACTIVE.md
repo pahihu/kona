@@ -46,7 +46,9 @@ last
 - Use `v..d:_n` or `x..t:_n` to remove the attribute. Invalid expressions
   and direct/indirect dependency cycles report an error on evaluation.
   A formula can explicitly specify its own binding while it runs, without
-  re-entering itself; actual reads of a busy dependency remain errors.
+  re-entering itself or invoking its own trigger; actual reads of a busy
+  dependency remain errors. Explicit writes to other variables may still
+  invoke those variables' triggers.
   Replacing a strict ancestor of an active callback is rejected to preserve
   live slots. Callback nesting is bounded.
 
@@ -102,7 +104,9 @@ snapshots inherit the cache. Creating reactive bindings in a general
 worker reports an error.
 
 The implementation does not introduce a transactional namespace model.
-Replacing unrelated namespace dictionaries during evaluation of already
-parsed words is subject to existing word-cache lifetime constraints.
+Replacing namespace dictionaries (including a trigger's own dictionary)
+during evaluation of already parsed words is subject to existing word-cache
+lifetime constraints. Use deferred lookup, e.g. `."d.a"`, after replacing
+`d` in the same expression.
 Reactive lookup searches the namespace tree to identify bindings; a
 future optimization may index slots and compile reactive-aware global loads.
