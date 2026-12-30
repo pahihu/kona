@@ -7,6 +7,7 @@
 #include "0.h"
 #include "v.h"
 #include "r.h"
+#include "reactive.h"
 
 K dv_ex(K a,V *p,K b);
 
@@ -82,7 +83,9 @@ Z K* denameRecurse(K*p,S t,I create) {
   K e=0;
   if(create) { e=lookupEntryOrCreate(p,k); P(!e,(K*)ME) }
   else { K a=*p; if(5==a->t)e=DE(a,k); P(!e,&NIL) }
-  if('.'==*t && (!t[1] || '.'==t[1])) { t++; p=EAP(e); }    //attribute dict
+  if('.'==*t && (!t[1] || '.'==t[1])) {
+    if(!t[1] || !strcmp(t+1,".d") || !strcmp(t+1,".t"))reactiveEnabled=1;
+    t++; p=EAP(e); }    //attribute dict
   else p=EVP(e); //value
   R denameRecurse(p,t,create);
 }
@@ -96,6 +99,7 @@ K* denameDirectory(K*d, S t, I create) {
 K* denameD(K*d, S t, I create) {
   K *p=denameDirectory(d,t,create);
   if(p && workerContext && workerContext->lazy)parallelBindingExpose(*p);
+  if(reactiveEnabled)reactiveObserve(p);
   R p;
 }
 
@@ -108,7 +112,7 @@ K* denameS(S dir_string, S t, I create) {
 //K* denameBig(K dir_sym,K name_sym){R denameS(*kS(dir_sym),*kS(name_sym));} //[unnecessary?] wrapper for K-object inputs
 
 K* lookupEVOrCreate(K *p, S k){K x=lookupEntryOrCreate(p,k); R x?EVP(x):0; } //mm/o
-K lookup(K a, S b){K x=DE(a,b); R x?EV(x):_n();}
+K lookup(K a, S b){K x=DE(a,b); if(x && reactiveEnabled && !reactiveRead(EVP(x)))R 0; R x?EV(x):_n();}
 Z I isVerbDyadic(K x,V v){R xt==7 && kW(x)[0]==v && !kW(x)[1];}
 I isColonDyadic(K x){R isVerbDyadic(x,offsetColon);}
 Z I isDotDyadic(K x)  {R isVerbDyadic(x,offsetDot);}
@@ -144,7 +148,7 @@ K at_verb(K a, K b) {    //[Internal Function]
   else if(4==ABS(bt)) {
     P(5!=at,TE)
     z=newK(0,bn);
-    DO(bn, kK(z)[i]=ci(lookup(a,kS(b)[i])))
+    DO(bn, K value=lookup(a,kS(b)[i]);M(value,z) kK(z)[i]=ci(value))
     z=collapse(z); }
   else if(6==bt) {
     if(0>=at)z=ci(a);
@@ -164,6 +168,7 @@ K at(K x, K y)
     if(1==ABS(yt)){
       C s[256]; strcpy(s,d_); strcat(s,"."); strcat(s,*kS(x));
       K *xx=denameD(&KTREE,(S)sp(s),1);
+      if(reactiveEnabled && !reactiveRead(xx))R 0;
       if(6==(*xx)->t) R ci(y);
       else R of(*xx,y);}
     else R NYI; }
@@ -257,14 +262,18 @@ K at_ref(K *p, K b, K c, K y) // @[`a;0 1;+;10 20]
     DO(atomI(b)?1:n,
       K args=newK(0,argc);U(args)//Cheating 0-type w/ NULLs
       S u = kS(b)[i%bn];
-      kK(args)[0]= ci(*lookupEVOrCreate(p,u)); // ... mm/o? tricky
+      K *slot=lookupEVOrCreate(p,u);
+      ReactiveWrite write;
+      if(!reactiveBegin(&write,slot,!isColonDyadic(c),y)){cd(args);R 0;}
+      kK(args)[0]= ci(*slot); // ... mm/o? tricky
       if(argc > 1) kK(args)[1] = atomI(b)?ci(y):itemAtIndex(y,i%yn);
       K r = specialAmendDot(c,args);
-      M(r,args)
+      if(!r){reactiveEnd(&write,0);cd(args);R 0;}
       K *v = EVP(DE(*p,u));
       cd(*v);
       *v=r;
       cd(args);
+      if(!reactiveEnd(&write,fer!=2))R 0;
    )
   }
   else if(6==bt)

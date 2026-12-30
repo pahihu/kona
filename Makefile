@@ -8,7 +8,7 @@ DEVFLAGS = -O0 -g3 -DDEBUG -Wall
 OBJS = \
 	  src/0.o src/bswap.o src/c.o src/getline.o src/mt.o src/p.o \
       src/r.o src/k.o src/kc.o src/kx.o src/kg.o src/km.o src/kn.o src/ko.o \
-      src/ks.o src/v.o src/va.o src/vc.o src/vd.o src/vf.o src/vg.o src/vq.o \
+      src/ks.o src/reactive.o src/v.o src/va.o src/vc.o src/vd.o src/vf.o src/vg.o src/vq.o \
       src/md5.o src/regex.o src/re_fail.o src/glob.o
 
 OS := $(shell uname -s | tr "[:upper:]" "[:lower:]")
@@ -86,9 +86,14 @@ test-parallel-pools: $(OBJS)
 	$(RM) k_pool_test k_pool_test.exe
 
 src/tests.t.o: tests/parallel-pools.h
+src/reactive.o src/reactive.t.o src/km.o src/km.t.o src/kx.o src/kx.t.o src/v.o src/v.t.o src/vd.o src/vd.t.o: src/reactive.h
 
 test-network: k
 	python3 tests/networking.py ./k
+
+.PHONY: test-reactive
+test-reactive: k
+	python3 tests/reactive.py ./k
 
 test-compiled: k
 	python3 tests/compiled.py ./k

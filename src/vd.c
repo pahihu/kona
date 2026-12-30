@@ -8,6 +8,7 @@
 #include "r.h"
 #include "v.h"
 #include "vd.h"
+#include "reactive.h"
 
 /* dot monadic, dyadic, triadic, tetradic */
 
@@ -39,9 +40,9 @@ Z K of2(K d, K *x, K *y, I s)
   else if(4==ABS(ft))
   {
     if(dt!=5)R 0;//TODO: Error - must be 0 if s!=0 ... ?
-    if(4==ft) R of2(lookup(d,*kS(f)), y,1+y,s-1);//Don't increase depth  ;  mm/o lookups
+    if(4==ft){K value=lookup(d,*kS(f));U(value) R of2(value,y,1+y,s-1);}//Don't increase depth  ;  mm/o lookups
     U(z=newK(0,fn))
-    DO(fn, M(z,kK(z)[i]=of2(lookup(d,kS(f)[i]), y, 1+y, s-1)))
+    DO(fn, K value=lookup(d,kS(f)[i]);M(value,z) M(z,kK(z)[i]=of2(value,y,1+y,s-1)))
   }
   else if(6==ft)
   {
@@ -67,6 +68,7 @@ K of(K a, K b)  //TODO: oom all (see of2() for M(z,kK(z)[i]=...) pattern )
     C s[256]; strcpy(s,d_); strcat(s,"."); strcat(s,*kS(a));
     S ss=*kS(a); I i; for(i=0;i<strlen(ss);++i)if(ss[i]=='_' || ss[i]=='\032')R DOE;
     K *aa=denameD(&KTREE,(S)sp(s),1);
+    if(reactiveEnabled && !reactiveRead(aa))R 0;
     K *f=&kK(b)[0];
     R of2(*aa,f,bn>0?1+f:0,bn-1);
   }
@@ -74,6 +76,7 @@ K of(K a, K b)  //TODO: oom all (see of2() for M(z,kK(z)[i]=...) pattern )
   if(at==4 && bt==1){
     C s[256]; strcpy(s,d_); strcat(s,"."); strcat(s,*kS(a));
     K *aa=denameD(&KTREE,(S)sp(s),1);
+    if(reactiveEnabled && !reactiveRead(aa))R 0;
     R of(*aa,b);
   }
 
@@ -127,7 +130,17 @@ K dot(K a, K b) //NB: b can be a cheating 0-type with NULLs .. ?
 //TODO: Does this do the right thing for functions/nouns with valence > 2 ?
 //TODO: k-tree elements with subelements whose refcount is >1 will bork????
 //TODO: catch oom errors etc.
-K dot_ref(K *p, K *x, K *z, I s, K c, K y)
+Z K dot_ref_impl(K *p,K *x,K *z,I s,K c,K y);
+K dot_ref(K *p,K *x,K *z,I s,K c,K y){
+  if(!reactiveEnabled && (!y || y->t!=5))R dot_ref_impl(p,x,z,s,c,y);
+  ReactiveWrite write;
+  I readOld=(s>=0 || !x || !*x || (*x)->n)?2:!isColonDyadic(c);
+  if(!reactiveBegin(&write,p,readOld,y))R 0;
+  K r=dot_ref_impl(p,x,z,s,c,y);
+  if(!reactiveEnd(&write,fer!=2))R 0;
+  R r;
+}
+Z K dot_ref_impl(K *p, K *x, K *z, I s, K c, K y)
 {
   KDBG(O("\n%s:%d dot_ref: %p ",__FILE__,__LINE__,p); showx(*p);)
 
@@ -374,6 +387,7 @@ K dot_monadic(K x) {
   if(4==xt)  {
     K *p = denameS(d_,*kS(x),0);
     if(!p) R DOE;
+    if(reactiveEnabled && !reactiveRead(p))R 0;
     R ci(*p); }
   if(5==xt)R unmake(x);
   if(makeable(x))R makeI(x);

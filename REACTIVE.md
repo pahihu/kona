@@ -1,0 +1,77 @@
+# Dependencies and triggers
+
+Reactive attributes are ordinary global entry attributes:
+
+```k
+b:10 20 30
+c:100
+v..d:"b+c"
+v
+/ 110 120 130
+v[2]:1000
+v
+/ 110 120 1000
+b[1]:25
+v
+/ 110 125 130
+
+x:0
+last:0
+x..t:"last:x"
+x:42
+last
+/ 42
+```
+
+- A dependency is evaluated lazily on the first reference, after changing
+  its definition or when any input changes. The result is stored in the
+  ordinary entry. Reading a clean dependency does not evaluate it again.
+  Ordinary or indexed specification leaves the definition installed; a
+  manually specified value remains until an input changes.
+- Inputs are global names resolved by the formula parser and by actual
+  evaluation, including called functions and symbol value lookup. Changes
+  invalidate cached dependents transitively without eager evaluation.
+  Same-value simple-data specification does not invalidate dependents.
+  Whole dictionary replacement is conservatively considered a change.
+- A trigger executes synchronously after a successful specification or
+  amendment, including same-value specifications and formula result
+  installation. It is not executed when its attribute is initially set.
+  Its result is discarded; side effects are retained. The trigger sees the
+  new value. The initiating write remains committed if the trigger fails.
+- Both sources execute in the containing directory of the variable, not
+  the attribute dictionary or the caller's local activation.
+- Use `v..d:_n` or `x..t:_n` to remove the attribute. Invalid expressions
+  and direct/indirect dependency cycles report an error on evaluation.
+  Recursive triggers and changes replacing an active callback's own
+  binding/ancestor are rejected. Callback nesting is bounded.
+
+## Runtime integration and limits
+
+The ordinary K entry remains a three-element list. No hidden K data,
+serialization change or owning K-object graph is introduced. C-side records
+are keyed by live entries and record absolute interned inputs and dirty
+flags. The allocator forgets records on entry destruction.
+
+Parser name resolution does not evaluate dependencies. Actual word
+evaluation, symbol dereference and namespace dictionary lookup do. The
+native amendment path notifies writes, including functional/symbol-target
+amendment and nested dictionary paths. Already-running bytecode checks
+global reads and routes writes through the bridge if a callback installs
+reactive attributes. New bytecode entries conservatively use the word
+evaluator while reactive attributes are active; ordinary sessions and
+subsequent entries after removing all reactive attributes retain their
+existing compiled paths.
+
+The console, timer and IPC share serialized global reactive state. General
+thread each-parallel snapshots do not yet transfer the dirty cache and
+dependency graph. Such jobs with active reactive attributes report
+`parallel reactive binding` rather than silently losing overrides.
+Independent certified numeric kernels remain available; POSIX process
+snapshots inherit the cache. Creating reactive bindings in a general
+worker reports an error.
+
+The implementation does not introduce a transactional namespace model.
+Replacing unrelated namespace dictionaries during evaluation of already
+parsed words is subject to existing word-cache lifetime constraints.
+Reactive lookup searches the namespace tree to identify bindings; a
+future optimization may index slots and compile reactive-aware global loads.

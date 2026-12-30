@@ -5,6 +5,7 @@
 #endif
 
 #include "incs.h"
+#include "reactive.h"
 #include <stdint.h>
 
 #include "k.h"
@@ -335,6 +336,7 @@ Z K cdInner(K x){
   CDBG(H(mCDL);O("%s:%lld cd(%lld,%p,%lld)",f,ln,xt,x,rc(x));)
 
   if((remaining&~K_SHARED_REF)>255) R x;
+  if(reactiveRecordCount && !workerContext && xt==0 && xn==3)reactiveForget(x);
 
   SW(xt)
   {

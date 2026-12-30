@@ -1005,3 +1005,17 @@ when their semantics and context are identical to the general application.
   batch error, even if trapped inside K. Clear borrowed slot indices
   before releasing the namespace and test actual deferral, live input
   pins, nested growth/exposure, same-shape rebinds and failure recovery.
+
+### Reactive globals
+
+- Keep `..d` and `..t` as ordinary entry attributes. Never evaluate them
+  during parse-time name resolution. Track dirty formulas by live entry and
+  absolute input names, without retaining K values or changing the entry or
+  binary format. Forget records on entry destruction. Evaluate callbacks in
+  the owner's directory and restore caller parser/activation state.
+- Keep the amendment bridge authoritative for notifications; verify same-value
+  writes, dependency chains, overrides, cycles and namespace context.
+  Trigger errors do not roll back a completed specification.
+- Preserve compiler and independent parallel fast paths when possible.
+  General thread snapshots must not claim reactive semantics until their
+  private dependency cache is faithfully transferred. See REACTIVE.md.

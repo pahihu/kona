@@ -22,6 +22,7 @@
 #include "r.h"
 #include "regex.h"
 #include "vg.h"
+#include "reactive.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -1907,7 +1908,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
 }
 
 Z I irReady(K ir,K f,K tree,K **globals){
-  if(!KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
+  if(reactiveEnabled || !KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
      || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
   // Pure primitive chains and join-over may consume materialized nested arrays.
@@ -2243,7 +2244,7 @@ Z I irNumericWord(K target,V primitive,I argc,K a,K b,K *result){
 }
 
 Z K *irRunGlobal(IRProgram *p,K f,K **globals,I index){
-  if(p->flags&IR_CALL_MASK)R irGlobalSlot(kV(f)[CONTeXT],p->names[index]);
+  if((reactiveEnabled && !parallelWorker) || (p->flags&IR_CALL_MASK))R irGlobalSlot(kV(f)[CONTeXT],p->names[index]);
   R globals[index];
 }
 
@@ -2251,7 +2252,7 @@ Z K *irRunGlobal(IRProgram *p,K f,K **globals,I index){
 // entry for that operation, not the namespace dictionary (which would
 // change its copy-on-write semantics). Resolve again at every later use.
 Z K *irAmendGlobal(IRProgram *p,K f,K **globals,I index,K *owner){
-  if(!(p->flags&IR_CALL_MASK))R irRunGlobal(p,f,globals,index);
+  if(!reactiveEnabled && !(p->flags&IR_CALL_MASK))R irRunGlobal(p,f,globals,index);
   K entry=0;K *slot=irGlobalPath(kV(f)[CONTeXT],p->names[index],0,0,&entry);
   if(slot && entry)*owner=ci(entry);
   R slot;
@@ -2308,7 +2309,7 @@ Z K amendEvaluated(K *slot,K path,K verb,K rhs){
     K copy=kcopy(rhs);cd(rhs);rhs=copy;if(!rhs)R 0;
   }
   K h=dot_tetradic_2(slot,path,verb,rhs);
-  cd(rhs);R h?of(h,path):0;
+  cd(rhs);R h && (!reactiveEnabled || fer!=2)?of(h,path):0;
 }
 
 // Empty indexed path is distinct from a nonindexed binding amendment.
@@ -2344,6 +2345,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_GLOBAL){
       K *slot=irRunGlobal(p,f,globals,arg);
       if(!slot || !*slot){VLE;goto cleanup;}
+      if(reactiveEnabled && !parallelWorker && !reactiveRead(slot))goto cleanup;
       stack[sp++]=ci(*slot);continue;
     }
     if(op==IR_SELF){
@@ -2411,6 +2413,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_EMPTY_PATH){
       K *slot=arg<IR_MAX?frame[arg]:irRunGlobal(p,f,globals,arg-IR_MAX);
       if(!slot || !*slot){VLE;goto cleanup;}
+      if(reactiveEnabled && !parallelWorker && !reactiveRead(slot))goto cleanup;
       K path=emptyAmendPath(*slot);if(!path)goto cleanup;
       stack[sp++]=path;continue;
     }
@@ -2550,7 +2553,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       K *slot=arg<IR_MAX?frame[arg]:irRunGlobal(p,f,globals,arg-IR_MAX);
       if(!slot || !*slot){VLE;goto cleanup;}
       a=stack[sp-1];
-      if((topData || ((p->flags&IR_LIVE_WRITES) && arg>=IR_MAX)) && !irNumeric(a) && a->t!=6){
+      if((arg>=IR_MAX && (reactiveEnabled || a->t==5)) || ((topData || ((p->flags&IR_LIVE_WRITES) && arg>=IR_MAX)) && !irNumeric(a) && a->t!=6)){
         K owner=0,path=newK(0,0);if(!path)goto cleanup;
         if(arg>=IR_MAX)slot=irAmendGlobal(p,f,globals,arg-IR_MAX,&owner);
         if(!slot || !*slot){cd(path);cd(owner);VLE;goto cleanup;}
@@ -2576,8 +2579,8 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       // A sequence can change the type of its destination after entry.
       // Do not restart the statement: use the native empty-path amend
       // with the already evaluated RHS. Numeric loops retain the fast path.
-      if((topData || captured || ((p->flags&IR_LIVE_WRITES) && index>=IR_MAX)) &&
-         (!irNumeric(*slot) || !irNumeric(stack[sp-1]))){
+      if((index>=IR_MAX && reactiveEnabled) || ((topData || captured || ((p->flags&IR_LIVE_WRITES) && index>=IR_MAX)) &&
+         (!irNumeric(*slot) || !irNumeric(stack[sp-1])))){
         K owner=0,path=newK(0,0);if(!path)goto cleanup;
         if(index>=IR_MAX)slot=irAmendGlobal(p,f,globals,index-IR_MAX,&owner);
         if(!slot || !*slot){cd(path);cd(owner);VLE;goto cleanup;}
@@ -2635,6 +2638,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       K *slot=irRunGlobal(p,f,globals,arg/DT_SIZE);
       if(!slot || !*slot){cd(b);VLE;goto cleanup;}
       // Preserve monadic native linkage and own the target across calls.
+      if(reactiveEnabled && !reactiveRead(slot)){cd(b);goto cleanup;}
       K target=ci(*slot);
       V adv=(V)(L)(arg%DT_SIZE);
       V words[4]={&target,adv,&b,0};
@@ -3596,7 +3600,7 @@ Z I parallelData(K x,I depth){
 }
 Z void *parallelGeneralThread(void *arg){
   ParallelJob *j=arg;BindingChunk *c=j->binding;ParallelSnapshot *s=&c->snapshot;
-  parallelPoolEnter();workerContext=&s->context;parallelDepth=1;
+  parallelPoolEnter();workerContext=&s->context;reactiveWorkerEnabled=0;parallelDepth=1;
   I ready=1;
 #ifdef DEBUG
   c->lazyMade=c->lazyDeferred=0;
@@ -3731,6 +3735,7 @@ Z I parallelPlan(ParallelPlan *plan,V *p,K x){
   }
   if(!ir || ir->t!=0){cd(ir);R 0;}
   IRProgram q=irView(ir);
+  if(q.ng && reactiveHasActive()){cd(ir);R 0;}
   DO(q.ng,K *slot=irGlobalSlot(kV(f)[CONTeXT],q.names[i]);
     if(!slot || !parallelNumeric(*slot)){cd(ir);R 0;}
     plan->globals[i]=*slot)
@@ -3870,6 +3875,7 @@ Z K eachParallel(V *p,K b){
   // snapshots when threads are requested. Never replay a partial task.
   I general=parallelTasks>0 && !parallelPlan(&plan,p,b);
   if(general && fer==2)R 0;
+  if(general && reactiveHasActive()){cd(plan.program);R kerr("parallel reactive binding");}
   K z=newK(0,b->n);
   ParallelJob *jobs=calloc((size_t)n,sizeof(*jobs));
   if(!z || !jobs){cd(z);cd(plan.program);free(jobs);R ME;}
@@ -4253,7 +4259,7 @@ Z K vfKnown(V q, K g,I known)
       // namespace; a captured layout can outlive replacement of its
       // dictionary. On declined preflight, reparse rather than use
       // potentially dangling dictionary addresses in the old word list.
-      if(captured || (ir && ir->t==0 && kK(ir)[2]->n))KSET(kV(f)[CACHE_WD],0);
+      if(reactiveEnabled || captured || (ir && ir->t==0 && kK(ir)[2]->n))KSET(kV(f)[CACHE_WD],0);
       fw=RDK(kV(f)[CACHE_WD]); I t=0;
       if(!fw || (t=(UI)kW(fw)[0]>DT_SIZE || (kVC(fw)->n>1 && (UI)kW(fw)[1]>DT_SIZE))) {
         if(t) KSET(kV(f)[CACHE_WD],0);
@@ -4266,7 +4272,7 @@ Z K vfKnown(V q, K g,I known)
         }
 
       if(!fw)goto clear_args;
-      if(KONA_IR && !ir && !otree && irExecutableFrame(f,tree) &&
+      if(KONA_IR && !reactiveEnabled && !ir && !otree && irExecutableFrame(f,tree) &&
          (!memo || (!fsf && !encp && !cls && !fer && !fCheck &&
                       !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s")))){
         ir=irCompile(f,fw,tree);
@@ -4326,6 +4332,7 @@ Z V ex_(V a, I r)//Expand wd()->7-0 types, expand and evaluate brackets
 
   if(!a || VA(a) || bk(a)) R a;
   // O("\n%s:%d a=%p",__FILE__,__LINE__,a);fflush(stdout);
+  if(reactiveEnabled && !reactiveRead(a))R 0;
   if(!(x=*(K*)a) || 7!=xt || (0<xn && xn<4)) R ci(x); //assert xn>=4 -> conditionals or similar
 
   r=xn<4?r:xn; //suggests maybe r should be stored on 7type itself
@@ -4347,6 +4354,30 @@ Z V ex_(V a, I r)//Expand wd()->7-0 types, expand and evaluate brackets
   // cd(y);
 
   R z;
+}
+
+/* Attribute source executes in the owner's directory, independently
+ * of the referencing function's activation and parser state. */
+K reactiveEval(K source,S directory){
+  extern KONA_TLS I fdc;
+  K parent=prnt,grand=grnt,enclosing=encf,closure=cls;
+  I old[]={fer,fer1,fwh,stk,stk1,prj,prj2,fsf,encp,frg,fam,nfam,fom,fll,fbr,fbs,fdc};
+  S dir=d_,a=lineA,b=lineB;
+  prnt=grnt=encf=cls=0;
+  fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=nfam=fom=fll=fbr=fbs=0;fam=1;fdc=0;
+  d_=directory;
+  K parsed=wd(kC(source),source->n);
+  K result=0;
+  if(fer!=2)result=ex(parsed);else cd(parsed);
+  I error=fer==2 || !result;
+  cd(prnt);cd(grnt);cd(encf);cd(cls);
+  prnt=parent;grnt=grand;encf=enclosing;cls=closure;
+  fer=error?2:old[0];fer1=old[1];fwh=old[2];stk=old[3];stk1=old[4];
+  prj=old[5];prj2=old[6];fsf=old[7];encp=old[8];frg=old[9];fam=old[10];nfam=old[11];
+  fom=old[12];fll=old[13];fbr=old[14];fbs=old[15];fdc=old[16];
+  d_=dir;lineA=a;lineB=b;
+  if(error){cd(result);R 0;}
+  R result;
 }
 
 K builtin_script(S s)
@@ -4374,10 +4405,11 @@ KONA_TLS I irTopHits=0;
 // word fallback) must not enter this path. Decline before any bytecode
 // executes; NULL after execution is an error, never a fallback signal.
 Z I irTopEligible(){
-  R KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
+  R !reactiveEnabled && KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
      && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
 }
 K exTop(S source,I n){
+  if(!nfam && !frg && !irActive && reactiveEnabled && !reactiveHasActive())reactiveEnabled=0;
   if(!irTopEligible() || !source || *source=='\\')R ex(wd(source,n));
   K a=wdTop(source,n);
   if(!irTopEligible() || !a || a->t!=7 || a->n || kV(a)[CONJ])R ex(a);
@@ -4591,7 +4623,7 @@ K ex1(V*w,K k,I*i,I n,I f)//convert verb pieces (eg 1+/) to seven-types, default
 {
   VCHK(k);
   if(offsetColon==w[0] && (UI)w[1]>DT_SIZE && (UI)w[2]>DT_SIZE && fwh==0)
-    {fer=1; if(f)*i=n; else *i=-1; K tmp=*(K*)*(w+1); R ci(tmp); }
+    {fer=1; if(f)*i=n; else *i=-1; if(reactiveEnabled && !reactiveRead(w[1]))R 0; K tmp=*(K*)*(w+1); R ci(tmp); }
   //if(in(*w,adverbs)) R NYI;//Adverb at beginning of snippet eg '1 2 3 or ;':1 2 3; or 4;\1+1;4
   if( DT_ADVERB_OFFSET<=(L)*w && (L)*w<DT_VERB_OFFSET && offsetScan!=(L)*(w+1)) {
     if(offsetScan==(L)*w) {
@@ -4666,7 +4698,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
     if(7==a->t && 0==a->n && (b=kV(a)[CONJ]) && 7==b->t && 0==b->n )
     {
       U(b=ex_(kV(a)+CONJ,((L)*kW(b)==1||(kVC(b)->n>1 && (L)*(kW(b)+1)==1))?1:2))
-      w=*kW(a); //K temp=a;  //a=ci(*kW(a)); w=*kW(a); cd(temp);
+      w=*kW(a); if(reactiveEnabled && !reactiveRead(w)){cd(b);R 0;} //K temp=a;  //a=ci(*kW(a)); w=*kW(a); cd(temp);
       if(b->t==0 && b->n==0) {
         if(1e6<(UI)w) {
           K r=*(K*)w;
@@ -4708,6 +4740,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
        //these cannot be placed into single function call b/c order of eval is unspecified
     // O("DBG: t2=%p\n",t2);
     t3=ex_(v[1],1);
+    if(!t3 && fer==2){cd(t2);R 0;}
     // O("DBG: t3=%p\n",t3);
     VCHK(t2);
     dyadicContext(t3);
@@ -4731,6 +4764,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   i=0; while(adverbClass(v[1+i])) i++; //ALT'Y: i=adverbClass(b)?i+1:0;
   t2=ex2(v+1+i,k); //oom. these cannot be placed into single function call b/c order of eval is unspecified
   t3=ex_(*v,1);
+  if(!t3 && fer==2){cd(t2);R 0;}
   if(t3>(K)DT_SIZE && t3->t==7 && t3->n==3){
     if(t3==grnt){
       // A repeated parallel call can leave a cold parent descriptor:

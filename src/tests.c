@@ -2099,6 +2099,33 @@ Z void testsWorkerPreparation(void){
   C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
 }
 
+Z void testsReactive(void){
+  TC_("110 120 130","b:10 20 30;c:100;v..d:\"b+c\";v")
+  TC_("110 120 1000","b:10 20 30;c:100;v..d:\"b+c\";v;v[2]:1000;v")
+  TC_("110 125 130","b:10 20 30;c:100;v..d:\"b+c\";v;v[2]:1000;b[1]:25;v")
+  TC_("100","b:1;v..d:\"b+1\";v;v:100;b:1;v")
+  TC_("3","b:1;v..d:\"b+1\";v;v:100;b:2;v")
+  TC_("100","b:1;q:0;v..d:\"b+1\";v;v:100;.[`.k;`q;:;3];v")
+  TC_("0","b:1;hits:0;v..d:\"hits+:1;b+1\";b:2;hits")
+  TC_("1","b:1;hits:0;v..d:\"hits+:1;b+1\";v;v;hits")
+  TC_("2","b:1;hits:0;v..d:\"hits+:1;b+1\";v;b:2;v;v;hits")
+  TC_("4","a:1;b..d:\"a+1\";c..d:\"b+1\";c;a:2;c")
+  TC_("3",".k.a.b:2;.k.a.v..d:\"b+1\";.k.a.v")
+  TC_("6","a:1;b..d:\"a+1\";b;f:{a+:x;b};f 4")
+  TC_("6","a:1;f:{a+x};v..d:\"f 2\";v;a:4;v")
+  TC_("3","a:1;b..d:\"a+1\";b;b..d:\"a+2\";b")
+  TC_("2","a:1;b..d:\"a+1\";b;b..d:_n;a:2;b")
+  TC_("8","x:1;y:0;x..t:\"y+:x\";x:4;x:4;y")
+  TC_("5","x:1;y:0;x..t:\"y+:x\";.[`x;();:;5];y")
+  TC_("5","x:1;y:0;x..t:\"y+:x\";.[`.k;`x;:;5];y")
+  TC_("9","x:1 2;y:0;x..t:\"y:+/x\";x[1]:8;y")
+  TC_("3",".k.a.x:1;.k.a.y:0;.k.a.x..t:\"y:x\";.k.a.x:3;.k.a.y")
+  TC_("3","a:1;b..d:\"a+1\";b;v:0;b..t:\"v+:b\";a:2;b;v")
+  TC_("(1;\"dependency cycle\")","x:1;x..d:\"x+1\";@[.:;\"x\";:]")
+  TC_("(1;\"dependency cycle\")","a:1;b:2;a..d:\"b+1\";b..d:\"a+1\";@[.:;\"a\";:]")
+  TC_("(1;\"trigger cycle\")","x:1;x..t:\"x+:1\";@[.:;\"x:4\";:]")
+}
+
 I test()
 { testtime=clock();
 
@@ -2114,6 +2141,7 @@ I test()
   testsBindingTemplates();
   testsWorkerPreparation();
   symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
+  testsReactive();
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
   cd(KTREE);
