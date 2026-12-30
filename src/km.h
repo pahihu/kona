@@ -98,6 +98,7 @@ static inline I kReadOnly(K x){R x && (kRefWord(x)&K_SHARED_REF)!=0;}
 static inline I kWritable(K x){R x && (kRefWord(x)&~(I)255)==256;}
 
 void shareK(K x); // Only before workers launch; no mutation after publication.
+I shareKRetain(K x,I n); // Parent-only bulk reservation of published references.
 typedef struct KMapping KMapping;
 KMapping *newKMapping(V base,I length);
 I releaseKMapping(KMapping *m);
@@ -115,4 +116,6 @@ extern I parallelAlloc;
 void parallelPoolBegin(void);
 void parallelPoolEnter(void);
 void parallelPoolLeave(void);
+void parallelPoolLeaveCached(void);
+void parallelPoolRetire(void);
 void parallelPoolEnd(void);

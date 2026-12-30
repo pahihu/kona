@@ -38,6 +38,10 @@ I parallelAlloc=0;
 Z pthread_mutex_t parallelMemory=PTHREAD_MUTEX_INITIALIZER;
 Z KONA_TLS I parallelMemoryDepth=0, poolWorker=0;
 Z KONA_TLS V workerKP[KP_MAX+1];
+Z KONA_TLS I workerFree[KP_MAX+1];
+// Retain only raw free blocks, not K objects, across persistent jobs.
+// At most 256 KiB in each eligible size class (3.5 MiB total at KP_MIN=5).
+#define WORKER_CACHE_BYTES (256*1024)
 Z KONA_TLS F workerUsed,workerAlloc,workerMap,workerPeak;
 Z F batchBase,batchPeak;
 
@@ -72,16 +76,28 @@ void parallelPoolBegin(void){
 void parallelPoolEnter(void){
   poolWorker=1;workerUsed=workerAlloc=workerMap=workerPeak=0;
 }
-void parallelPoolLeave(void){
-  // Find the tails before locking: the lists are exclusively ours.
-  V tails[KP_MAX+1]={0};
-  DO(KP_MAX+1,V p=workerKP[i];if(p){while(*(V*)p)p=*(V*)p;tails[i]=p;})
+// Detach excess blocks from the private lists before taking the central
+// lock. With a warm bounded cache, no free-list traversal or refill is
+// necessary for the steady-state job.
+Z void workerPoolMerge(I retain,I account){
+  V heads[KP_MAX+1]={0},tails[KP_MAX+1]={0};
+  DO(KP_MAX+1,
+    I keep=retain?(WORKER_CACHE_BYTES>>i):0;
+    if(workerFree[i]<=keep)continue;
+    V *slot=workerKP+i;
+    DO2(keep,slot=(V*)*slot;)
+    V p=*slot;*slot=0;heads[i]=p;workerFree[i]=keep;
+    if(p){while(*(V*)p)p=*(V*)p;tails[i]=p;})
   poolLock();
-  DO(KP_MAX+1,if(tails[i]){*(V*)tails[i]=KP[i];KP[i]=workerKP[i];workerKP[i]=0;})
-  mUsed+=workerUsed;mAlloc+=workerAlloc;mMap+=workerMap;batchPeak+=workerPeak;
+  DO(KP_MAX+1,if(tails[i]){*(V*)tails[i]=KP[i];KP[i]=heads[i];})
+  if(account){mUsed+=workerUsed;mAlloc+=workerAlloc;mMap+=workerMap;batchPeak+=workerPeak;}
   poolUnlock();
-  poolWorker=0;
 }
+void parallelPoolLeave(void){workerPoolMerge(0,1);poolWorker=0;}
+void parallelPoolLeaveCached(void){workerPoolMerge(1,1);poolWorker=0;}
+// Called on the retiring persistent thread, after all job accounting was
+// merged. The parent joins this thread before using the central pool.
+void parallelPoolRetire(void){workerPoolMerge(0,0);}
 void parallelPoolEnd(void){
   // Exact live/reserved/mapped totals after join. Peak is an upper bound
   // (workers' individual peaks need not occur at the same instant).
@@ -221,6 +237,14 @@ Z I changeRef(K x,I delta){
   // pool lock. No libatomic dependency or torn encoded counter.
   poolLock();I c=x->_c+=delta;poolUnlock();R c;
 #endif
+}
+// Reserve one owning reference per future worker for an already
+// published value, before atomic reference updates become necessary.
+// Do not use this for mutable objects or once a batch is running.
+I shareKRetain(K x,I n){
+  if(!x || xt==6)R 1;
+  if(parallelAlloc || !kReadOnly(x) || n<0 || n>((K_SHARED_REF-1)>>8)-rc(x))R 0;
+  changeRef(x,n*256);R 1;
 }
 Z K ic(K x){changeRef(x,256);R x;}
 Z I dc(K x){R changeRef(x,-256);}
@@ -486,7 +510,7 @@ Z V unpool(I r)
     I count=MAX(1,MIN(32,PG/k));
     poolLock();
     while(count-- && KP[r]){
-      V p=KP[r];KP[r]=*(V*)p;*(V*)p=*L;*L=p;
+      V p=KP[r];KP[r]=*(V*)p;*(V*)p=*L;*L=p;workerFree[r]++;
     }
     poolUnlock();
   }
@@ -503,10 +527,12 @@ Z V unpool(I r)
     }//Low lanes subdivide pages. no divide op
     CKP();
     *L=z;
+    if(parallelAlloc&&poolWorker)workerFree[r]+=MAX(1,PG/k);
     CKP();
   }
   CKP();
   z=*L;*L=*z;*z=0;
+  if(parallelAlloc&&poolWorker)workerFree[r]--;
   CKP();
   memAccount(k,0,0);
   R z;
@@ -551,6 +577,7 @@ Z I repoolInner(V v,I r)//assert r < KP_MAX
   *(V*)v=pool[r];
   CKP();
   pool[r]=v;
+  if(parallelAlloc&&poolWorker)workerFree[r]++;
   CKP();
   memAccount(-k,0,0);
   R 0;

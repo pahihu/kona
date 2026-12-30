@@ -1,3 +1,4 @@
+#include <stdint.h>
 // Exercise allocator ownership transfer, symbol hash growth and marked
 // symbol operations concurrently, without invoking the uncertified evaluator.
 typedef struct { I id,ok; K input,result; S common; } PoolTest;
@@ -75,9 +76,13 @@ Z void *sharedRefWorker(void *arg){
 Z I sharedRefTest(void){
   K before=mstat();I used=kI(before)[0];cd(before);
   K x=newK(0,1);kK(x)[0]=newK(-1,32);
+  I rejected=!shareKRetain(x,1);
+  if(!rejected)cd(x);
   shareK(kK(x)[0]);shareK(x);
   K values[4];pthread_t threads[4];I started=0;
-  DO(4,values[i]=ci(x))
+  if(!shareKRetain(x,4)){cd(x);R 0;}
+  I count=rc(x)==5;
+  DO(4,values[i]=x)
   cd(x);
   parallelPoolBegin();
   for(;started<4;started++)if(pthread_create(threads+started,0,sharedRefWorker,values[started]))break;
@@ -85,7 +90,7 @@ Z I sharedRefTest(void){
   parallelPoolEnd();
   for(I i=started;i<4;i++)cd(values[i]);
   K after=mstat();I ok=kI(after)[0]==used;cd(after);
-  R started==4&&ok;
+  R started==4&&ok&&rejected&&count;
 }
 // A published list can own its sole reference to a child. Borrowed
 // child arguments must not be modified by unique-refcount fast paths.
@@ -140,6 +145,41 @@ Z I sharedCowTest(void){
   K after=mstat();if(kI(after)[0]!=used)ok=0;cd(after);
   R started==4 && ok;
 }
+// Persistent worker lanes retain free storage, not objects. Reuse an
+// address across job accounting boundaries, then release all retained raw
+// lanes before thread exit. The returned live value may outlive that thread.
+typedef struct {K result;I ok;uintptr_t retired;} CachedPoolTest;
+Z void *cachedPoolWorker(void *arg){
+  CachedPoolTest *j=arg;uintptr_t last=0;j->ok=1;
+  for(I round=0;round<5;round++){
+    parallelPoolEnter();
+    K z=newK(-1,32);
+    if(!z){j->ok=0;parallelPoolLeaveCached();break;}
+    if(round && (uintptr_t)z!=last)j->ok=0;
+    last=(uintptr_t)z;
+    if(round==4){
+      kI(z)[0]=77;j->result=z;
+      K spare=newK(-1,32);
+      if(spare){j->retired=(uintptr_t)spare;cd(spare);}else j->ok=0;
+    }else cd(z);
+    parallelPoolLeaveCached();
+  }
+  parallelPoolRetire();R 0;
+}
+Z I cachedPoolTest(void){
+  K before=mstat();I used=kI(before)[0],mapped=kI(before)[2];cd(before);
+  CachedPoolTest j={0};pthread_t thread;
+  parallelPoolBegin();
+  I started=!pthread_create(&thread,0,cachedPoolWorker,&j);
+  if(started && pthread_join(thread,0))abort();
+  parallelPoolEnd();
+  I ok=started && j.ok && j.result && kI(j.result)[0]==77;
+  K reused=newK(-1,32);
+  if(!reused || (uintptr_t)reused!=j.retired)ok=0;
+  cd(reused);cd(j.result);
+  K after=mstat();if(kI(after)[0]!=used || kI(after)[2]!=mapped)ok=0;cd(after);
+  R ok;
+}
 Z I testsParallelPools(void)
 {
   PoolTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
@@ -156,5 +196,6 @@ Z I testsParallelPools(void)
   I accounting=poolAccountingTest();
   I refs=sharedRefTest();
   I cow=sharedCowTest();
-  R started==4&&ok&&accounting&&refs&&cow;
+  I cache=cachedPoolTest();
+  R started==4&&ok&&accounting&&refs&&cow&&cache;
 }
