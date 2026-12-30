@@ -2087,6 +2087,10 @@ Z void testsWorkerPreparation(void){
   symbolCheck("aliased nested directory remains eager",z && z->t==0 &&
     z->n==3 && kI(kK(z)[2])[0]==15 && parallelLazyMaterialized==materialized);
   cd(z);
+  z=X("h:{x[2]};a:h':(p11;p11;p11);b:h':(p11;p11;p11);(a;b)~(13 13 13;13 13 13)");
+  symbolCheck("successive callable-input batches do not capture a cold parent frame",
+    z && z->t==1 && *kI(z)==1);
+  cd(z);
   z=X("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)");
   symbolCheck("worker-side private dictionary aliases survive join",z && z->t==1 && *kI(z)==1);
   cd(z);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}

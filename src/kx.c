@@ -4732,7 +4732,15 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   t2=ex2(v+1+i,k); //oom. these cannot be placed into single function call b/c order of eval is unspecified
   t3=ex_(*v,1);
   if(t3>(K)DT_SIZE && t3->t==7 && t3->n==3){
-    if(kV(t3)==kV(grnt)){if(cls)cd(cls);cls=ci(kK(kK(kK(prnt)[7])[0])[1]);}
+    if(t3==grnt){
+      // A repeated parallel call can leave a cold parent descriptor:
+      // only the worker entered the activation. There is no captured
+      // parameter in an absent/empty frame, and a previous cls must
+      // not be carried over as if there were one.
+      K tree=prnt && prnt->t==7?kV(prnt)[CACHE_TREE]:0;
+      K entry=tree && tree->t==5 && tree->n?DI(tree,0):0;
+      KSET(cls,entry && entry->t==0 && entry->n>=2?ci(EV(entry)):0)
+    }
     if(prnt){
       if(irParentWords(prnt) && !kK(t3)[LOCALS]->n){
         if(kK(prnt)[LOCALS]->n){
