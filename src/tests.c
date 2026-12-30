@@ -2997,7 +2997,15 @@ Z I tests02()
   TC( 5<4 5 6, 0 0 1)                     //issue #339
   TC( 5>4 5 6, 1 0 0)                     //issue #339
   TC( b:.[+;(1;"b");:]; b[1], "type")     //issue #343
-  TC_("'\"abc\"", "\"abc\"")              //issue #367
+  // K2 Signal supersedes issue #367's old identity behavior.
+  TC_("(1;\"abc\")", "@[{'\"abc\"};();:]")
+  TC_("(1;\"oops\")", "@[{a:('\"oops\");a};();:]")
+  TC_("(1;\"type\")", "@[{'42};();:]")
+  TC_("(1;,\"a\")", "@[{'\"a\"};();:]")
+  TC_("(1;\"\")", "@[{' `};();:]")
+  TC_("(1;\"domain error\")", "@[{' `\"domain error\"};();:]")
+  TC_("0 1 2", "+:'0 1 2")
+
   TC(6, fac:{:[x>1;x*fac[x-1];1]}; fac 3) //issue #373 (valgrind leaks)
   TC(6, fac:{:[x>1;x*fac x-1;1]}; fac 3)  //issue #373 (valgrind leaks)
   TC(2, 1 2 3 . (,1))

@@ -29,7 +29,7 @@ separately. No case is expected to fail.
 | 4, 47–120 | Repeated-index amendment order, whole vs nil-selector amendment, Cartesian paths, handles/dictionary construction, attributes, type/length/index errors, first prototypes, grade/group/range, reshape and irregular shape, rotation/modulus, numeric inverse, formatting/form and where. See differences below. |
 | 5, 121–140 | Each, each-left/right/pair, multivalent folds and scans, fixed-point/count/predicate iteration, deep flattening, empty reduction identities. Existing Kona unary `':` extension remains distinct from dyadic each-pair. |
 | 6–7, 141–158 | Assignment result vs full binding, repeat calls and retained input, projections, fixed-argument capture, niladic/explicit argument lists, snapshot of an enclosing local. |
-| 8–10, 159–175 | Dependency and trigger attributes; lazy conditionals, do/if/while, return and trapped diagnostics. GUI display attributes/debug prompt behavior not imported. |
+| 8–10, 159–175 | Dependency and trigger attributes; lazy conditionals, do/if/while, return and trapped diagnostics. GUI display attributes not imported; see DEBUGGER.md and the separate debugger suite. |
 | 11, 177–195 | Text line roundtrip (including trailing blanks and empty line), native K data save, mapped/copy read, type tags and executable form. Existing native file layout and network suite remain authoritative; no historical proprietary binary format assumed. |
 | 12–13, 197–205 | `\i` invalid/dependent variable inspection; `_n`, `_f` recursion and calendar epoch checked; no live timing, environment or remote host tests. |
 | 14, 207–227 | Binary interval search, delete indices/values, character code conversion, leap-day conversion, dot/matrix/least-squares calculations, membership, radices, wildcard and nonoverlapping search, word/substr replacement. |
@@ -104,7 +104,7 @@ constructed rows rather than returning a list with missing items.
 This is a selective, deterministic language/runtime review, not a claim
 that every example or error condition in the 242-page manual agrees.
 GUI classes, K-Lite product limitations, proprietary file/IPC format
-interop, foreign linking, live console debugging, clock and randomized
+interop, foreign linking, full suspended-error continuation, clock and randomized
 examples are intentionally outside the new suite. Existing compiled,
 idiom, reactive, KR, and C tests still exercise their own contracts.
 The remaining follow-ups include callback context variables and seeded

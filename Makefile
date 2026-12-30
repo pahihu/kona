@@ -92,7 +92,10 @@ src/kr.o src/kr.t.o src/kc.o src/kc.t.o src/kx.o src/kx.t.o src/p.o src/p.t.o sr
 test-network: k
 	python3 tests/networking.py ./k
 
-.PHONY: test-reactive test-kr
+.PHONY: test-reactive test-kr test-debugger
+test-debugger: k
+	python3 tests/debugger.py ./k
+
 test-reactive: k
 	python3 tests/reactive.py ./k
 

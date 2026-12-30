@@ -17,8 +17,8 @@ as ordinary monadic each does, with optional parallel subtasks.
 The input list/vector is split into contiguous, nearly equal nonempty ranges
 (at most its length), and results are returned in input order with normal
 each demotion. Atoms, empty lists and dictionaries use ordinary each.
-Negative counts are rejected on native Windows. The old script stepping
-command `\s f` has been replaced.
+Negative counts are rejected on native Windows. Nonnumeric `\s file`
+step-loads a script, and `\s name` arms function stepping (see DEBUGGER.md).
 
 **Thread mode:** a persistent pool is created lazily, using at most one
 thread per nonempty chunk. Consecutive batches reuse existing threads,
