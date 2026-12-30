@@ -296,7 +296,7 @@ when their semantics and context are identical to the general application.
   array primitives handle element types. Other programs retain the
   previous preflight. Programs with list input and stores/calls decline
   before execution, and remain eligible for numeric compiled calls.
-- CALL_ADV1/CALL_ADV2 lower a single adverb on a named global brace
+- CALL_ADV1 historically paired with CALL_ADV2 to lower a single adverb on a named global brace
   function with direct, definitely initialized operands (parameter/local,
   numeric literal or numeric global). The target has its own global role;
   resolve it at runtime and retain it across native applications. Preflight
@@ -307,10 +307,9 @@ when their semantics and context are identical to the general application.
   the logical word-cache presence and first-literal capture bit in the
   activation/program, not parsed word addresses. Never use that surrogate
   for a cold parent whose actual cache was subsequently invalidated.
-  General PREFIX/INFIX forms cover computed RHS, local targets and
-  bounded adverb chains. INFIX loads only a direct left operand;
-  computed left operands remain on the word path because legacy context
-  setup precedes their evaluation; independent raw literals are described below. Verify repeated callable application,
+  General PREFIX and staged infix forms cover computed RHS, local targets
+  and bounded adverb chains. See the latest staged infix section below.
+  Verify repeated callable application,
   dynamic rebinding, captured locals, projections and errors without
   replay, including with the outer word cache removed.
 - Next: eliminate remaining argument-mode restrictions without changing
@@ -764,23 +763,30 @@ when their semantics and context are identical to the general application.
 
 ### General named adverbs and seeded nested primitive chains
 
-- Select the numeric CALL_ADV1/CALL_ADV2 specialization only if the
+- Select the numeric monadic CALL_ADV1 specialization only if the
   global's currently resolved value is a brace function and the existing
-  direct-operand and adverb restrictions hold. Other targets use
-  IR_PREFIX/IR_INFIX (or staged FINISH_INFIX), including primitive,
-  derived and composed descriptors and a parser-created nil binding
-  subsequently assigned in the same source entry. The general target
-  role resolves the current binding at use; do not capture its address
-  or force the specialized brace-only preflight on other callables.
+  direct-operand and adverb restrictions hold. Other prefix targets use
+  IR_PREFIX. Dyadic callable adverbs always use the staged pair:
+  IR_PREP_INFIX / IR_FINISH_INFIX. Resolve a target at use, never capture
+  its address or require a brace-only global for a computed callable.
+- Use irNativeRight (including its single-word context transition)
+  before resolving the target, prepare the target context, then evaluate
+  the raw left noun. Accept waiting-word targets (projections,
+  compositions, callable-returning applications) and materialized
+  nonnumeric/callable operands. Preserve the staged stack ownership
+  checks and existing runtime frame/context guards. Do not replay a
+  failing partially evaluated application. The obsolete reconstructed
+  dyadic IR_INFIX and IR_CALL_ADV2 bridges are removed.
 - IR_SEEDED_CHAIN handles a raw whitelisted dyadic primitive followed
-  by over or scan and one outer each. Stage the RHS single-word context
-  before evaluating the left word; then perform dyadicContext(left)
-  and call dv_ex with the raw dispatch chain. Do not construct a
-  derived-function object, scalarize arrays or perform the monadic
-  outer-each grandparent transition. The verifier checks the three
-  indices and consumes two owned operands, producing one result.
-  Captured-layout eligibility and arbitrary deeper dyadic chains
-  remain conservative.
+  by over or scan and one to four outer eachs (six dispatch indices
+  maximum). Stage the RHS single-word context before evaluating the
+  left word; then perform dyadicContext(left) and call dv_ex with the
+  raw dispatch chain. The native nested seed behavior is authoritative:
+  two outer eachs are not necessarily recursive seeded reductions.
+  Do not construct a derived-function object, scalarize arrays or
+  perform the monadic outer-each grandparent transition. The verifier
+  checks the whole chain and consumes two owned operands, producing
+  one result. Captured-layout and other chain forms remain conservative.
 - The third-pass idiom audit documents all 12 former investigation rows
   with deterministic tests for the explicit adaptations. Preserve
   integer division and the existing SVD relative cutoff; when the

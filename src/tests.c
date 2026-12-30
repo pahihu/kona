@@ -117,6 +117,8 @@ Z void testsIR(){
     {"g:+;g/1 2 3","6"},
     {"g:+/;g'(1 2;3 4)","3 7"},
     {"10 +/'(1 2;3 4)","13 17"},
+    {"10 +/''(2 2 2#1+!8)","(3 7;11 15)"},
+    {"1 2 (2*+)'3 4","8 12"},
     {"+//2 3 4#1+!24","300"},
     {"*//2 2#1+!4","24"},
     {",//((1 2;3 4);(5 6;7 8))","1 2 3 4 5 6 7 8"},
@@ -1429,6 +1431,50 @@ Z void testsIR(){
         &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   )
   x=X("c");irCheck("seeded chain evaluates right before left exactly once",x&&x->t==1&&*kI(x)==2121);cd(x);
+  // Two outer eachs retain the native seed handling (the seed is not
+  // added to the inner row reductions).
+  struct {S cold,warm,cv,wv;} deepAdverbs[]={
+    {"f:{x +/''y};f[10;((1 2;3 4);(5 6;7 8))]",
+     "f[20;((9 10;11 12);(13 14;15 16))]","(3 7;11 15)","(19 23;27 31)"},
+    {"f:{x +/''''y};f[2;2 2 2 2 2#1 2]",
+     "f[5;2 2 2 2 2#3 4]","2 2 2 2#3","2 2 2 2#7"},
+    {"g:{x+y};f:{x (g)'y};f[1 2;3 4]","g:{x*y};f[2 3;4 5]","4 6","8 15"},
+    {"g:{x+y};h:{g};f:{x (h[0])/y};f[10;1 2 3]","g:{x*y};f[2;3 4]","16","24"},
+    {"f:{x (2*+)'y};f[1 2;3 4]","f[2 3;4 5]","8 12","12 16"},
+    {"g:{x+y};f:{x (g[;])'y};f[1 2;3 4]","f[2 3;4 5]","4 6","6 8"},
+    {"g:{x,y};f:{[y]\"a\" g/y};f[\"bc\"]","f[\"de\"]","\"abc\"","\"ade\""},
+    {"g:{x,y};f:{x g/y};f[\"a\";\"bc\"]","f[\"d\";\"ef\"]","\"abc\"","\"def\""},
+    {"g:{y[x]};f:{x (g)'y};p:{x+1};f[2;p]","p:{x*2};f[4;p]","3","8"},
+    {"c:0;g:{x+y};h:{c::(10*c)+3;g};l:{c::(10*c)+1;x};r:{c::(10*c)+2;x};f:{(l x) (h[0])/r y};f[10;1 2 3]",
+     "f[20;4 5]","16","29"},
+  };
+  DO(AE(deepAdverbs),
+    x=X(deepAdverbs[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(deepAdverbs[i].cv);
+    irCheck(deepAdverbs[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(deepAdverbs[i].warm);expected=X(deepAdverbs[i].wv);
+    irCheck(deepAdverbs[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+        &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("c");irCheck("computed infix evaluates right, target, left once",x&&x->t==1&&*kI(x)==231231);cd(x);
+  // A callable left operand can install a native activation context.
+  // Compile the initial call but keep the context-dependent warm guard.
+  x=X("g:{x[y]};f:{x (g)'y};p:{x+1};f[p;2 3]");f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  expected=X("3 4");irCheck("callable left noun compiles cold",x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("p:{x*2};f[p;4 5]");expected=X("8 10");
+  irCheck("rebound callable left noun preserves native context",x&&expected&&matchI(x,expected)&&ir&&kV(f)[CACHE_IR]==ir);cd(expected);cd(x);cd(f);
+  x=X("c:0;g:{x+y};h:{c::(10*c)+3;g};l:{c::(10*c)+1;x[0]};r:{c::(10*c)+2;x};f:{(l x) (h[0])/r y};f[10 11;1 2 3]");
+  f=X("f");cd(x);ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X(".[f;(!0;1 2 3);:]");
+  irCheck("computed infix left failure releases staged target",x&&x->t==0&&x->n==2&&kK(x)[0]->t==1&&*kI(kK(x)[0])==1
+          &&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("c");irCheck("computed infix failure does not replay",x&&x->t==1&&*kI(x)==231231);cd(x);
+  x=X("f[20 21;4 5]");expected=X("29");
+  irCheck("computed infix recovers warm",x&&expected&&matchI(x,expected)&&ir&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   x=X("g:0;f:{g+:1;x +/'y};f[10;(1 2;3 4)]");f=X("f");cd(x);
   ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
   if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}

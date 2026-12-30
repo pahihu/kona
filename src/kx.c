@@ -474,7 +474,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_CALL_ADV2=-22, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_INFIX=-34, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_COMPOSE_LONG=-45, IR_COMPOSE_WORD=-46, IR_NATIVE_STAGED=-47, IR_SEEDED_CHAIN=-48, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_COMPOSE_LONG=-45, IR_COMPOSE_WORD=-46, IR_NATIVE_STAGED=-47, IR_SEEDED_CHAIN=-48, IR_MAX=128, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32,IR_LIVE_WRITES=64};
 I KONA_IR=1;
 typedef struct {
@@ -562,8 +562,10 @@ Z I irChainValid(V *w,I n){
 // dyadic adverb application. Unlike monadic each, it has no grnt
 // transition. Keep arbitrary outer convergence/iteration on words.
 Z I irSeededChainValid(V *w,I n){
-  R n==3 && (w[1]==(V)offsetOver || w[1]==(V)offsetScan) &&
-    w[2]==(V)offsetEach && irAdverb(w[0],w[1],2);
+  if(n<3 || n>IR_CHAIN_MAX ||
+     (w[1]!=(V)offsetOver && w[1]!=(V)offsetScan) || !irAdverb(w[0],w[1],2))R 0;
+  for(I i=2;i<n;i++)if(w[i]!=(V)offsetEach)R 0;
+  R 1;
 }
 Z I irChainEncode(V *w,I n){
   I code=0;
@@ -947,7 +949,7 @@ Z I irTarget(IRBuilder *b,K fw,V word,I depth,I mode,I captureArity){
     // A computed word list may evaluate to a callable or an indexable
     // value. Its normal operand lowering owns the result on the stack.
     if(mode==IR_TARGET_BRACKET || mode==IR_TARGET_RAW_BRACKET ||
-       ((mode==IR_TARGET_PREFIX || mode==IR_TARGET_RAW_PREFIX) && x && xt==7 && xn==0))
+       ((mode==IR_TARGET_PREFIX || mode==IR_TARGET_RAW_PREFIX || mode==IR_TARGET_INFIX) && x && xt==7 && xn==0))
       R irOperand(b,fw,word,depth,0,0);
     R 0;
   })
@@ -1113,70 +1115,60 @@ Z I irDirectOperand(IRBuilder *b,K fw,V word){
 // compile-time restrictions hold. Other materialized targets (primitive
 // descriptors, compositions, derived functions or parser-created nil
 // destinations) use the general native application bridge.
-Z I irCallableAdverbCandidate(IRBuilder *b,K fw,V *w,I n,I arity){
-  if(n!=arity+2 || !adverbClass(w[arity]))R 0;
-  if(arity==1 && adverbClass(w[arity])!=1 && w[arity]!=(V)offsetEachpair)R 0;
-  I index=irGlobalIndex(b,fw,w[arity-1]);
+Z I irCallableAdverbCandidate(IRBuilder *b,K fw,V *w,I n){
+  if(n!=3 || !adverbClass(w[1]))R 0;
+  if(adverbClass(w[1])!=1 && w[1]!=(V)offsetEachpair)R 0;
+  I index=irGlobalIndex(b,fw,w[0]);
   if(index<0)R 0;
   K *slot=irGlobalSlot(b->context,b->globals[index]);
   if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3)R 0;
-  R irDirectCandidate(b,fw,w[n-1]) && (arity==1 || irDirectCandidate(b,fw,w[0]));
+  R irDirectCandidate(b,fw,w[2]);
 }
-Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n,I arity){
-  // A single named global brace function, not an inline literal,
-  // computed verb, local function or _f. Keep iteration in dv_ex.
-  if(n!=arity+2 || !adverbClass(w[arity]) || (UI)w[arity-1]<=DT_SIZE)R 0;
-  if(arity==1 && adverbClass(w[arity])!=1 && w[arity]!=(V)offsetEachpair)R 0;
-  I index=irGlobalIndex(b,fw,w[arity-1]);
+Z I irCallableAdverb(IRBuilder *b,K fw,V *w,I n){
+  // A direct monadic named brace call retains the numeric specialization.
+  if(n!=3 || !adverbClass(w[1]) || (UI)w[0]<=DT_SIZE)R 0;
+  if(adverbClass(w[1])!=1 && w[1]!=(V)offsetEachpair)R 0;
+  I index=irGlobalIndex(b,fw,w[0]);
   if(index<0)R 0;
   K *slot=irGlobalSlot(b->context,b->globals[index]);
   if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3)R 0;
-  if(!irDirectOperand(b,fw,w[n-1]))R 0;
-  if(arity==2 && !irDirectOperand(b,fw,w[0]))R 0;
+  if(!irDirectOperand(b,fw,w[2]))R 0;
   b->roles[index]|=4;b->hasCalls|=IR_DYNAMIC_CALL;
-  if(w[arity]==(V)offsetScan || w[arity]==(V)offsetEachleft)b->scans++;
-  R irEmit(b,arity==1?IR_CALL_ADV1:IR_CALL_ADV2,index*DT_SIZE+(I)(UI)w[arity]);
+  if(w[1]==(V)offsetScan || w[1]==(V)offsetEachleft)b->scans++;
+  R irEmit(b,IR_CALL_ADV1,index*DT_SIZE+(I)(UI)w[1]);
 }
 
 Z I irStagedLeftOp(I op){
   R op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_GLOBAL || op==IR_CONST || op==IR_NIL || op==IR_LIST
-    || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_INFIX || op==IR_NATIVE || op==IR_NATIVE_STAGED
+    || op==IR_APPLY || op==IR_PRIMITIVE || op==IR_PREFIX || op==IR_NATIVE || op==IR_NATIVE_STAGED
     || op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE
     || op==IR_LITERAL_CALLABLE || op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD || op==IR_ADVERB1 || op==IR_ADVERB2
-    || op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_EACH_CHAIN || op==IR_SEEDED_CHAIN
+    || op==IR_CALL_ADV1 || op==IR_EACH_CHAIN || op==IR_SEEDED_CHAIN
     || op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_JZ || op==IR_JUMP || op==IR_TOP_WORD;
 }
 
-// A dyadic adverb unambiguously separates its operands. For a computed
-// left operand, prepare the target context before emitting any left
-// evaluation, then finish the native dyadic application without
-// repeating the preparation. Direct operands retain the proven bridge.
+Z I irNativeRight(IRBuilder *b,K fw,V *w,I n,I depth);
+
+// Stage the right word's native transition, then the evaluated target,
+// then the left noun. In particular a computed target can call code
+// which observes the parent link, and a left argument may be callable.
 Z I irInfix(IRBuilder *b,K fw,V *w,I n,I depth){
   I len=2;while(len<n && adverbClass(w[len]))len++;
   if(len<3 || len>=n || len>IR_CHAIN_MAX+1)R 0;
-  if(!irExpr(b,fw,w+len,n-len,depth+1,0) || !irTarget(b,fw,w[1],depth+1,IR_TARGET_INFIX,0))R 0;
-  I direct=irDirectCandidate(b,fw,*w);
-  if(direct){if(!irDirectOperand(b,fw,*w))R 0;}
-  else{
-    // Only a materialized waiting expression is a computed noun.
-    // A literal brace value has separate single-word context rules.
-    K locals=kV(fw)[LOCALS],left=0;
-    DO(locals->n,if(*w==EVP(DI(locals,i))){left=*EVP(DI(locals,i));break;})
-    if(!left || left->t!=7 || left->n!=0 || !irEmit(b,IR_PREP_INFIX,0))R 0;
-    I start=b->n;
-    b->noStore++;
-    if(!irOperand(b,fw,*w,depth+1,0,0))R 0;
-    b->noStore--;
-    // Calls can change the native parent link; FINISH must observe that
-    // updated context, not restore the link prepared before the left.
-    // Still decline stores, loops and returns; the verifier checks
-    // nested preparations and forward conditional joins.
-    for(I i=start;i<b->n;i++)if(!irStagedLeftOp(b->code[2*i]))R 0;
-  }
+  if(!irNativeRight(b,fw,w+len,n-len,depth+1) ||
+     !irTarget(b,fw,w[1],depth+1,IR_TARGET_INFIX,0) ||
+     !irEmit(b,IR_PREP_INFIX,0))R 0;
+  I start=b->n;
+  b->noStore++;
+  if(!irRawValue(b,fw,*w,depth+1,0,0))R 0;
+  b->noStore--;
+  // Calls may change the parent link. FINISH observes the new context.
+  // Decline stores, loops and returns within the staged left operand.
+  for(I i=start;i<b->n;i++)if(!irStagedLeftOp(b->code[2*i]))R 0;
   I code=irChainEncode(w+2,len-2);if(!code)R 0;
   for(I i=2;i<len;i++)if(w[i]==(V)offsetScan || w[i]==(V)offsetEachleft)b->scans++;
   b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
-  R irEmit(b,direct?IR_INFIX:IR_FINISH_INFIX,code);
+  R irEmit(b,IR_FINISH_INFIX,code);
 }
 
 // The legacy adverb linkage inspects the parent's parsed words to
@@ -1359,14 +1351,17 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   // ,/ whose left operand is the primitive &:; the latter would
   // materialize a callable as a noun and silently build projections.
   // The same distinction applies to named adverbs and ordinary dyads.
-  if(n>=5 && (UI)*w>DT_SIZE && irSeededChainValid(w+1,3) && !adverbClass(w[4])){
-    I code=irChainEncode(w+1,3);if(!code)R 0;
+  if(n>=5 && (UI)*w>DT_SIZE && adverbClass(w[2]) && adverbClass(w[3]) &&
+     (w[2]==(V)offsetOver || w[2]==(V)offsetScan) && irArrayVerb(w[1],2)){
+    I len=2;while(len<n && adverbClass(w[len]))len++;
+    if(len>=n || !irSeededChainValid(w+1,len-1))R 0;
+    I code=irChainEncode(w+1,len-1);if(!code)R 0;
     if(w[2]==(V)offsetScan)b->scans++;
     if(verbsChar(w[1])=='_')b->underscores++;
     b->general=1;b->hasCalls|=IR_DYNAMIC_CALL;
     // The raw primitive target has no dyadic context of its own.
     // Stage the RHS's single-word transition before loading the left.
-    R irNativeRight(b,fw,w+4,n-4,depth+1) &&
+    R irNativeRight(b,fw,w+len,n-len,depth+1) &&
       irRawValue(b,fw,*w,depth+1,0,0) && irEmit(b,IR_SEEDED_CHAIN,code);
   }
   if(n>=4 && (UI)*w>DT_SIZE && irAdverb(w[1],w[2],2))
@@ -1375,11 +1370,12 @@ Z I irExpr(IRBuilder *b,K fw,V *w,I n,I depth,I allowReturn){
   if((UI)w[0]>DT_SIZE && adverbClass(w[1])){
     // Keep the proven direct named-adverb specialization. General prefix
     // calls evaluate the complete RHS before resolving the target.
-    if(irCallableAdverbCandidate(b,fw,w,n,1))R irCallableAdverb(b,fw,w,n,1);
+    if(irCallableAdverbCandidate(b,fw,w,n))R irCallableAdverb(b,fw,w,n);
     R irPrefix(b,fw,w,n,depth);
   }
   if(n>=4 && (UI)*w>DT_SIZE && (UI)w[1]>DT_SIZE && adverbClass(w[2])){
-    if(irCallableAdverbCandidate(b,fw,w,n,2))R irCallableAdverb(b,fw,w,n,2);
+    // Evaluate the target and both operands in native order, even for
+    // a named brace. Parameter values can change type on warm calls.
     R irInfix(b,fw,w,n,depth);
   }
   if(irOrdinary(*w,1) && (!irArrayVerb(*w,1) ||
@@ -1485,8 +1481,8 @@ Z I irVerify(IRBuilder *b){
       CSR(IR_ADVERB1,) CS(IR_ADVERB2,
         need=op==IR_ADVERB1?1:2;delta=1-need;
         if(arg<0 || !irAdverb((V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),need))R 0;)
-      CSR(IR_CALL_ADV1,) CS(IR_CALL_ADV2,
-        need=op==IR_CALL_ADV1?1:2;delta=1-need;
+      CS(IR_CALL_ADV1,
+        need=1;
         if(arg<0 || arg/DT_SIZE>=b->ng || !adverbClass((V)(L)(arg%DT_SIZE)))R 0;)
       CS(IR_EACH_CHAIN,V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);need=1;
         if(start<0 || !irChainValid(w+start,IR_CHAIN_MAX-start))R 0;)
@@ -1497,7 +1493,7 @@ Z I irVerify(IRBuilder *b){
       CS(IR_SELF,if(arg<1 || arg!=b->arity)R 0;need=arg;delta=1-need)
       CS(IR_APPLY,if(arg<0 || arg>=IR_MAX)R 0;need=arg+1;delta=-arg)
       CS(IR_PREP_INFIX,if(arg)R 0;need=2;state.prepared=pc+1)
-      CSR(IR_FINISH_INFIX,) CSR(IR_PREFIX,) CS(IR_INFIX,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
+      CSR(IR_FINISH_INFIX,) CS(IR_PREFIX,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(arg,w);
         if(start<1 || (op!=IR_PREFIX && start==IR_CHAIN_MAX))R 0;
         for(I j=start;j<IR_CHAIN_MAX;j++)if(!adverbClass(w[j]))R 0;
         if(op==IR_FINISH_INFIX){
@@ -1624,8 +1620,8 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
          op==IR_JZ || op==IR_JUMP || op==IR_DO_ENTER || op==IR_DO_NEXT ||
          op==IR_HOLE || op==IR_VERB || op==IR_DERIVED || op==IR_DERIVE ||
          op==IR_TOP_LITERAL || op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD || op==IR_NATIVE || op==IR_NATIVE_STAGED ||
-         op==IR_CALL_ADV1 || op==IR_CALL_ADV2 || op==IR_PREFIX ||
-         op==IR_INFIX || op==IR_PREP_INFIX || op==IR_FINISH_INFIX)continue;
+         op==IR_CALL_ADV1 || op==IR_PREFIX ||
+         op==IR_PREP_INFIX || op==IR_FINISH_INFIX)continue;
       if(op==IR_STORE){if(arg<IR_MAX)R 0;continue;}
       if(op==IR_AMEND || op==IR_MODIFY){
         I slot=arg/DT_SIZE;V verb=(V)(L)(arg%DT_SIZE);
@@ -2210,17 +2206,16 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }
-    if(op==IR_PREFIX || op==IR_INFIX){
-      I dyad=op==IR_INFIX;
-      K left=dyad?stack[--sp]:0,target=stack[--sp],rhs=stack[--sp];
-      V chain[IR_CHAIN_MAX+1],words[IR_CHAIN_MAX+4];
+    if(op==IR_PREFIX){
+      K target=stack[--sp],rhs=stack[--sp];
+      V chain[IR_CHAIN_MAX+1],words[IR_CHAIN_MAX+3];
       I start=irChainDecode(arg,chain),n=IR_CHAIN_MAX-start;
-      words[0]=&left;words[dyad]=&target;
-      memcpy(words+dyad+1,chain+start,n*sizeof(V));
-      words[dyad+n+1]=&rhs;words[dyad+n+2]=0;
+      words[0]=&target;
+      memcpy(words+1,chain+start,n*sizeof(V));
+      words[n+1]=&rhs;words[n+2]=0;
       I oldstk=stk,oldstk1=stk1;
       z=ex2(words,0);stk=oldstk;stk1=oldstk1;
-      cd(left);cd(target);cd(rhs);
+      cd(target);cd(rhs);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }
@@ -2363,21 +2358,18 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       }else if(!yes)pc=2*arg-2;
       continue;
     }
-    if(op==IR_CALL_ADV1 || op==IR_CALL_ADV2){
-      I dyad=op==IR_CALL_ADV2;
-      a=dyad?stack[--sp]:0;b=stack[--sp];
+    if(op==IR_CALL_ADV1){
+      b=stack[--sp];
       K *slot=irRunGlobal(p,f,globals,arg/DT_SIZE);
-      if(!slot || !*slot){cd(a);cd(b);VLE;goto cleanup;}
-      // ex2 performs the same parent/grandparent/closure transitions
-      // and the same native adverb dispatch as an interpreted body.
-      // Keep the target alive if an application rebinds its global.
+      if(!slot || !*slot){cd(b);VLE;goto cleanup;}
+      // Preserve monadic native linkage and own the target across calls.
       K target=ci(*slot);
       V adv=(V)(L)(arg%DT_SIZE);
-      V words[5]={&a,&target,adv,&b,0};
+      V words[4]={&target,adv,&b,0};
       I oldstk=stk,oldstk1=stk1;
-      z=ex2(words+!dyad,0);
+      z=ex2(words,0);
       stk=oldstk;stk1=oldstk1;
-      cd(target);cd(a);cd(b);
+      cd(target);cd(b);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
     }

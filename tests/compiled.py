@@ -444,6 +444,21 @@ def test_extended_adverbs():
         "f:{x */'y};f[2;(1 2;3 4)]",
         "f:{x ,/'y};f[10;(1 2;3 4)]",
         "g:+;f:{g/x};f 1 2 3;g:{x+y};f 4 5",
+        "f:{x +/''y};(f[10;2 2 2#1+!8];f[20;2 2 2#9+!8])",
+        "f:{x +/''''y};(f[2;2 2 2 2 2#1 2];f[5;2 2 2 2 2#3 4])",
+        "f:{x */'''y};f[2;2 2 2 2#1 2 3 4 5 6 7 8]",
+        "f:{x +/''y};f[10;!0]",
+        r"f:{x +\''y};.[f;(10;2 2 2#1+!8);:]",
+        "f:{x +/''y};.[f;(10;((1 2;3 4);(5 6;\"ab\")));:]",
+        "g:{x+y};f:{x (g)'y};a:f[1 2;3 4];g:{x*y};(a;f[2 3;4 5])",
+        "g:{x+y};h:{g};f:{x (h[0])/y};a:f[10;1 2 3];g:{x*y};(a;f[2;3 4])",
+        "f:{x (2*+)'y};(f[1 2;3 4];f[2 3;4 5])",
+        "g:{x+y};f:{x (g[;])'y};(f[1 2;3 4];f[2 3;4 5])",
+        'g:{x,y};f:{[y]"a" g/y};(f["bc"];f["de"])',
+        'g:{x,y};f:{x g/y};(f[1;2 3];f["a";"bc"])',
+        "g:{x[y]};f:{x (g)'y};p:{x+1};a:f[p;2 3];p:{x*2};(a;f[p;4 5])",
+        "g:{y[x]};f:{x (g)'y};p:{x+1};a:f[2;p];p:{x*2};(a;f[4;p])",
+        "c:0;g:{x+y};h:{c::(10*c)+3;g};l:{c::(10*c)+1;x[0]};r:{c::(10*c)+2;x};f:{(l x) (h[0])/r y};a:f[10 11;1 2 3];b:.[f;(!0;1 2 3);:];(a;b;c;f[20 21;4 5])",
     ]
     rng = random.Random(256)
     for _ in range(25):
@@ -451,6 +466,12 @@ def test_extended_adverbs():
         data = " ".join(str(rng.randrange(1,10)) for _ in range(6))
         for chain in ("+/'", r"+\'", "*/'"):
             cases.append(f"f:{{x {chain}y}};v:2 3#{data};(f[{a};v];f[{b};v])")
+    for _ in range(25):
+        a,b = (rng.randrange(1,10) for _ in range(2))
+        data = " ".join(str(rng.randrange(1,5)) for _ in range(8))
+        for chain in ("+/''", "*/''"):
+            cases.append(f"f:{{x {chain}y}};v:2 2 2#{data};(f[{a};v];f[{b};v])")
+        cases.append(f"g:{{x+y}};h:{{g}};f:{{x (h[0])/y}};(f[{a};{data}];f[{b};{data}])")
     for expression in cases:
         compare(expression)
     print(f"Extended native adverb differential tests: {len(cases)} PASS")

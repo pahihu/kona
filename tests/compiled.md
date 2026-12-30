@@ -294,7 +294,7 @@ bracket application, parenthesized lists and indexed amendment.
   and MODIFY are still optimized whole-binding operations.
 - PREFIX delegates two-word juxtaposition and explicit prefix adverb
   chains to ex2 after evaluating the RHS and resolving the target,
-  preserving its context setup. Direct named dyadic adverbs retain the
+  preserving its context setup. Historically, direct named dyadic adverbs retained the
   earlier bridge, since legacy context setup precedes the left operand.
 - General programs admit nonnumeric materialized operands (including
   dictionaries, lists and callable arguments). Existing restricted
@@ -792,7 +792,7 @@ Captured-layout restrictions and unsupported raw/system forms remain.
 
 ## General named adverbs and seeded primitive chains
 
-The numeric named-brace specialization remains unchanged for its valid
+The numeric monadic named-brace specialization remains unchanged for its valid
 inputs. If a target is a primitive, derived or composed descriptor, or
 an uninitialized binding to be assigned by the current source entry,
 lower through the general native application bridge instead of declining
@@ -803,13 +803,36 @@ primitive, inner over/scan and outer each, for example `10 +/'rows`
 or `10 +\'rows`. It evaluates the RHS before the left, preserves
 the single-word and dyadic context transitions, and calls the existing
 native dv_ex on the raw dispatch chain. It does not instantiate a
-derived function or replace native array kernels. Only this three-word
-seeded-chain subset is admitted; arbitrary deeper dyadic chains,
-captured-layout context extensions and unsupported raw forms remain
-on words.
+derived function or replace native array kernels. The verifier admits one through four outer eachs, up to six packed
+dispatch indices. Other dyadic chain shapes, captured-layout context
+extensions and unsupported raw forms remain on words.
 
 DEBUG tests assert one-shot execution, cold compilation and warm reuse
 after removing CACHE_WD, target rebinding (primitive, derived and
 composed), exactly-once right-to-left effects, and recovery from a
 trapped failure without replay. The seeded differential cases include
 scalar/vector seeds, nested rows, empty inputs and error paths.
+
+
+## Staged computed dyadic targets and deeper native chains
+
+All general dyadic callable adverbs, including direct named braces,
+use the same staged protocol: evaluate the right expression (including
+its terminal or separator transition), resolve the target, prepare
+the target context, evaluate the raw left word, then dispatch through
+native dv_ex. Computed target word lists can return a projection,
+composition or another callable. Non-numeric and callable-valued nouns
+use the native path; the existing activation guards still apply if a
+brace argument installs a different parent environment. The obsolete
+IR_INFIX and IR_CALL_ADV2 reconstructed-word dyadic bridges are removed.
+The direct monadic CALL_ADV1 path remains intact.
+
+The deeper seeded reduction/scan lowering is deliberately bounded by
+IR_CHAIN_MAX. In Kona, for example, 10 +/'' applied to ((1 2;3 4);
+(5 6;7 8)) returns (3 7;11 15), not (13 17;21 25). Native dv_ex
+alone defines that behavior. The tests cover the maximum packing
+length, empty and invalid inputs, repeated calls, target rebinding,
+numeric-to-character argument changes, callable operands, and
+right/target/left order (including a trapped left failure). DEBUG
+tests evict CACHE_WD to verify reusable eligible programs; a
+context-changing callable-left case also checks safe reuse or fallback.
