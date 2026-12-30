@@ -95,4 +95,9 @@ extern I lszNode,lszPDA;
 V kalloc(I k,I*r);
 #define KP_MIN 5
 
+// Parent starts/ends a batch; each worker enters/leaves exactly once.
 extern I parallelAlloc;
+void parallelPoolBegin(void);
+void parallelPoolEnter(void);
+void parallelPoolLeave(void);
+void parallelPoolEnd(void);

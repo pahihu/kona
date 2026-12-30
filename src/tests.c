@@ -8,6 +8,8 @@
 #include "0.h"
 #include "ko.h"
 #include "kx.h"
+#include "vg.h"
+#include "vc.h"
 
 #ifdef DEBUG
 #define SHOW(x)	showp(x,0)
@@ -1836,6 +1838,8 @@ Z void testsSymbols()
   symbolCheck("unsigned lexical symbol order and prefixes",ok);
 }
 
+#include "../tests/parallel-pools.h"
+
 Z void testsParallel(void)
 {
   I saved=parallelTasks;
@@ -1891,6 +1895,7 @@ I test()
   testsIR();
   testsSymbols();
   testsParallel();
+  symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
   cd(KTREE);

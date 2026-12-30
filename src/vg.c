@@ -84,12 +84,13 @@ Z K charRange(K a)
   R z;
 }
 
-Z K symRange(K x)
+Z K symRangeInner(K x)
 {
   K z=newK(-4,0);M(z);
-  I sm=smark();DO(xn,S s=kS(x)[i];if(sm!=SV(s,1)){SV(s,1)=sm;z=kap(&z,&s);})
+  I sm=smark();DO(xn,S s=kS(x)[i];if(sm!=SV(s,2)){SV(s,2)=sm;z=kap(&z,&s);})
   R z;
 }
+Z K symRange(K x){symbolLock();K z=symRangeInner(x);symbolUnlock();R z;}
 
 #define HFR 1
 K newH(I t,I n){ I m=1<<(HFR+cl2(n));K h=newK(t,m);M(h);R h; }
@@ -257,7 +258,7 @@ Z K charGroup(K x)
   R y;
 }
 
-Z K symGroup(K x)
+Z K symGroupInner(K x)
 {
   S s;I m=smark();K z,y=newK(-4,0);M(y);
   DO(xn,S s=kS(x)[i];
@@ -267,10 +268,11 @@ Z K symGroup(K x)
   if(yn==xn){
     DO(yn,s=kS(y)[i];z=newK(-1,1);M(y,z);kK(y)[i]=z;kI(z)[0]=i);yt=0;
   }else{
-    DO(yn,s=kS(y)[i];M(y,kK(y)[i]=newK(-1,SV(s,1)));SV(s,2)=i+1;SV(s,1)=0;);yt=0;
-    DO(xn,s=kS(x)[i];I w=SV(s,2)-1;K z=kK(y)[w];kI(z)[SV(s,1)++]=i)}
+    DO(yn,s=kS(y)[i];M(y,kK(y)[i]=newK(-1,SV(s,1)));SV(s,2)=-(i+1);SV(s,1)=0;);yt=0;
+    DO(xn,s=kS(x)[i];I w=-(I)SV(s,2)-1;K z=kK(y)[w];kI(z)[SV(s,1)++]=i)}
   R y;
 }
+Z K symGroup(K x){symbolLock();K z=symGroupInner(x);symbolUnlock();R z;}
 
 Z K groupI(K x,K y,I n)//#x=#a;n=#?a
 {

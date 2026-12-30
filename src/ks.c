@@ -34,6 +34,13 @@ Z I SEQ(S a,I na,S b,I nb){
   R fastcmp(a,b,na);
 }
 
+// Interning and the temporary slots used by grade/group/distinct share
+// one lock. Hold it over a complete mark/traverse operation, not just
+// smark(). Immutable interned strings and their hashes need no lock.
+Z pthread_mutex_t symbolMutex=PTHREAD_MUTEX_INITIALIZER;
+void symbolLock(void){if(parallelAlloc)pthread_mutex_lock(&symbolMutex);}
+void symbolUnlock(void){if(parallelAlloc)pthread_mutex_unlock(&symbolMutex);}
+
 Z K ht=0;
 Z I ns=0,sd=0;
 Z uI maxS=0;
@@ -73,8 +80,8 @@ Z void hins(N d,uI hint){
 Z N hget(S s,I ns,uI *hc,uI *hint){
   // fprintf(stderr,"DBG: hget\n");
   *hint=0;
-  if(!ht)R 0;
   *hc=fnv1a((UC*)s,ns);
+  if(!ht)R 0;
   if(!hg(ht,*hc,s,ns,hint))R 0;
   R kV(ht)[*hint];
 }
@@ -92,7 +99,7 @@ Z S sdupI(S s,I k,uI hc){
   I nb=(k+1+sizeof(StrChunk)-1)/sizeof(StrChunk);
   //I r;UC *d=kalloc(NSLOTS*sizeof(Slot)+nb*sizeof(StrChunk),&r);U(d);
   S d=salloc(NSLOTS*sizeof(Slot)+nb*sizeof(StrChunk));U(d);
-  ns++;sd=1;d+=NSLOTS*sizeof(Slot);((StrChunk*)d)[nb-1]=0;
+  ns++;sd=1;memset(d,0,NSLOTS*sizeof(Slot));d+=NSLOTS*sizeof(Slot);((StrChunk*)d)[nb-1]=0;
   d[k]=0;memcpy(d,s,k);SV(d,SLOT_H)=hc;R (S)d;}
 S strdupn (S s,I k) {S d=alloc(k+1);if(!d)R 0;d[k]=0;R memcpy(d,s,k);} // mm/o  (note: this can overallocate)
 //I SC0N(S a,S b,I n) {I x=memcmp(a,b,n); R x<0?-1:x>0?1:a[n]?1:0; }// non-standard way to compare aaa\0 vs aaa
@@ -102,7 +109,7 @@ I StoI(S s,I *n){S t; errno=0; *n=strtol(s,&t,10); R !(errno!=0||t==s||*t!=0);}
 
 I SC(S a,S b){I x=strcmp(a,b); R x<0?-1:x>0/*?1:0*/;}//String Compare: strcmp unfortunately does not draw from {-1,0,1}
 I SCN(S a,S b,I n){I x=strncasecmp(a,b,n); R x<0?-1:x>0/*?1:0*/;}
-S spI(S k,I nk)//symbol from phrase: string interning, Ks(sp("aaa")). This should be called before introducing any sym to the instance
+Z S spInner(S k,I nk)//symbol from phrase: string interning, Ks(sp("aaa")). This should be called before introducing any sym to the instance
 { //We are using this to ensure any two 'character-identical' symbols are in fact represented by the same pointer S
   //See Knuth Algorithm 6.2.2T
   #define LINK(n,x) (n)->c[((x)+1)/2] // -1 => 0 , 1 => 1
@@ -133,6 +140,7 @@ S spI(S k,I nk)//symbol from phrase: string interning, Ks(sp("aaa")). This shoul
   t->c[s==t->c[1]/*?1:0*/]=p;
   R q->k;
 }
+S spI(S k,I nk){symbolLock();S s=spInner(k,nk);symbolUnlock();R s;}
 S sp(S s){R spI(s,strlen(s));}
 
 //S spkC(K a){S u=strdupn(kC(a),a->n),v=sp(u);free(u);R v;}
@@ -160,5 +168,12 @@ void OS(N x,unsigned y)
   if(x->k&&SV(x->k,y))O("%p: %u\n",x->k,SV(x->k,y));
   OS(x->c[1],y);
 }
-I SM=0;I smark(void){R ++SM;}
+// SLOT 2 holds positive generation marks, or negative transient group
+// indices. Recycle the positive range under the caller's symbol lock.
+Z I SM=0;
+Z void clearMarks(N x){
+  if(!x)R;
+  clearMarks(x->c[0]);if(x->k)SV(x->k,2)=0;clearMarks(x->c[1]);
+}
+I smark(void){if(SM==INT_MAX){clearMarks(SYMBOLS);SM=0;}R ++SM;}
 I nsym(void){R ns;}

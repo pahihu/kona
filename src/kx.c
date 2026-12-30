@@ -413,6 +413,15 @@ Z K eachpair2(K a, V *p, K b)  //2==k necessary?
   R z;
 }
 
+// Unary each-parallel participates in the same parent/grandparent
+// bookkeeping as ordinary each, even when no native brace activation runs.
+Z I eachContext(V *p){
+  if(*p==(V)offsetEach)R 1;
+  if(*p!=(V)offsetEachpair)R 0;
+  V *base=p-1;while(adverbClass(*base))base--;
+  R valence(*base)==1;
+}
+
 //TODO: Try (?) and grow adverb results as vectors before devolving to 0-type
 //TODO: consider merging dv_ex with vf_ex
 K dv_ex(K a, V *p, K b)
@@ -2637,7 +2646,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_EACH_CHAIN){
       V words[IR_CHAIN_MAX+1];irChainDecode(arg,words);
       b=stack[--sp];
-      I each=words[IR_CHAIN_MAX-1]==(V)offsetEach;
+      I each=eachContext(words+IR_CHAIN_MAX-1);
       if(each && !grnt)grnt=ci(prnt);
       z=dv_ex(0,words+IR_CHAIN_MAX-1,b);
       if(each && prnt==grnt)KSET(grnt,0)
@@ -2649,7 +2658,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       V words[3]={(V)(L)(arg/DT_SIZE),(V)(L)(arg%DT_SIZE),0};
       a=op==IR_ADVERB2?stack[--sp]:0;b=stack[--sp];
       // Same primitive/adverb dispatch and each-context handling as ex2.
-      I each=op==IR_ADVERB1 && words[1]==(V)offsetEach;
+      I each=!parallelWorker && op==IR_ADVERB1 && eachContext(words+1);
       if(parallelWorker){
         // Preflight admits only numeric native reductions with an alternate
         // kernel, never the general word evaluator from a worker thread.
@@ -2813,7 +2822,7 @@ Z I parallelPlan(ParallelPlan *plan,V *p,K x){
 
 Z void *parallelThread(void *arg){
   ParallelJob *j=arg;ParallelPlan *plan=j->plan;
-  parallelWorker=1;fer=0;fnci=0;
+  parallelPoolEnter();parallelWorker=1;fer=0;fnci=0;
   K constants[IR_MAX]={0},globals[IR_MAX]={0},stack[IR_MAX],bound=0;
   K *globalSlots[IR_MAX];
   IRProgram q={0};
@@ -2853,7 +2862,7 @@ done:
   if(plan->program){DO(kK(plan->program)[1]->n,cd(constants[i])) DO(q.ng,cd(globals[i]))}
   cd(bound);
   if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
-  parallelWorker=0;R 0;
+  parallelWorker=0;parallelPoolLeave();R 0;
 }
 
 #ifndef WIN32
@@ -2942,12 +2951,12 @@ Z K eachParallel(V *p,K b){
     j->plan=&plan;j->p=p;j->input=b;j->output=z;j->start=begin;
     begin+=b->n/n+(i<b->n%n);j->end=begin)
   if(parallelTasks>0){
-    parallelAlloc=1;
+    parallelPoolBegin();
     for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,parallelThread,jobs+started)){
       strcpy(error,"thread");break;
     }
     DO(started,if(pthread_join(jobs[i].thread,0))abort();)
-    parallelAlloc=0;
+    parallelPoolEnd();
     DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
   }
 #ifndef WIN32
@@ -3759,9 +3768,10 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
 
   u=*v; //Fixes a bug, see above. Not thread-safe. Adding to LOCALS probably better
   *v=VA(t3)?t3:(V)&t3;
-  if(*(v+i)==(V)offsetEach && !grnt)grnt=ci(prnt);
+  I each=eachContext(v+i);
+  if(each && !grnt)grnt=ci(prnt);
   e=dv_ex(0,v+i,t2); *v=u;
-  if(*(v+i)==(V)offsetEach && prnt==grnt)KSET(grnt,0)
+  if(each && prnt==grnt)KSET(grnt,0)
   cd(t2); if(!VA(t3))cd(t3);
   // XXX if(!VA(t3) && (encp!=3 || (encp==3 && kV(t3)[CACHE_WD])))cd(t3);
   //the encp conditions address the 2 variations of issue #247, neither of which work in k2.8 or k3.2

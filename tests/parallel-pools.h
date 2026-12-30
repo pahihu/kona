@@ -1,0 +1,78 @@
+// Exercise allocator ownership transfer, symbol hash growth and marked
+// symbol operations concurrently, without invoking the uncertified evaluator.
+typedef struct { I id,ok; K input,result; S common; } PoolTest;
+Z void *poolTestWorker(void *arg)
+{
+  PoolTest *j=arg;
+  parallelPoolEnter();
+  j->ok=1;fer=0;
+  // Release a parent-allocated object on a worker; return a worker object
+  // to the parent. Exercise different lanes, append and recursive release.
+  cd(j->input);
+  for(I i=0;i<5000;i++){
+    C name[80];snprintf(name,sizeof(name),"parallelSymbol%lld_%05lld",j->id,i);
+    S a=sp(name),b=sp("parallelSymbolShared"),c=sp("parallelSymbolOther");
+    if(!a || sp(name)!=a || b!=j->common){j->ok=0;break;}
+    if(i%31)continue;
+    K x=newK(-4,4);kS(x)[0]=b;kS(x)[1]=c;kS(x)[2]=b;kS(x)[3]=a;
+    K u=range(x),g=group(x),r=grade_up(x),v=Ks(b),e=equals(x,v);
+    if(!u||u->n!=3||kS(u)[0]!=b||kS(u)[1]!=c||kS(u)[2]!=a||
+       !g||g->n!=3||kK(g)[0]->n!=2||kI(kK(g)[0])[1]!=2||
+       !r||r->n!=4||kI(r)[0]!=3||kI(r)[1]!=1||kI(r)[2]!=0||kI(r)[3]!=2||
+       !e||e->n!=4||kI(e)[0]!=1||kI(e)[1]!=0||kI(e)[2]!=1||kI(e)[3]!=0)j->ok=0;
+    cd(x);cd(u);cd(g);cd(r);cd(v);cd(e);
+    K z=newK(-1,0);DO(257,I n=i;kap(&z,&n);)
+    if(!z||z->n!=257||kI(z)[256]!=256)j->ok=0;
+    cd(z);
+  }
+  j->result=newK(0,2);
+  kK(j->result)[0]=Ki(j->id);kK(j->result)[1]=newK(-1,1024);
+  parallelPoolLeave();
+  R 0;
+}
+Z void *poolAccountingWorker(void *arg)
+{
+  K *slot=arg;
+  parallelPoolEnter();
+  cd(*slot);
+  K z=newK(0,128);
+  DO(z->n,kK(z)[i]=newK(-1,i+1))
+  *slot=z;
+  parallelPoolLeave();
+  R 0;
+}
+Z I poolAccountingTest(void)
+{
+  K before=mstat();I used=kI(before)[0],mapped=kI(before)[2];cd(before);
+  K values[4];pthread_t threads[4];I ok=1;
+  for(I round=0;round<3;round++){
+    DO(4,values[i]=newK(-1,128))
+    I started=0;
+    parallelPoolBegin();
+    for(;started<4;started++)if(pthread_create(threads+started,0,poolAccountingWorker,values+started))break;
+    DO(started,if(pthread_join(threads[i],0))abort();)
+    parallelPoolEnd();
+    DO(4,cd(values[i]))
+    if(started!=4)ok=0;
+    K after=mstat();
+    if(kI(after)[0]!=used||kI(after)[2]!=mapped||kI(after)[3]<used)ok=0;
+    cd(after);
+  }
+  R ok;
+}
+Z I testsParallelPools(void)
+{
+  PoolTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
+  S common=sp("parallelSymbolShared");
+  DO(4,jobs[i].id=i;jobs[i].common=common;jobs[i].input=newK(-1,1024);)
+  parallelPoolBegin();
+  for(;started<4;started++)if(pthread_create(threads+started,0,poolTestWorker,jobs+started))break;
+  DO(started,if(pthread_join(threads[i],0))abort();)
+  parallelPoolEnd();
+  DO(4,if(i<started){
+    if(!jobs[i].ok||!jobs[i].result||*kI(kK(jobs[i].result)[0])!=i)ok=0;
+    cd(jobs[i].result);
+  }else cd(jobs[i].input);)
+  I accounting=poolAccountingTest();
+  R started==4&&ok&&accounting;
+}

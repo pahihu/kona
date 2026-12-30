@@ -310,7 +310,7 @@ Z int symGT(const V a,const V b)
   R 0;
 }
 
-K symGrade(K x,I r)
+Z K symGradeInner(K x,I r)
 {
   K z=newK(-1,xn),y=0;M(z);
   I m=smark();S s;
@@ -333,4 +333,5 @@ K symGrade(K x,I r)
   DO(xn,s=kS(x)[i];kI(z)[SV(s,1)++]=i)
   R z;
 }
+K symGrade(K x,I r){symbolLock();K z=symGradeInner(x,r);symbolUnlock();R z;}
 

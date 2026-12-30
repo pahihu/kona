@@ -45,10 +45,7 @@ K equals(K a, K b)
     else if (2==BT){SCALAR_EXPR_FUN(FC, kI(z), kF(a), kF(b), ?0:1)
          DO(zn, if(kF(a)[i]!=kF(a)[i] && kF(b)[i]!=kF(b)[i]) kI(z)[i]=1)})
   CS(3, if(3==BT){SCALAR_OP_CASE(EQ, kI(z), C,kC(a), C,kC(b))})
-  CS(4, 
-    if(-4==at&&4==bt){I sm=smark();SV(*kS(b),1)=sm; DO(zn,kI(z)[i]=sm==SV(kS(a)[i],1))}
-    else if(4==at&&-4==bt){I sm=smark();SV(*kS(a),1)=sm; DO(zn,kI(z)[i]=sm==SV(kS(b)[i],1))}
-    else if(4==BT){SCALAR_OP_CASE(EQ, kI(z), S,kS(a), S,kS(b))}) //works because of interning
+  CS(4, if(4==BT){SCALAR_OP_CASE(EQ, kI(z), S,kS(a), S,kS(b))}) // immutable interned pointers
   }
 #undef EQ
   R z;

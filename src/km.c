@@ -32,6 +32,63 @@
 Z V KP[KP_MAX+1]; //KPOOL
 I PG; //pagesize:  size_t page_size = (size_t) sysconf (_SC_PAGESIZE);
 F mUsed=0.0, mAlloc=0.0, mMap=0.0, mMax=0.0;
+// A block belongs to the free list of the thread that releases it, not to
+// its allocating thread. Live worker results can therefore outlive a worker.
+I parallelAlloc=0;
+Z pthread_mutex_t parallelMemory=PTHREAD_MUTEX_INITIALIZER;
+Z KONA_TLS I parallelMemoryDepth=0, poolWorker=0;
+Z KONA_TLS V workerKP[KP_MAX+1];
+Z KONA_TLS F workerUsed,workerAlloc,workerMap,workerPeak;
+Z F batchBase,batchPeak;
+
+Z void poolLock(void){
+  if(!parallelMemoryDepth++)pthread_mutex_lock(&parallelMemory);
+}
+Z void poolUnlock(void){
+  if(!--parallelMemoryDepth)pthread_mutex_unlock(&parallelMemory);
+}
+// DEBUG's global allocation tracker and address bounds still need the old
+// recursive gate. Release builds only lock for refill, merge and mappings.
+#ifdef DEBUG
+Z void parallelMemEnter(void){if(parallelAlloc)poolLock();}
+Z void parallelMemLeave(void){if(parallelAlloc)poolUnlock();}
+#else
+#define parallelMemEnter() ((void)0)
+#define parallelMemLeave() ((void)0)
+#endif
+Z V *currentPool(void){R parallelAlloc&&poolWorker?workerKP:KP;}
+Z void memAccount(F used,F allocated,F mapped){
+  if(parallelAlloc&&poolWorker){
+    workerUsed+=used;workerAlloc+=allocated;workerMap+=mapped;
+    if(workerUsed>workerPeak)workerPeak=workerUsed;
+  }else{
+    mUsed+=used;mAlloc+=allocated;mMap+=mapped;
+    if(mUsed>mMax)mMax=mUsed;
+  }
+}
+void parallelPoolBegin(void){
+  batchBase=mUsed;batchPeak=0;parallelAlloc=1;
+}
+void parallelPoolEnter(void){
+  poolWorker=1;workerUsed=workerAlloc=workerMap=workerPeak=0;
+}
+void parallelPoolLeave(void){
+  // Find the tails before locking: the lists are exclusively ours.
+  V tails[KP_MAX+1]={0};
+  DO(KP_MAX+1,V p=workerKP[i];if(p){while(*(V*)p)p=*(V*)p;tails[i]=p;})
+  poolLock();
+  DO(KP_MAX+1,if(tails[i]){*(V*)tails[i]=KP[i];KP[i]=workerKP[i];workerKP[i]=0;})
+  mUsed+=workerUsed;mAlloc+=workerAlloc;mMap+=workerMap;batchPeak+=workerPeak;
+  poolUnlock();
+  poolWorker=0;
+}
+void parallelPoolEnd(void){
+  // Exact live/reserved/mapped totals after join. Peak is an upper bound
+  // (workers' individual peaks need not occur at the same instant).
+  if(batchBase+batchPeak>mMax)mMax=batchBase+batchPeak;
+  parallelAlloc=0;
+}
+
 // #define GMALLOC
 
 #ifdef DEBUG
@@ -95,8 +152,9 @@ size_t FreeP =((size_t)0x8BADF00D8BADF00D);
 #define CMR(p) if((p)&&((p)<mMinM||(p)>=mMaxM))TRAPP
 Z void CKP(){
   if(PG&4095)TRAPP;
-  DO(KP_MIN,if(KP[i])TRAPP)
-  DO(KP_MAX+1,CMR(KP[i]))
+  V *pool=currentPool();
+  DO(KP_MIN,if(pool[i])TRAPP)
+  DO(KP_MAX+1,CMR(pool[i]))
 }
 K ReadK(K x,S f,I ln) {
   if(FreeP==(size_t)x)O("\n%s:%lld reading garbage",f,ln);
@@ -153,22 +211,31 @@ KMapping *newKMapping(V base,I length)
 {
   KMapping *m=malloc(sizeof(*m)); if(!m){ME;R 0;}
   m->base=base; m->length=length; m->refs=1;
+  if(parallelAlloc)poolLock();
   m->next=mappings; mappings=m;
-  mMap+=length; mUsed+=length; if(mUsed>mMax)mMax=mUsed;
+  memAccount(length,0,length);
+  if(parallelAlloc)poolUnlock();
   R m;
 }
-I releaseKMapping(KMapping *m)
+Z I releaseKMappingInner(KMapping *m)
 {
   if(--m->refs)R 0;
   KMapping **p=&mappings; while(*p!=m)p=&(*p)->next;
   *p=m->next;
   I r=munmap(m->base,m->length);
-  mMap-=m->length; mUsed-=m->length;
+  memAccount(-m->length,0,-m->length);
   free(m);
+  R r;
+}
+I releaseKMapping(KMapping *m){
+  if(parallelAlloc)poolLock();
+  I r=releaseKMappingInner(m);
+  if(parallelAlloc)poolUnlock();
   R r;
 }
 K mappedK(KMapping *m,K x)
 {
+  if(parallelAlloc)poolLock();
   x->_c=256|KP_MAPPED; m->refs++;
   // String appends overwrite the on-disk terminator. Keep this view's
   // terminator private too (it may be on a different page than the header).
@@ -176,15 +243,19 @@ K mappedK(KMapping *m,K x)
 #ifdef DEBUG
   if(kreci<NKREC){krec[kreci]=x;krecLN[kreci]=__LINE__;krecF[kreci++]=__FILE__;}
 #endif
+  if(parallelAlloc)poolUnlock();
   R x;
 }
 Z I releaseMappedK(K x)
 {
-  uintptr_t a=(uintptr_t)x;
+  uintptr_t a=(uintptr_t)x;I r=-1;
+  if(parallelAlloc)poolLock();
   for(KMapping *m=mappings;m;m=m->next)
-    if(a>=(uintptr_t)m->base && a-(uintptr_t)m->base<(uI)m->length)
-      R releaseKMapping(m);
-  R -1;
+    if(a>=(uintptr_t)m->base && a-(uintptr_t)m->base<(uI)m->length){
+      r=releaseKMappingInner(m);break;
+    }
+  if(parallelAlloc)poolUnlock();
+  R r;
 }
 Z I mCDL=0;
 Z void H(I n){O("\n");DO(2*n,O(" "))}
@@ -192,18 +263,6 @@ Z void H(I n){O("\n");DO(2*n,O(" "))}
 //Arthur says he doesn't use malloc or free. Andrei Moutchkine claims smallest unit is vm page (his truss says no malloc + add pages one at a time).
 //Arthur not using malloc is probably true. No strdup & related functions in binary's strings. Note: Skelton references "different allocator" not in \w report
 //This source would be improved by getting ridding of remaing malloc/calloc/realloc
-// The parallel evaluator only enters audited data kernels. Protect their
-// allocations and reference counts while workers are live. Recursive cd()
-// calls use a per-thread nesting counter rather than relocking the mutex.
-I parallelAlloc=0;
-Z pthread_mutex_t parallelMemory=PTHREAD_MUTEX_INITIALIZER;
-Z KONA_TLS I parallelMemoryDepth=0;
-Z void parallelMemEnter(void){
-  if(parallelAlloc && !parallelMemoryDepth++)pthread_mutex_lock(&parallelMemory);
-}
-Z void parallelMemLeave(void){
-  if(parallelAlloc && !--parallelMemoryDepth)pthread_mutex_unlock(&parallelMemory);
-}
 #ifdef DEBUG
 Z K cdInner(K *pX,S f,I ln){K x=*pX;
 #else
@@ -260,7 +319,7 @@ Z K cdInner(K x){
   else if(r>KP_MAX){
     I k=sz(xt,xn);
     I res=munmap(x,k); if(res)R UE;
-    mAlloc-=k; mUsed-=k;
+    memAccount(-k,-k,0);
     CKP();
   }
   else repool(x,r);
@@ -373,19 +432,19 @@ Z V kallocI(I k,I r)
 
 V kalloc(I k,I*r) //bytes. assumes k>0
 {
+  parallelMemEnter();
   CKP();
-  *r=lsz(k);R kallocI(k,*r);
+  *r=lsz(k);V z=kallocI(k,*r);parallelMemLeave();R z;
 }
 
 Z V amem(I k,I r) {
   K z;I kpg=k<PG?PG:k;
   if(MAP_FAILED==(z=mmap(0,k,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0)))R ME;
-  mAlloc+=kpg; //kk<PG?PG:kk;
+  memAccount(r>KP_MAX?k:0,kpg,0);
 #ifdef DEBUG
   if((V)z<mMinM)mMinM=z;
   if((V)z+kpg>mMaxM)mMaxM=z+kpg;
 #endif
-  if(r>KP_MAX){ mUsed+=k;if(mUsed>mMax)mMax=mUsed; }
   CKP();
   R z;
 }
@@ -394,9 +453,19 @@ Z V unpool(I r)
 {
   V*z;
   CKP();
-  V*L=((V*)KP)+r;
+  V*L=currentPool()+r;
   CMR(*L);
   I k= ((I)1)<<r;
+  if(!*L && parallelAlloc && poolWorker){
+    // Reuse a bounded batch of central free blocks before mapping more.
+    // Large lanes transfer one block at a time.
+    I count=MAX(1,MIN(32,PG/k));
+    poolLock();
+    while(count-- && KP[r]){
+      V p=KP[r];KP[r]=*(V*)p;*(V*)p=*L;*L=p;
+    }
+    poolUnlock();
+  }
   if(!*L)
   {
     U(z=amem(k,r))
@@ -415,7 +484,7 @@ Z V unpool(I r)
   CKP();
   z=*L;*L=*z;*z=0;
   CKP();
-  mUsed+=k; if(mUsed>mMax)mMax=mUsed;
+  memAccount(k,0,0);
   R z;
 }
 
@@ -438,7 +507,7 @@ I cl2(I v) //optimized 64-bit ceil(log_2(I))
 }
 
 I lsz(I k){R k<=((I)1)<<KP_MIN?KP_MIN:cl2(k);} //pool lane from size. Ignore everywhere lanes < KP_MIN. MAX() was eliminated as an optimization
-I repool(V v,I r)//assert r < KP_MAX 
+Z I repoolInner(V v,I r)//assert r < KP_MAX
 {
 #ifdef GMALLOC
   free(v); R 0;
@@ -452,16 +521,18 @@ I repool(V v,I r)//assert r < KP_MAX
   memset(v,0,k);
   CKP();
 #ifdef DEBUG
-  CMR(KP[r]);
+  CMR(currentPool()[r]);
 #endif
-  *(V*)v=KP[r];
+  V *pool=currentPool();
+  *(V*)v=pool[r];
   CKP();
-  KP[r]=v;
+  pool[r]=v;
   CKP();
-  mUsed -= k;
+  memAccount(-k,0,0);
   R 0;
 #endif
 }
+I repool(V v,I r){parallelMemEnter();I z=repoolInner(v,r);parallelMemLeave();R z;}
 Z I kexpander(K*p,I n) //expand only.
 {
   // File views have no spare pool capacity. Copy to a private heap object;
@@ -514,7 +585,7 @@ Z I kexpander(K*p,I n) //expand only.
     I res=munmap(a,c); 
     if(res) { show(kerr("munmap")); R 0; }
     CKP();
-    mAlloc-=c;mUsed-=c;
+    memAccount(-c,-c,0);
     R 1; //Couldn't add pages, copy to new space
   }
   I d=sz(a->t,n);
@@ -608,22 +679,24 @@ Z K kapn_(K *a,V v,I n)
 }
 
 extern K kapn(K *a,V v,I n){
+  parallelMemEnter();
   MEMDBG(CheckK(*a);)
   K r=kapn_(a,v,n);
   MEMDBG(CheckK(r);)
-  R r;}
+  parallelMemLeave();R r;}
 
 extern K kap(K*a,V v){ 
-  MEMDBG(CheckK(*a);)
   if(!a)R 0;
+  parallelMemEnter();
+  MEMDBG(CheckK(*a);)
   K r=(0<(*a)->t)?kapn_(a,v,1):kap1_(a,v); 
   MEMDBG(CheckK(r);)
-  R r;}
+  parallelMemLeave();R r;}
 //extern K kap(K*a,V v){R kapn_(a,v,1);}
 
 I lszPDA,lszNode;
-N newN(){R UNPOOL(lszNode);}
-PDA newPDA(){PDA p=UNPOOL(lszPDA);U(p) p->c=alloc(1); if(!p->c){ME;R 0;} R p;}
+N newN(){parallelMemEnter();N z=UNPOOL(lszNode);parallelMemLeave();R z;}
+PDA newPDA(){parallelMemEnter();PDA p=UNPOOL(lszPDA);parallelMemLeave();U(p) p->c=alloc(1); if(!p->c){ME;R 0;} R p;}
 I push(PDA p, C c){R appender(&p->c,&p->n,&c,1);} 
 C    peek(PDA p){I n=p->n; R n?p->c[n-1]:0;}
 C     pop(PDA p){R p->n>0?p->c[--(p->n)]:0;}
@@ -675,4 +748,4 @@ K newE(S s, K k) //oom
 #endif
 I rp2(I v){v--;v|=v>>1;v|=v>>2;v|=v>>4;v|=v>>8;v|=v>>16;if(sizeof(V)>=8)v|=v>>32;v++;R MAX(1,v);}//round up to integer power of 2 (fails on upper 1/4 signed)
 
-K mstat(){K ks=newK(-1,4);M(ks);I*s=kI(ks);s[0]=mUsed;s[1]=mAlloc;s[2]=mMap;s[3]=mMax;R ks;}
+K mstat(){K ks=newK(-1,4);M(ks);I*s=kI(ks);if(parallelAlloc)poolLock();s[0]=mUsed+(poolWorker?workerUsed:0);s[1]=mAlloc+(poolWorker?workerAlloc:0);s[2]=mMap+(poolWorker?workerMap:0);s[3]=mMax;if(parallelAlloc)poolUnlock();R ks;}

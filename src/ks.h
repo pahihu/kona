@@ -19,3 +19,7 @@ void OS(N x,unsigned y);
 size_t sizeofSym(size_t k);
 I smark(void);
 I nsym(void);
+
+// Hold across all scratch-slot and symbol-tree traversals.
+void symbolLock(void);
+void symbolUnlock(void);

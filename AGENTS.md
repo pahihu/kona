@@ -911,8 +911,15 @@ when their semantics and context are identical to the general application.
   and negative process counts are unavailable on Windows.
 - Do not run the general evaluator concurrently in threads. Thread jobs
   use a verified numeric-only IR subset or audited native kernels,
-  private operand/frame/global copies, TLS diagnostics, and the allocator
-  gate. Decline unsafe shapes before executing any item; do not retry an
+  private operand/frame/global copies and TLS diagnostics. Worker-local
+  allocator lanes refill from and return to the central pool in batches;
+  release-build object allocation and private reference counting do not
+  take the central lock. DEBUG retains its global tracking gate.
+  Protect interning and complete symbol scratch-mark operations with the
+  symbol lock (always acquire it before the allocator lock); immutable
+  symbol names and hashes are safe to read without the lock. Refcounts
+  and arbitrary interpreter state are NOT generally thread-safe.
+  Decline unsafe shapes before executing any item; do not retry an
   execution error on the legacy path. Keep the console/timer evaluation
   gate held while workers are live. The private certification compiler
   may run even when ordinary IR dispatch is disabled.
@@ -923,4 +930,9 @@ when their semantics and context are identical to the general application.
   run serially. Process mode is not a general fork-safe FFI environment.
 - Run the debug suite both ways; its worker-count assertions verify real
   launches rather than just equality with serial output. Also run
-  `make test-parallel` for CLI and POSIX console/process coverage.
+  `make test-parallel` for CLI, optimized allocator/symbol concurrency stress, and POSIX
+  console/process coverage.
+
+- Worker allocations can cross the join boundary without copying; free
+  them on the receiving thread. Merge accounting at join, with a conservative
+  peak-memory bound. Do not query global memory statistics mid-batch.

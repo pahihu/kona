@@ -20,7 +20,7 @@ each demotion. Atoms, empty lists and dictionaries use ordinary each.
 Negative counts are rejected on native Windows. The old script stepping
 command `\s f` has been replaced.
 
-**Thread safety:** the general word evaluator, namespace and symbol marks
+**Thread safety:** the general word evaluator and namespace
 are not reentrant. Positive counts parallelize only verified numeric
 expressions, numeric native primitives/reductions and supported numeric
 projections. Numeric local assignments and read-only numeric globals are
@@ -28,6 +28,17 @@ supported by private frames and snapshots; unsupported functions or input
 types run ordinary serial each. The private verified thread program is
 also used when `KONA_NO_IR=1` (which still disables ordinary bytecode
 dispatch). Threads do not execute arbitrary K callbacks or foreign code.
+
+Workers use private free lists with bounded refills from the central pool.
+On join their unused blocks and allocation accounting are merged; returned
+objects can be freed by the parent without copying. The ordinary release
+allocator takes no per-object mutex. Symbol interning and whole grade,
+group and distinct mark operations are serialized by a separate mutex
+during thread batches. This does not make arbitrary shared K objects,
+function caches or namespace changes safe (reference counts remain
+non-atomic). Debug builds still serialize allocator tracking. Memory
+statistics after join have exact live/reserved/mapped totals and a
+conservative high-water estimate; no running-batch statistics are exposed.
 
 **Process mode:** children inherit the caller's environment via POSIX fork.
 Only ordinary data (types -4 through 6, including nested lists and

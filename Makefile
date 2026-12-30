@@ -76,9 +76,16 @@ OBJS_T= $(shell echo ${OBJS} | sed -e "s/\.o/.t.o/g")
 
 all: k k_test
 
-.PHONY: test-network test-compiled test-idioms test-parallel
-test-parallel: k
+.PHONY: test-network test-compiled test-idioms test-parallel test-parallel-pools
+test-parallel: k test-parallel-pools
 	python3 tests/parallel.py ./k
+
+test-parallel-pools: $(OBJS)
+	$(CC) $(CFLAGS) $(PRODFLAGS) -Isrc tests/parallel-pools.c $(OBJS) -o k_pool_test $(LDFLAGS)
+	./k_pool_test
+	$(RM) k_pool_test k_pool_test.exe
+
+src/tests.t.o: tests/parallel-pools.h
 
 test-network: k
 	python3 tests/networking.py ./k
@@ -126,7 +133,7 @@ install:
 	install k $(PREFIX)/bin/k
 
 clean:
-	$(RM) k k_test *.exe src/kbuild.h
+	$(RM) k k_test k_pool_test *.exe src/kbuild.h
 	$(RM) src/*.o src/win/*.o
 	$(RM) -r k.dSYM k_test.dSYM 
 	$(RM) kapi-test k_dyn
