@@ -52,7 +52,7 @@ every historical K implementation.
 | Character singleton reduction, #371 | `+/,"a"` returns the character in Kona rather than the published type error. |
 | Formatting, #111 | The exponent prints as `1e-12`, not `1e-012`. This is a presentation difference. |
 | Trapped result, #96 | Heterogeneous pair output has different line layout. Judge the value rather than the visual layout. |
-| Dynamic evaluation, #98 | In the survey context `. "y1:x1"` returned a value but did not make y1 visible to the subsequent read. This requires further scoping investigation, not an established general incompatibility. |
+| Dynamic evaluation, #98 | Dynamic evaluation creates the binding in the current namespace and returns the assigned value. The outer source entry resolves bare names before running any statements, so a bare read of a newly created name in that same entry fails. Use a deferred lookup (`."y1"` or  `` .`y1 ``), or a separate source entry. The loader and qualified namespace regressions verify visibility. |
 
 ## Fixed evaluator bugs (not dialect differences)
 
@@ -97,3 +97,41 @@ This writes k3-results.json in the current directory and reports all
 nonmatches. The archive also contains separate K2 screening and targeted
 probes. Keep the historical report unchanged; promote independently
 reviewed, deterministic cases into the permanent suite.
+
+## Second-pass review
+
+[idiom-audit.csv](idiom-audit.csv) records a separate disposition and
+reason for each of the 165 nonmatches and 11 diagnostic observations
+reproduced on 8950f45. Observation numbers are one-based indices into the
+archived cases.json (not idiom numbers, which can repeat). Each record
+includes the exact extracted setup, expression, expected text and actual
+Kona output, so that a later reviewer can reproduce or correct it.
+These are working triage decisions, not 176 conformance assertions.
+
+| Disposition | Observations |
+| --- | ---: |
+| Dialect or rank/type behavior | 68 |
+| Missing/inconsistent fixture or helper | 32 |
+| Input or literal discrepancy | 32 |
+| Extraction mixed commands/prose/results | 20 |
+| Further investigation | 12 |
+| Formatting/precision | 11 |
+| Dynamic name resolution | 1 |
+
+A blank display in the historical runner is not proof of a successful
+calculation: the runner concatenates source entries and may lose
+diagnostics or suppress assignment output. The 12 investigation rows
+remain open; do not promote them to expected-value tests until minimized
+against the original source. No changes were made to historical
+expectations or to Kona's dialect.
+
+For #98, compare the single entry
+`x1:4;."y1:x1";y1` (parse-time value error) with
+`x1:4;."y1:x1";."y1"` (4). In a script with separate source
+lines, `y1` is visible after the assignment has executed. The same
+holds in a selected namespace. Tests cover both modes, the original
+two-row matrix, a qualified destination, and the fresh-source case.
+
+The permanent suite also tests composition application, captured nouns,
+repeated projections, projected each, warm nested reductions, and
+multidimensional replacements/augmented amendments on a local copy.

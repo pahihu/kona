@@ -92,6 +92,25 @@ CASES = [
     ("42 preserve blanks", 'x:" sign if i cant ";x[<" "=x]', '"significant     "'),
     ("7 correct segmented grade", "x:1 0 0 1 0 0 1 0;y:14 12 18 16 13 15 11 17;{,/x+'<:'x _ y}[&x;y]",
      "1 0 2 4 5 3 6 7"),
+    # First-class compositions/projections, nested native adverbs and
+    # multidimensional amendments. Compute expected values independently.
+    ("composition primitive", "f:2*+;f[3;4]", "14"),
+    ("composition captures noun", "f:{x+};p:f 3;q:f 8;(p[4];q[9])", "7 17"),
+    ("projection holes repeated", "f:{x+y*z};p:f[;2;];q:p[3;];(q[4];q[5])", "11 13"),
+    ("projected callable each", "g:{x+y};p:g[;4];h:p';h 1 2 3", "5 6 7"),
+    ("nested row reduction warm", "f:{+/'x};a:f (1 2;3 4);b:f (5 6;7 8);(a;b)", "(3 7;11 15)"),
+    ("511 primitive over all warm", "f:{+//x};(f (1 2;3 4);f ((1 2;3 4);(5 6;7 8)))", "10 36"),
+    ("511 product over all", "f:{*//x};f (1 2;3 4)", "24"),
+    ("592 flatten over all warm", "f:{,//x};a:f ((1 2;3 4);(5 6;7 8));b:f (9 10;11 12);(a;b)",
+     "(1 2 3 4 5 6 7 8;9 10 11 12)"),
+    ("amend multidimensional alias", "f:{a:x;a[0 1;1]+:10;a};v:(1 2;3 4);b:f[v];(v;b)",
+     "((1 2;3 4);(1 12;3 14))"),
+    ("amend wildcard warm", "f:{x[;1]:9;x};a:f (1 2;3 4);b:f (5 6;7 8);(a;b)",
+     "((1 9;3 9);(5 9;7 9))"),
+    ("98 dynamic rows and deferred symbols", 'x1:4;x2:9;x:2 5#"y1:x1y2:x2";r:.:' + "'x;(r;.`y1;.`y2)",
+     "(4 9;4;9)"),
+    ("98 deferred string read", 'x1:4;."y1:x1";."y1"', "4"),
+    ("98 qualified binding", '.k.id98.x:4;.".k.id98.y:.k.id98.x";.`.k.id98.y', "4"),
     # Explicit, deliberate Kona dialect behavior and K3 rewrites.
     ("index first axis", "x:(1 2;3 4);x@1 0", "(3 4;1 2)"),
     ("index at depth", "x:(1 2;3 4);x 1 0", "3"),
@@ -164,8 +183,41 @@ def main():
             except (ValueError, subprocess.TimeoutExpired) as e:
                 failures += 1
                 print(f"FAIL {label}: {source}\n  {e}", file=sys.stderr)
+        # The outer source is parsed before any statement runs. A
+        # bare reference to a name created only by nested evaluation
+        # therefore fails; deferred lookup above is the supported form.
+        diagnostic_failures = 0
+        for legacy in (False, True):
+            try:
+                actual = run(exe, 'x1:4;."y1:x1";y1', legacy, cwd)
+                if actual.strip().splitlines() != [b"value error", b"y1", b"^"]:
+                    raise ValueError(f"unexpected diagnostic: {actual!r}")
+            except (ValueError, subprocess.TimeoutExpired) as e:
+                diagnostic_failures += 1
+                print(f"FAIL 98 eager name lookup (legacy={legacy}): {e}", file=sys.stderr)
+        # Loader parses each line separately, so a bare read succeeds
+        # after the dynamic assignment has already executed.
+        path = os.path.join(cwd, "dynamic98.k")
+        with open(path, "w", encoding="ascii") as script:
+            script.write('x1:4;x2:9\nx:2 5#"y1:x1y2:x2"\n.:'+ "'x\n`0:,5:(y1;y2)\n")
+        script_failures = 0
+        for legacy in (False, True):
+            env = dict(os.environ)
+            env.pop("KONA_NO_IR", None)
+            if legacy:
+                env["KONA_NO_IR"] = "1"
+            try:
+                p = subprocess.run([exe, "-q", path], env=env, cwd=cwd,
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+                if p.returncode or p.stderr or p.stdout.strip() != b"4 9":
+                    raise ValueError(f"status {p.returncode}, stdout={p.stdout!r}, stderr={p.stderr!r}")
+            except (ValueError, subprocess.TimeoutExpired) as e:
+                script_failures += 1
+                print(f"FAIL 98 separate source entries (legacy={legacy}): {e}", file=sys.stderr)
     print(f"Idioms: {len(CASES)-failures}/{len(CASES)} passed in both default and KONA_NO_IR=1 modes")
-    return bool(failures)
+    print(f"Idioms eager-name diagnostic: {2-diagnostic_failures}/2 modes passed")
+    print(f"Idioms separate-source visibility: {2-script_failures}/2 modes passed")
+    return bool(failures or diagnostic_failures or script_failures)
 
 
 if __name__ == "__main__":
