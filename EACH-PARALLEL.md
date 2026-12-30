@@ -89,11 +89,27 @@ DEBUG builds still serialize allocator tracking. Memory statistics after
 join have exact live/reserved/mapped totals and a conservative high-water
 estimate; no running-batch statistics are exposed.
 
-The general path still copies namespace slot metadata, mutable callable
-state and nonshareable structures once per chunk. Large ordinary data
-payloads no longer multiply by the worker count. Full pure-data graph
-classification occurs once per batch, and actual writes can require
-private copies. Small/cheap tasks may still cost more than serial each;
+The general path now plans the common namespace and activation graph
+once per batch. A versioned binding layout records private object shapes,
+edges, and slot indices. One live traversal checks the layout without
+hash-only identity assumptions and refreshes all payloads and source slot
+addresses, including same-shape rebinding, attributes, namespace
+replacement, captured callables and mapped samples. Layout changes rebuild
+the recipe; unchanged layouts reuse its metadata. This deliberately does
+not rely on mutation hooks, retained parent pointers, or a cached value
+from a previous batch.
+
+Each worker allocates fresh K shells from the common recipe and wires
+private references directly by node index. A common source-slot map
+remaps borrowed words into these shells; transient input and external
+activation slots use a reusable preparation overlay. The per-chunk
+context record and word buffer are also reused, but are cleared of every
+K reference and borrowed address at job completion. Raw layout/scratch
+capacity is released when the thread mode is retired. K objects/entries
+are always newly owned: a returned dictionary may retain a worker's
+old entries after join, so recycling live K binding objects would violate
+isolation. Large ordinary payloads still do not multiply by worker count,
+and actual writes can require private copies. Small/cheap tasks may still cost more than serial each;
 the numeric fast path avoids general binding setup. Snapshot failures and worker errors are propagated, not
 replayed on the parent. There is no concurrent shared mutable namespace or
 general-purpose concurrent external interpreter API.

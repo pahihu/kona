@@ -52,6 +52,6 @@ K builtin_script(S s);
 void parallelWorkersShutdown(void);
 extern I KONA_IR;
 #ifdef DEBUG
-extern I parallelJobs,parallelWorkerStarts;
+extern I parallelJobs,parallelWorkerStarts,parallelTemplateBuilds,parallelTemplateHits;
 extern KONA_TLS I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif

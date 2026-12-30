@@ -966,3 +966,16 @@ when their semantics and context are identical to the general application.
 - Worker allocations can cross the join boundary without copying; free
   them on the receiving thread. Merge accounting at join, with a conservative
   peak-memory bound. Do not query global memory statistics mid-batch.
+
+- General each-parallel preparation uses a versioned, pointer-free common
+  binding layout with live per-batch validation and refreshed payloads/slot
+  addresses. Do not rely on a namespace pointer, mutation hook or hash
+  alone for cache validity. Preserve the clone order, alias mapping, and
+  private-slot/IR/raw word rules in both bindingVisit and snapshotCopyRole.
+  The shared source-to-node map and reusable overlay resolve borrowed
+  words into the selected worker's fresh shells. Clear all temporary K and
+  source references before dispatch; reusable per-chunk records and word
+  buffers must contain no live references after join. Never recycle K
+  entries that can escape inside an ordinary result dictionary. Test
+  shape changes, same-shape rebinds, namespace replacement, attributes,
+  captured callables and retained dictionaries across warm batches.
