@@ -30,7 +30,11 @@ extern void win_usleep(unsigned int); //buggy TDMGCC64 usleep()
 ;    // Need semicolon, probably missing from <pthread.h>.
 #endif
 
+#undef KONA_GSET
+#undef KONA_IDX
 K KONA_GSET=0,KONA_IDX=0;
+#define KONA_GSET (*konaGsetSlot())
+#define KONA_IDX (*konaIdxSlot())
 I KONA_APL_DYAD=0;
 I KONA_DEBUG=0;
 I KONA_QUIET=0;
@@ -42,8 +46,8 @@ volatile sig_atomic_t interrupted=0;
 I scrLim=0;           //script load limit
 I fCheck=0;
 I fCmplt=0;
-I fbr=0;              //brace flag
-I fbs=0;              //backslash flag
+KONA_TLS I fbr=0;              //brace flag
+KONA_TLS I fbs=0;              //backslash flag
 
 I prompt(I n){DO(n,O(">")) O("  ");fflush(stdout);R 0;}
 

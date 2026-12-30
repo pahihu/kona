@@ -134,11 +134,7 @@ extern K CheckK(K),ReadK(K,S,I);
 #define dd(x) dump((I)x,"%lld")
 #define er(x) {fprintf(stderr, "%s:%u: %s\n",__FILE__, __LINE__, #x);}
 
-#ifndef WIN32
-#define __thread
-#endif
-
-// Actual TLS for worker diagnostics; legacy evaluator state is unchanged.
+// Actual TLS on all supported platforms.
 #define KONA_TLS _Thread_local
 
 #endif

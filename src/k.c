@@ -30,9 +30,14 @@ extern K kerr(cS s){ if(strcmp(s,"undescribed"))fer=2; R snprintf(errmsg,256,"%s
 Z K XN(S s,I n);
 
 N SYMBOLS;//immutable symbol interning
+#undef KTREE
 K KTREE;  //dictionary, the main/global variable storage area
+#define KTREE (*konaTreeSlot())
+KONA_TLS KWorkerContext *workerContext=0;
 I SEED;   //seed for PRNG
-S d_;    //sym: handle of current K-Tree dictionary / mth: thread-local storage
+#undef d_
+S d_;    //sym: handle of current K-Tree dictionary
+#define d_ (*konaDirSlot())
 
 S HOST_IFACE; //multihomed host
 S IPC_PORT;
@@ -82,6 +87,7 @@ I bk(V p){R (L)p==DT_END_OFFSET;} //break: is ; or \n
 C ac[] = "/\\'";
 K over(){R 0;} K scan(){R 0;} K each(){R 0;}
 K tr_st(K x){   //trace_stop
+  if(inThreadTask())R kerr("parallel side effect");
   if(0==strcmp(fBreak,"t"))show(x);
   if(0==strcmp(fBreak,"s")){O("stop\n"); O("%s\n",lineA); check();}
   R ci(x); }
@@ -187,12 +193,12 @@ I valence(V p)
 I VA(V p){R sva(p) || adverbClass(p);}  //(Verb or Adverb)?
 
 Z I isescape(UC c) {R (c=='"'||c=='\\'||c=='\b'||c=='\n'||c=='\r'||c=='\t');}
-Z I needspt0(F f){if(isnan(f)||-FI==f||FI==f)R 0; Z C b[512];snprintf(b,512,"%.*g",(int)PP,f); R !stringHasChar(b,'.') && !stringHasChar(b,'e');}//no better way I know
+Z I needspt0(F f){if(isnan(f)||-FI==f||FI==f)R 0; C b[512];snprintf(b,512,"%.*g",(int)PP,f); R !stringHasChar(b,'.') && !stringHasChar(b,'e');}//no better way I know
 
-Z I OLEN=0;
+Z KONA_TLS I OLEN=0;
 Z int splitprint(V u, const char *s, ...)  //print for either stdout or for 5: monadic (_5m)
 {
-  Z C b[512];
+  C b[512];
   va_list args;
   va_start (args, s);
   if(!u) OLEN += vprintf (s, args); //stdout

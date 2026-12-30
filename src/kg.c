@@ -210,7 +210,7 @@ K insertGradeU(K a,I r)
       c[j]=k; }
   R x;
 }
-Z clock_t t0;
+Z KONA_TLS clock_t t0;
 void trst(){t0=clock();}
 void elapsed(S m){
   clock_t e=clock()-t0;

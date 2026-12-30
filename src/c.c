@@ -133,6 +133,7 @@ K precision_(void){R Ki(PPON?PP:0);}
 
 K backslash(S s, I n, K*dict)
 {
+  if(inThreadTask())R kerr("parallel side effect");
   S t; C b;
   if(1==n) //TODO: if error or waiting on matching )]} then \ will resolve
   {

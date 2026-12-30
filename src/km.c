@@ -198,9 +198,33 @@ I OOM_CD(I g, ...) //out-of-memory count-decrement
   va_start(a,g);while(o!=(v=va_arg(a,V)))cd(v); va_end(a);
   R 0;
 }
-Z K ic(K x){x->_c+=256;R x;}
-Z K dc(K x){x->_c-=256;R x;}
-I glsz(K x){R 255&(x->_c);}
+// Publishing is a parent-only operation. A shared object's last release
+// belongs exclusively to the thread observing the zero count. No access
+// to the header is allowed after a nonfinal release.
+void shareK(K x){
+  if(x && xt!=6)x->_c|=K_SHARED_REF;
+}
+#if __GCC_ATOMIC_LLONG_LOCK_FREE != 2
+I kRefWord(K x){
+  if(!parallelAlloc)R x->_c;
+  poolLock();I c=x->_c;poolUnlock();R c;
+}
+#endif
+Z I changeRef(K x,I delta){
+  if(!parallelAlloc)R x->_c+=delta;
+#if __GCC_ATOMIC_LLONG_LOCK_FREE == 2
+  I c=__atomic_load_n(&x->_c,__ATOMIC_RELAXED);
+  if(c&K_SHARED_REF)R __atomic_add_fetch(&x->_c,delta,delta<0?__ATOMIC_ACQ_REL:__ATOMIC_RELAXED);
+  R x->_c=c+delta; // private object: no other thread can access it
+#else
+  // Targets without lock-free 64-bit atomics use the existing recursive
+  // pool lock. No libatomic dependency or torn encoded counter.
+  poolLock();I c=x->_c+=delta;poolUnlock();R c;
+#endif
+}
+Z K ic(K x){changeRef(x,256);R x;}
+Z I dc(K x){R changeRef(x,-256);}
+I glsz(K x){R 255&kRefWord(x);}
 Z K slsz(K x,I r){x->_c&=~(uI)255;x->_c|=r;MEMDBG(if(r>mMaxL)mMaxL=r;)R x;}
 // One private view can back several vectors. Hold one reference for
 // the reader and one for each mapped K object, independently of ci()/cd().
@@ -283,10 +307,10 @@ Z K cdInner(K x){
   P(!x,0)
   P(6==xt,0)
   MEMDBG(CheckK(x);)
-  dc(x);
+  I remaining=dc(x);
   CDBG(H(mCDL);O("%s:%lld cd(%lld,%p,%lld)",f,ln,xt,x,rc(x));)
 
-  if(x->_c > 255) R x;
+  if((remaining&~K_SHARED_REF)>255) R x;
 
   SW(xt)
   {

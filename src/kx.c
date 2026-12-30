@@ -18,6 +18,8 @@
 #include "vd.h"
 #include "vf.h"
 #include "ks.h"
+#include "mt.h"
+#include "r.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -29,7 +31,7 @@ I parallelTasks=0;
 #ifdef DEBUG
 I parallelJobs=0;
 #endif
-Z I parallelDepth=0;
+Z KONA_TLS I parallelDepth=0;
 Z KONA_TLS I parallelWorker=0;
 I parallelSet(S s){
   S end;errno=0;I n=strtoll(s,&end,10);
@@ -51,25 +53,25 @@ Z int cirValRef(K *p,K y);
 K kdef(I n);
 
 KONA_TLS I fer=0;    // Flag Early Return
-__thread I fer1=0;
-__thread I fwh=0;    // Flag While
-__thread I stk=0;    // Stack counter
-__thread I stk1=0;   // Additional stack counter
-__thread I prj=0;    // Projection flag
-__thread I prj2=0;   // 2nd Projection flag
-__thread K prnt=0;   // Parent of Subfunction
-__thread I fsf=0;    // Flag for Subfunctions
-__thread K grnt=0;   // GrandParent of Subfunction
-__thread K cls=0;    // Closure: level 2 linkage
-__thread K encf=0;   // Enclosing Function
-__thread I encp=0;   // Enclosing Function Param
-__thread I frg=0;    // Flag reset globals
+KONA_TLS I fer1=0;
+KONA_TLS I fwh=0;    // Flag While
+KONA_TLS I stk=0;    // Stack counter
+KONA_TLS I stk1=0;   // Additional stack counter
+KONA_TLS I prj=0;    // Projection flag
+KONA_TLS I prj2=0;   // 2nd Projection flag
+KONA_TLS K prnt=0;   // Parent of Subfunction
+KONA_TLS I fsf=0;    // Flag for Subfunctions
+KONA_TLS K grnt=0;   // GrandParent of Subfunction
+KONA_TLS K cls=0;    // Closure: level 2 linkage
+KONA_TLS K encf=0;   // Enclosing Function
+KONA_TLS I encp=0;   // Enclosing Function Param
+KONA_TLS I frg=0;    // Flag reset globals
 KONA_TLS S fnc=0;    // Most recent function from Dispatch Table
 KONA_TLS V fncp[128];// DT pointers of executed functions
 KONA_TLS I fnci=0;   // indicator of next function pointer position
-         I fom=0;    // Flag overMonad (curried)
-         I fam=1;    // Flag amend: 1=OK to print response
-	 I nfam=0;   // Flag: nest fam
+         KONA_TLS I fom=0;    // Flag overMonad (curried)
+         KONA_TLS I fam=1;    // Flag amend: 1=OK to print response
+	 KONA_TLS I nfam=0;   // Flag: nest fam
 
 // Native context join: the left dictionary uses unmake/kcopy semantics,
 // the right dictionary retains nonfunction values and clones functions.
@@ -305,7 +307,7 @@ Z K scanMonad(K a, V *p, K b)
       cd(v);cd(w);cd(d);
       d=c;
     }
-    if(interrupted){interrupted=0;R BE;}
+    if(interrupted){if(!parallelWorker&&!inThreadTask())interrupted=0;R BE;}
     if(flag){cd(c);cd(d);break;}
     c=dv_ex(0,p-1,d);cd(d);
     if(!c){cd(u); R c;}
@@ -1922,8 +1924,8 @@ Z I irReady(K ir,K f,K tree,K **globals){
 }
 
 typedef struct IRActivation {K f,ir;I evictedWords;struct IRActivation *prev;} IRActivation;
-Z __thread IRActivation *irActive=0;
-Z __thread I irCalls=0;
+Z KONA_TLS IRActivation *irActive=0;
+Z KONA_TLS I irCalls=0;
 
 Z I irIsActive(K f){
   for(IRActivation *a=irActive;a;a=a->prev)if(a->f==f)R 1;
@@ -2069,7 +2071,7 @@ Z K irPendingCapture(K f){
   R pending && pending->t==7 && pending->n==3?pending:0;
 }
 #ifdef DEBUG
-__thread I irRawWarmHits=0,irWordDirectHits=0,irNumericWordHits=0,irBraceDirectHits=0;
+KONA_TLS I irRawWarmHits=0,irWordDirectHits=0,irNumericWordHits=0,irBraceDirectHits=0;
 #endif
 
 // Normal functions store the program directly; independent instances
@@ -2176,7 +2178,7 @@ Z I irNumericContext(void){
     stk<=2e6 && !(grnt && !prnt);
 }
 Z K irNumericApply(V w,K a,K b){
-  if(interrupted){interrupted=0;R BE;}
+  if(interrupted){if(!parallelWorker&&!inThreadTask())interrupted=0;R BE;}
   if(!b)R ((K(*)(K))DT[(L)w].func)(a);
   fnc=DT[(L)w].text;
   if(fnci<127)fncp[fnci++]=w;
@@ -2323,7 +2325,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
   I topData=p->flags&IR_TOP_DATA,captured=ir && irCaptureCache(f);
   for(I pc=0;pc<p->n;pc+=2){
     I op=p->code[pc],arg=p->code[pc+1];
-    if(interrupted){if(!parallelWorker)interrupted=0;BE;goto cleanup;}
+    if(interrupted){if(!parallelWorker&&!inThreadTask())interrupted=0;BE;goto cleanup;}
     if(op==IR_LOAD || op==IR_TARGET_LOAD){
       if(!*frame[arg]){VLE;goto cleanup;}
       stack[sp++]=ci(*frame[arg]);continue;
@@ -2695,13 +2697,20 @@ cleanup:
 
 // Each-parallel: contiguous chunks, one result per input item. Worker
 // results are placed into their original positions before demotion.
-// The shared interpreter is not reentrant: threads run only verified
-// numeric expressions and audited native kernels, never arbitrary words.
+// Prefer verified numeric kernels; otherwise run the word evaluator in a
+// private namespace/activation snapshot, sharing only immutable code data.
 typedef struct {
   K program, bound, globals[IR_MAX];
   I slots, boundLeft;
   V primitive, reduce;
 } ParallelPlan;
+typedef struct {
+  KWorkerContext context;
+  K input, parent, grandparent, closure, enclosing;
+  V *words;I wordCount;
+  I enclosingParam,subfunction,projection,projection2,overMonad;
+  uI seed;
+} ParallelSnapshot;
 typedef struct {
   ParallelPlan *plan;
   V *p;
@@ -2709,11 +2718,200 @@ typedef struct {
   I start, end;
   C error[256];
   pthread_t thread;
+  ParallelSnapshot *snapshot;
 #ifndef WIN32
   FILE *file;
   pid_t pid;
 #endif
 } ParallelJob;
+
+// A snapshot remaps both K objects and the borrowed K* slots embedded in
+// parsed words. The map owns a reference to every new object until all
+// fixups are complete. Raw word caches of brace functions are discarded;
+// their source and immutable compiled programs can be shared.
+typedef struct { V key,value;I owned,busy; } SnapshotEntry;
+typedef struct { V *dest;V source; } SnapshotFix;
+typedef struct {
+  SnapshotEntry *table;size_t capacity,count;
+  SnapshotFix *fix;size_t fixes,limit;
+  KWorkerContext *context;
+  I failed;
+} SnapshotMap;
+Z size_t snapshotHash(V key,size_t mask){
+  uintptr_t a=(uintptr_t)key;a>>=3;
+  a^=a>>16;a*=0x9e3779b1U;a^=a>>16;
+  R a&mask;
+}
+Z SnapshotEntry *snapshotFind(SnapshotMap *m,V key){
+  if(!m->capacity)R 0;
+  size_t i=snapshotHash(key,m->capacity-1);
+  while(m->table[i].key && m->table[i].key!=key)i=(i+1)&(m->capacity-1);
+  R m->table+i;
+}
+Z I snapshotPut(SnapshotMap *m,V key,V value,I owned,I busy){
+  if(!m->capacity || m->count>=m->capacity/2){
+    size_t n=m->capacity?m->capacity*2:256;
+    if(n<m->capacity || n>SIZE_MAX/sizeof(SnapshotEntry)){m->failed=1;R 0;}
+    SnapshotEntry *old=m->table,*tab=calloc(n,sizeof(*tab));
+    if(!tab){m->failed=1;R 0;}
+    size_t oldn=m->capacity;m->table=tab;m->capacity=n;
+    for(size_t i=0;i<oldn;i++)if(old[i].key)*snapshotFind(m,old[i].key)=old[i];
+    free(old);
+  }
+  SnapshotEntry *e=snapshotFind(m,key);
+  if(!e->key)m->count++;
+  *e=(SnapshotEntry){key,value,owned,busy};R 1;
+}
+Z I snapshotFixWord(SnapshotMap *m,V *dest,V source){
+  if((UI)source<=DT_SIZE || source==&NIL){*dest=source;R 1;}
+  if(m->fixes==m->limit){
+    size_t n=m->limit?m->limit*2:64;
+    if(n<m->limit || n>SIZE_MAX/sizeof(SnapshotFix)){m->failed=1;R 0;}
+    SnapshotFix *fix=realloc(m->fix,n*sizeof(*fix));
+    if(!fix){m->failed=1;R 0;}
+    m->fix=fix;m->limit=n;
+  }
+  m->fix[m->fixes++]=(SnapshotFix){dest,source};R 1;
+}
+Z I snapshotPlain(K x,I depth){
+  if(!x || depth>128 || isMappedK(x) || xt<-4 || xt>6 || xt==5)R 0;
+  if(xt==0)DO(xn,if(!snapshotPlain(kK(x)[i],depth+1))R 0)
+  R 1;
+}
+Z void snapshotPublish(K x){
+  shareK(x);if(xt==0)DO(xn,snapshotPublish(kK(x)[i]))
+}
+Z K snapshotCopy(SnapshotMap *m,K x,I depth){
+  if(!x || m->failed)R 0;
+  if(depth>128){m->failed=1;R 0;}
+  if(xt==6)R _n();
+  SnapshotEntry *e=snapshotFind(m,x);
+  if(e && e->key){if(e->busy){m->failed=1;R 0;}R ci((K)e->value);}
+  I t=xt,n=xn;
+  if(t>7 || t<-5){m->failed=1;R 0;}
+  K z=newK(t,t==7?TYPE_SEVEN_SIZE:n);
+  if(!z){m->failed=1;R 0;}
+  z->n=n;
+  if(!snapshotPut(m,x,z,1,1)){cd(z);R 0;}
+  if(t==0 || t==5){
+    // Install slot addresses before traversing nested values.
+    DO(n,if(!snapshotPut(m,kK(x)+i,kK(z)+i,0,0))break;)
+    DO(n,if(m->failed)break;kK(z)[i]=snapshotCopy(m,kK(x)[i],depth+1))
+  }else if(t==7){
+    kV(z)[CONTeXT]=kV(x)[CONTeXT];kV(z)[DEPTH]=kV(x)[DEPTH];
+    for(I i=CODE;i<TYPE_SEVEN_SIZE;i++){
+      if(!snapshotPut(m,kK(x)+i,kK(z)+i,0,0))break;
+    }
+    K code=kV(x)[CODE],cache=kV(x)[CACHE_IR];
+    if(n==3 && code && code->t==-3 && !isMappedK(code)){
+      shareK(code);kV(z)[CODE]=ci(code);
+    }else if(code && code->t==-4 && n!=3){
+      K c=newK(-4,code->n);
+      if(!c)m->failed=1;
+      else{
+        kV(z)[CODE]=c;
+        if(n==2)memcpy(kV(c),kV(code),code->n*sizeof(V)); // inert FFI descriptor
+        else DO(code->n,if(!snapshotFixWord(m,kV(c)+i,kV(code)[i]))break;)
+      }
+    }else kV(z)[CODE]=snapshotCopy(m,code,depth+1);
+    for(I i=LOCALS;i<TYPE_SEVEN_SIZE && !m->failed;i++){
+      if(i==CACHE_WD)continue;
+      if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPlain(cache,0)){
+        // Direct program is immutable, including its ordinary data
+        // constants. One/two-slot publication memos are copied instead.
+        snapshotPublish(cache);kV(z)[i]=ci(cache);
+      }else kV(z)[i]=snapshotCopy(m,kV(x)[i],depth+1);
+    }
+  }else memcpy(kV(z),kV(x),n*bp(t));
+  e=snapshotFind(m,x);e->busy=0;
+  R m->failed?0:ci(z);
+}
+Z I snapshotResolve(SnapshotMap *m){
+  for(size_t i=0;i<m->fixes && !m->failed;i++){
+    SnapshotFix f=m->fix[i];
+    SnapshotEntry *e=snapshotFind(m,f.source);
+    if(e && e->key){*f.dest=e->value;continue;}
+    // A word can borrow an activation/temporary slot outside the copied
+    // namespace. Anchor the copied value in the worker for the whole job.
+    K value=snapshotCopy(m,*(K*)f.source,0);
+    if(m->failed){cd(value);break;}
+    K entry=newE(LS,value);
+    if(!entry){cd(value);m->failed=1;break;}
+    if(!kap(&m->context->anchors,&entry) || !snapshotPut(m,f.source,EVP(entry),0,0))m->failed=1;
+    *f.dest=EVP(entry);cd(entry);
+  }
+  R !m->failed;
+}
+Z void snapshotMapFree(SnapshotMap *m){
+  for(size_t i=0;i<m->capacity;i++)if(m->table[i].owned){K z=m->table[i].value;cd(z);}
+  free(m->table);free(m->fix);
+}
+Z void snapshotFree(ParallelSnapshot *s){
+  if(!s)R;
+  cd(s->input);cd(s->parent);cd(s->grandparent);cd(s->closure);cd(s->enclosing);
+  cd(s->context.tree);cd(s->context.gset);cd(s->context.idx);cd(s->context.anchors);
+  cd(s->context.args);cd(s->context.who);cd(s->context.port);cd(s->context.client);
+  DO(AE(s->context.builtins),cd(s->context.builtins[i]))
+  free(s->words);free(s);
+}
+Z ParallelSnapshot *snapshotCreate(V *p,K input,I begin,I end,uI seed){
+  ParallelSnapshot *s=calloc(1,sizeof(*s));if(!s){ME;R 0;}
+  SnapshotMap m={0};m.context=&s->context;
+  s->seed=seed;s->context.directory=d_;
+  s->context.anchors=Kd();
+  if(!s->context.anchors || !snapshotPut(&m,&KTREE,&s->context.tree,0,0))goto fail;
+  s->context.tree=snapshotCopy(&m,KTREE,0);
+  s->context.gset=snapshotCopy(&m,KONA_GSET,0);s->context.idx=snapshotCopy(&m,KONA_IDX,0);
+  s->context.args=snapshotCopy(&m,KONA_ARGS,0);
+  s->context.who=snapshotCopy(&m,KONA_WHO,0);s->context.port=snapshotCopy(&m,KONA_PORT,0);
+  s->context.client=snapshotCopy(&m,KONA_CLIENT,0);
+  s->parent=snapshotCopy(&m,prnt,0);s->grandparent=snapshotCopy(&m,grnt,0);
+  s->closure=snapshotCopy(&m,cls,0);s->enclosing=snapshotCopy(&m,encf,0);
+  s->enclosingParam=encp;s->subfunction=fsf;s->projection=prj;s->projection2=prj2;s->overMonad=fom;
+  s->input=newK(0,end-begin);if(!s->input)goto fail;
+  for(I i=begin;i<end && !m.failed;i++){
+    if(input->t==0)kK(s->input)[i-begin]=snapshotCopy(&m,kK(input)[i],0);
+    else if(!(kK(s->input)[i-begin]=itemAtIndex(input,i)))m.failed=1;
+  }
+  V *base=p-1;while(adverbClass(*base))base--;
+  s->wordCount=p-base+1;s->words=calloc(s->wordCount,sizeof(V));
+  if(!s->words)goto fail;
+  DO(s->wordCount,if(!snapshotFixWord(&m,s->words+i,base[i]))break;)
+  if(!snapshotResolve(&m))goto fail;
+  snapshotMapFree(&m);R s;
+fail:
+  snapshotMapFree(&m);snapshotFree(s);if(fer!=2)kerr("parallel snapshot");R 0;
+}
+
+// A result crossing back into the parent must not retain a borrowed slot
+// into the worker namespace. Ordinary data can cross without serialization.
+Z I parallelData(K x,I depth){
+  if(!x || depth>128 || xt<-4 || xt>6)R 0;
+  if(xt==0 || xt==5)DO(xn,if(!parallelData(kK(x)[i],depth+1))R 0)
+  R 1;
+}
+Z void *parallelGeneralThread(void *arg){
+  ParallelJob *j=arg;ParallelSnapshot *s=j->snapshot;
+  parallelPoolEnter();workerContext=&s->context;parallelDepth=1;
+  init_genrand64(s->seed);fer=0;fnci=0;
+  for(I i=j->start;i<j->end;i++){
+    if(interrupted){BE;break;}
+    KSET(prnt,ci(s->parent));KSET(grnt,ci(s->grandparent));
+    KSET(cls,ci(s->closure));KSET(encf,ci(s->enclosing));
+    encp=s->enclosingParam;fsf=s->subfunction;prj=s->projection;prj2=s->projection2;fom=s->overMonad;
+    K a=kK(s->input)[i-j->start];
+    K z=dv_ex(0,s->words+s->wordCount-2,a);
+    if(!z || fer==2 || !parallelData(z,0)){
+      cd(z);if(fer!=2)kerr("parallel result");break;
+    }
+    kK(j->output)[i]=z;
+  }
+  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
+  KSET(prnt,0);KSET(grnt,0);KSET(cls,0);KSET(encf,0);
+  // Release private caches and snapshots before returning the allocator lanes.
+  workerContext=0;snapshotFree(s);j->snapshot=0;parallelDepth=0;
+  parallelPoolLeave();R 0;
+}
 
 Z I parallelNumeric(K x){R x && ABS(xt)>=1 && ABS(xt)<=2;}
 Z K parallelCopy(K x){
@@ -2869,11 +3067,6 @@ done:
 // Children inherit the calling context using fork's copy-on-write
 // snapshot. Only ordinary data results are transported, not raw pointers,
 // functions, mapped storage or changes to the child's namespace.
-Z I parallelData(K x,I depth){
-  if(!x || depth>128 || xt<-4 || xt>6)R 0;
-  if(xt==0 || xt==5)DO(xn,if(!parallelData(kK(x)[i],depth+1))R 0)
-  R 1;
-}
 Z I parallelIO(int fd,V data,size_t n,I writing){
   char *p=data;
   while(n){
@@ -2939,9 +3132,10 @@ Z K eachParallel(V *p,K b){
      fCheck || KONA_DEBUG || !strcmp(fBreak,"s"))R each2(0,p,b);
   I n=MIN(ABS(parallelTasks),b->n);
   ParallelPlan plan={0};
-  // General functions, captures and nonnumeric data remain on the native
-  // evaluator when threads are requested. Never replay a partial task.
-  if(parallelTasks>0 && !parallelPlan(&plan,p,b)){if(fer==2)R 0;R each2(0,p,b);}
+  // General functions, captures and nonnumeric data use private interpreter
+  // snapshots when threads are requested. Never replay a partial task.
+  I general=parallelTasks>0 && !parallelPlan(&plan,p,b);
+  if(general && fer==2)R 0;
   K z=newK(0,b->n);
   ParallelJob *jobs=calloc((size_t)n,sizeof(*jobs));
   if(!z || !jobs){cd(z);cd(plan.program);free(jobs);R ME;}
@@ -2951,12 +3145,24 @@ Z K eachParallel(V *p,K b){
     j->plan=&plan;j->p=p;j->input=b;j->output=z;j->start=begin;
     begin+=b->n/n+(i<b->n%n);j->end=begin)
   if(parallelTasks>0){
+    if(general){
+      uI seed=genrand64_int64();
+      for(I i=0;i<n;i++){
+        ParallelJob *j=jobs+i;
+        j->snapshot=snapshotCreate(p,b,j->start,j->end,seed+0x9e3779b97f4a7c15ULL*i);
+        if(!j->snapshot){
+          DO(n,snapshotFree(jobs[i].snapshot))
+          cd(z);cd(plan.program);free(jobs);R 0;
+        }
+      }
+    }
     parallelPoolBegin();
-    for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,parallelThread,jobs+started)){
+    for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,general?parallelGeneralThread:parallelThread,jobs+started)){
       strcpy(error,"thread");break;
     }
     DO(started,if(pthread_join(jobs[i].thread,0))abort();)
     parallelPoolEnd();
+    if(general)DO(n,snapshotFree(jobs[i].snapshot))
     DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
   }
 #ifndef WIN32
@@ -3050,7 +3256,7 @@ Z K exIR(K ir,K f,K tree,K **globals){
 Z K vfKnown(V q, K g,I known)
 {
   VCHK(g);
-  if (interrupted) {interrupted=0; R BE;}
+  if (interrupted) {if(!parallelWorker&&!inThreadTask())interrupted=0; R BE;}
 
   //V w=(*(V*)q);
 
@@ -3134,6 +3340,7 @@ Z K vfKnown(V q, K g,I known)
 
   if(ft != 7){z=g?dot(f,g):f; GC;}//TODO: check this for !a and for dict. ternary is superfluous since g nonzero?
   I t=f->n;
+  if(t==2 && inThreadTask()){kerr("parallel side effect");GC;}
   if(-1==n)n=valence(f); //don't compute twice
 
   //Projecting simple verbs works. The ex 7-type wrapper will catch simple verbs and they will make it back here. (except in above 2==k && a && !b case?)
@@ -3377,7 +3584,7 @@ K builtin_script(S s)
 }
 
 #ifdef DEBUG
-__thread I irTopHits=0;
+KONA_TLS I irTopHits=0;
 #endif
 
 // Explicit entry for a source line parsed in the current namespace.

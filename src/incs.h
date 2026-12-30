@@ -40,6 +40,7 @@
 #include <pthread.h>
 
 #include "ts.h" //data types + macros
+#include "kcontext.h"
 
 #define _exit __exit //stdlib.h already defines "_exit" but we need it for reserved r.c's _exit function
 

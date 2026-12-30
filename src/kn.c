@@ -130,7 +130,12 @@ Z void reset_frame(M0 *p) {
   I a=p->a; cd(p->k); memset(p,0,sizeof(*p));p->a=a;
 }
 
-I wipe_tape(I i) {reset_frame(CP+i);R 0;}
+I wipe_tape(I i) {
+  if(pthread_mutex_lock(&execute_mutex))abort();
+  reset_frame(CP+i);
+  if(pthread_mutex_unlock(&execute_mutex))abort();
+  R 0;
+}
 
 // Return -1 on EOF/error, 0 for an incomplete frame or 1 for a complete one.
 // Read at most the bytes outstanding in this frame, even when the next

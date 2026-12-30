@@ -9,10 +9,10 @@
 #include "vf.h"
 #include "kx.h"
 
-S lineA = 0;
-S lineB = 0;
-__thread I fdc=1;   // Flag denameD create
-I fll=0;            //flag line length
+KONA_TLS S lineA = 0;
+KONA_TLS S lineB = 0;
+KONA_TLS I fdc=1;   // Flag denameD create
+KONA_TLS I fll=0;            //flag line length
 
 #ifdef DEBUG
 #define WHERE	KDBG(O("\n%s:%d ",__FILE__,__LINE__);)
@@ -30,7 +30,7 @@ Z int leaked(K x){
 Z void dum7(K*,I),dum7I(K*,I,I);
 Z void A(I n){DO(n,O(" "));}
 #define NSOS 16
-Z K sos[NSOS];I nsos=0;
+Z KONA_TLS K sos[NSOS];KONA_TLS I nsos=0;
 
 void showp(K x,I a){
   if(!a)O("\n");
@@ -365,7 +365,7 @@ I mark(I*m,I k,I t){DO(k, m[i]=i?t:-t) R k;}
 // Only wd's actual namespace (and its nested argument expressions) is
 // eligible for top-level name metadata. Implicit parameter discovery and
 // dictionary-string evaluation use other dictionaries.
-Z __thread K *wdTopDict=0;
+Z KONA_TLS K *wdTopDict=0;
 K wd(S s,int n){lineA=s; fdc=0;WHERE;R wd_(s,n,denameD(&KTREE,d_,1),0);}
 K wdTop(S s,int n){
   lineA=s; fdc=0;WHERE;
@@ -380,7 +380,7 @@ K wd_(S s, int n, K*dict, K func) //parse: s input string, n length ;
 {
   S olineB=lineB;
   if(!s) R 0;
-  if(strstr(s,":\\t")) { show(kerr("\\t  syntax")); R 0; }
+  if(strstr(s,":\\t")) { if(inThreadTask())kerr("\\t  syntax");else show(kerr("\\t  syntax")); R 0; }
   if(syntaxChk(s)) R SYE;
   if('\\'==s[0] && fbs){fbs=0; R backslash(s,n,dict);}
 
@@ -743,7 +743,7 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
 			KDBG(O("\n%s:%d fdc=%lld z=%p",__FILE__,__LINE__,fdc,z);)
                         if((!fdc)&&!z){L err=(L)VLE;
                            #ifndef DEBUG
-                           oerr(); O("%s\n%c\n",u,'^');
+                           if(!inThreadTask()){oerr(); O("%s\n%c\n",u,'^');}
                            #endif
                            R err;}
                         KDBG(O("\n%s:%d fdc=%lld ",__FILE__,__LINE__,fdc);) z=denameD(dict,u,fll&&fdc);

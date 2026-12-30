@@ -67,7 +67,7 @@ Z V freopen_stdin() {
 #endif
 }
 
-K _0m(K a) {
+K _0m(K a) {if(inThreadTask())R kerr("parallel side effect");
   I t=a->t; P(4!=t && 3!=ABS(t), TE)
   I b=0,s=0; S v=0; K z=0; S m; if(3==ABS(t))m=CSK(a);
 
@@ -122,7 +122,7 @@ cleanup:
   R z;
 }
 
-K _0d(K a,K b) {      //lfop
+K _0d(K a,K b) {if(inThreadTask())R kerr("parallel side effect");      //lfop
   I t=a->t;
   if(4==t || 3==ABS(t))R _0d_write(a,b);
   if(!t)R _0d_read(a,b);
@@ -443,9 +443,9 @@ Z K binaryRead(K x,I mapped)
   R z;
 }
 
-K _1m(K x){R binaryRead(x,1);}
+K _1m(K x){if(inThreadTask())R kerr("parallel side effect");R binaryRead(x,1);}
 
-K _1d(K x,K y) {
+K _1d(K x,K y) {if(inThreadTask())R kerr("parallel side effect");
   I t=x->t;
   if(4==t || -3==t)R _1d_write(x,y,0); //char-vector but not char-atom
   if(!t)R _1d_read(x,y);
@@ -720,11 +720,11 @@ Z K _1d_char(K x, K y) {
   R NE; }
 
 
-K _2m(K a){R binaryRead(a,0);}
+K _2m(K a){if(inThreadTask())R kerr("parallel side effect");R binaryRead(a,0);}
 
 K _2m_r(V v, V aft,I*b) {R rrep(v,aft,b,1,0);}
 
-K _2d(K a,K b) {
+K _2d(K a,K b) {if(inThreadTask())R kerr("parallel side effect");
   //K3.2 dlopen,dlsym,dlerr but not dlclose
   //max 7 args
   //Mac OS X: gcc -m64 -flat_namespace -undefined suppress -dynamiclib file.c -o file.dylib
@@ -806,7 +806,7 @@ Z K _3d_(K x,K y) {
 #define  pclose   _pclose
 #endif
 
-K popen_charvec(S cmd) {
+K popen_charvec(S cmd) {if(inThreadTask())R kerr("parallel side effect");
   FILE *f; K z,l; S s=0; I n=0;
   f=popen(cmd,"r"); P(!f,_n())
   z=newK(0,0); //oom
@@ -878,13 +878,13 @@ Z K run(K x) {
     execute(argvP,fWait); i++; }
   R _n(); }
 
-K _3d(K x,K y) {      //'async' TCP
+K _3d(K x,K y) {if(inThreadTask())R kerr("parallel side effect");      //'async' TCP
   if(3==ABS(xt)) R _5d_(x,y,0); // f 5: x fast logging
   if(4==xt) R!**kS(x)?run(y):_5d_(x,y,0);
   P(1!=xt, TE)
   R _3d_(x,y); }
 
-K _4d(K x,K y) {      //see _3d
+K _4d(K x,K y) {if(inThreadTask())R kerr("parallel side effect");      //see _3d
   if (4==xt && !**kS(x) && -3==y->t) { R popen_charvec(kC(y)); } // `4:"ls" -> lines from popen("ls", "r"), blocking
   if(1==xt){
     I sockfd=*kI(x); P(-1==ksender(sockfd,y,1),DOE)
@@ -955,9 +955,9 @@ K _5d_(K x,K y,I dosync) {
 
   R Ki(fn+yn); //mm/o
 }
-K _5d(K x,K y) { R _5d_(x,y,1); }
+K _5d(K x,K y) {if(inThreadTask())R kerr("parallel side effect"); R _5d_(x,y,1); }
 
-K _6m(K x) { R readVector(x,-3);} //Believe 6:"file.K" to be equivalent to "c"1:"file.K"
+K _6m(K x) {if(inThreadTask())R kerr("parallel side effect"); R readVector(x,-3);} //Believe 6:"file.K" to be equivalent to "c"1:"file.K"
 
 Z K readVector(K x,I t) { //This is largely copy/pasted from 0:. Written only for -1,-2,-3
   P(4!=xt && 3!=ABS(xt), TE)
@@ -979,7 +979,7 @@ Z K readVector(K x,I t) { //This is largely copy/pasted from 0:. Written only fo
 }
 
 
-K _6d(K a,K b) {  //A lot of this is copy/paste from 0: dyadic write
+K _6d(K a,K b) {if(inThreadTask())R kerr("parallel side effect");  //A lot of this is copy/paste from 0: dyadic write
   //K3.2 bug:  (,`) 6: "chars" -> prints ": No such device or address"
   //TODO?  (1.0) 6: "data" -> stop
 
@@ -1023,7 +1023,7 @@ K _6d(K a,K b) {  //A lot of this is copy/paste from 0: dyadic write
 
 // Open/close an outbound IPC handle. Response state is local to 4: and
 // does not use a socket descriptor as an inbound connection-pool index.
-K _3m(K x) {
+K _3m(K x) {if(inThreadTask())R kerr("parallel side effect");
   if(1==xt)R net_close(*kI(x))?DOE:_n();
   P(xt||xn!=2||kK(x)[0]->t!=4||kK(x)[1]->t!=1,TE)
   I n=*kI(kK(x)[1]);P(n<1||n>65535,DOE)

@@ -104,7 +104,9 @@ I hgI(K h,uI hk,I k,uI*p)
 }
 #define hs(h,p,k) kI(h)[p]=(k)
 
-Z uI hcc[8]={0,0,0,0,0,0,0,0};
+Z uI mainHcc[8]={0};
+Z KONA_TLS uI workerHcc[8];
+#define hcc (inThreadTask()?workerHcc:mainHcc)
 Z void hcinit(){if(!hcc[0])DO(8,hcc[i]=genrand64_int64());}
 Z uI hc(uI u)
 {

@@ -1,7 +1,7 @@
 L charsAdverb(C c);
 extern V adverbs[];
-extern I fbr;
-extern I fbs;
+extern KONA_TLS I fbr;
+extern KONA_TLS I fbs;
 V alloc(size_t sz);
 L charsVerb(C c);
 K *denameS(S dir_string,S t,I create);
@@ -31,8 +31,6 @@ I lsz(I k);
 I capture(S s,I n,I k,I *m,V *w,I *d,K *locals,K *dict,K func,K *names);
 void pdafree(PDA p);
 K backslash(S s,I n,K*dict);
-extern S d_;
-extern K KTREE;
 K *denameD(K *d,S t,I create);
 K wd_(S s,int n,K *dict,K func);
 K wd(S s,int n);

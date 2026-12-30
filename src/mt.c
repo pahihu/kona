@@ -11,8 +11,12 @@
 #define LM 0x7FFFFFFFULL // Least significant 31 bits
 
 
-static unsigned long long mt[NN]; // The array for the state vector
-static int mti=NN+1; // mti==NN+1 means mt[NN] is not initialized
+static unsigned long long mainMT[NN];
+static KONA_TLS unsigned long long workerMT[NN];
+#define mt (inThreadTask()?workerMT:mainMT) // The array for the state vector
+static int mainMTI=NN+1;
+static KONA_TLS int workerMTI=NN+1;
+#define mti (*(inThreadTask()?&workerMTI:&mainMTI)) // mti==NN+1 means mt[NN] is not initialized
 
 void init_genrand64(unsigned long long seed) // initializes mt[NN] with a seed
 {

@@ -224,11 +224,11 @@ typedef char CHAR;
 typedef unsigned char CHAR;
 #endif
 
-static int  tagstk[MAXTAG];             /* subpat tag stack..*/
-static CHAR nfa[MAXNFA];		/* automaton..       */
-static int  sta = NOP;               	/* status of lastpat */
+static _Thread_local int  tagstk[MAXTAG];             /* subpat tag stack..*/
+static _Thread_local CHAR nfa[MAXNFA];		/* automaton..       */
+static _Thread_local int  sta = NOP;               	/* status of lastpat */
 
-static CHAR bittab[BITBLK];		/* bit table for CCL */
+static _Thread_local CHAR bittab[BITBLK];		/* bit table for CCL */
 					/* pre-set bits...   */
 static CHAR bitarr[] = {1,2,4,8,16,32,64,128};
 
@@ -460,9 +460,9 @@ re_comp(char *pat)
 }
 
 
-static char *bol;
-char *bopat[MAXTAG];
-char *eopat[MAXTAG];
+static _Thread_local char *bol;
+_Thread_local char *bopat[MAXTAG];
+_Thread_local char *eopat[MAXTAG];
 static char *pmatch(char *, CHAR *);
 
 /*
@@ -587,7 +587,7 @@ extern void re_fail(char *, CHAR);
  *
  *	TRUE for 0-9 A-Z a-z _
  */
-static CHAR chrtyp[MAXCHR] = {
+static _Thread_local CHAR chrtyp[MAXCHR] = {
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 
 	0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 

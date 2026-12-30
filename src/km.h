@@ -12,7 +12,6 @@ K newEntry(S s);
 #define DBG(x)
 #define KDBG(x)
 #endif
-extern S d_;
 #ifdef DEBUG
 K _Kv(S f,I ln);
 K _Kn(S f,I ln);
@@ -82,7 +81,16 @@ K cd(K a);
 #endif
 I OOM_CD(I g, ...);
 I cl2(I v);
-#define rc(x)	((x)?(x)->_c>>8:0)
+// One high bit marks objects explicitly published as immutable to workers.
+// The lower byte remains the allocator lane, including the mapped sentinel.
+#define K_SHARED_REF ((I)1<<62)
+#if __GCC_ATOMIC_LLONG_LOCK_FREE == 2
+static inline I kRefWord(K x){R parallelAlloc?__atomic_load_n(&x->_c,__ATOMIC_RELAXED):x->_c;}
+#else
+I kRefWord(K x);
+#endif
+#define rc(x) ((x)?(kRefWord(x)&~K_SHARED_REF)>>8:0)
+void shareK(K x); // Only before workers launch; no mutation after publication.
 typedef struct KMapping KMapping;
 KMapping *newKMapping(V base,I length);
 I releaseKMapping(KMapping *m);

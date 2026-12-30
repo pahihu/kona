@@ -9,6 +9,7 @@
 
 #include <sys/time.h>
 
+#include "k.h"
 #include "km.h"
 #include "kn.h"
 #include "kx.h"
@@ -83,11 +84,32 @@ Z S rangematch(S p,C t,S r);
 
 //'S' for [pre-]Scripted. These macros should be refactored/rewritten. Certainly don't need new K every time.
 //The a=kreci stuff is a kluge we use since f##_KVAR == vs_KVAR (and KFIXED) live outside the test framework
-#define S_MONAD_(f,v,t) K v; K f(K x){I a=kreci; if(!v){U(v=builtin_script(t)) kap(&KFIXED,&v);cd(v);} K k=newK(0,1); U(k) kK(k)[0]=x; K z=vf_ex(&v,k); DO(k->n,kK(k)[i]=0) cd(k); kreci=a+1; R z; }
+// A worker caches its own scripted verb instance. The historical main
+// cache and DEBUG bookkeeping remain under the console/IPC gate.
+Z K *scriptSlot(K *main,V f,S source){
+  if(inThreadTask()){
+    I i=DT_OFFSET(f);if(i>=AE(workerContext->builtins))R (K*)kerr("limit");
+    K *v=workerContext->builtins+i;
+    if(!*v)*v=builtin_script(source);
+    R *v?v:0;
+  }
+  if(!*main){U(*main=builtin_script(source)) kap(&KFIXED,main);cd(*main);}
+  R main;
+}
+Z K scriptCall(K *v,V f,S source,I n,K x,K y,K w){
+  I worker=inThreadTask(),a=worker?0:kreci;
+  K *slot=scriptSlot(v,f,source);U(slot)
+  K k=newK(0,n);U(k)
+  kK(k)[0]=x;if(n>1)kK(k)[1]=y;if(n>2)kK(k)[2]=w;
+  K z=vf_ex(slot,k);
+  DO(n,kK(k)[i]=0)
+  cd(k);if(!worker)kreci=a+1;R z;
+}
+#define S_MONAD_(f,v,t) K v; K f(K x){R scriptCall(&v,f,t,1,x,0,0);}
 #define S_MONAD(f,x) S_MONAD_(_##f,f##_KVAR,x)
-#define S_DYAD_(f,v,t) K v; K f(K x,K y){I a=kreci; if(!v){U(v=builtin_script(t)) kap(&KFIXED,&v);cd(v);} K k=newK(0,2); U(k) kK(k)[0]=x; kK(k)[1]=y; K z=vf_ex(&v,k); DO(k->n,kK(k)[i]=0) cd(k); kreci=a+1; R z; }
+#define S_DYAD_(f,v,t) K v; K f(K x,K y){R scriptCall(&v,f,t,2,x,y,0);}
 #define S_DYAD(f,x) S_DYAD_(_##f,f##_KVAR,x)
-#define S_TRIAD_(f,v,t) K v; K f(K x,K y,K w){I a=kreci; if(!v){U(v=builtin_script(t)) kap(&KFIXED,&v);cd(v);} K k=newK(0,3); U(k) kK(k)[0]=x; kK(k)[1]=y; kK(k)[2]=w; K z=vf_ex(&v,k); DO(k->n,kK(k)[i]=0) cd(k); kreci=a+1; R z; }
+#define S_TRIAD_(f,v,t) K v; K f(K x,K y,K w){R scriptCall(&v,f,t,3,x,y,w);}
 #define S_TRIAD(f,x) S_TRIAD_(_##f,f##_KVAR,x)
 
 #define __binl  "{x _bin/: y}"
@@ -146,7 +168,7 @@ K math(F(*f)(F), K a)
   else if(2==ABS(at))DO(n, kF(z)[i]=f(kF(a)[i]))
   R z;
 }
-K _kona_exit(K a){P(1!=ABS(a->t),TE) exit(*kI(a));}
+K _kona_exit(K a){if(inThreadTask())R kerr("parallel side effect");P(1!=ABS(a->t),TE) exit(*kI(a));}
 
 #undef W
 #define W(x) K _##x(K a){R math(x,a);}
@@ -249,7 +271,7 @@ K _md5(K a)
 
 //_host addr <-> _host name {`"69.147.114.224" , `yahoo.com } <-> {1167291104}
 K _host(K a) //lfop
-{
+{if(inThreadTask())R kerr("parallel side effect");
   I t=a->t;
 
   if(4==t)
@@ -309,6 +331,9 @@ K _jd(K a)
 
 K _lt(K a)
 {
+#ifdef WIN32
+  if(inThreadTask())R kerr("parallel side effect");
+#endif
 // see localtime_r ?
   I t=a->t,n=a->n;
   P(1<ABS(t),TE)
@@ -335,7 +360,7 @@ I stat_sz(S u, I*n)
 }
 
 K _size(K a)
-{
+{if(inThreadTask())R kerr("parallel side effect");
   I t=a->t, n=0;
 
   P(4!=t && 3!=ABS(t),TE)
@@ -811,7 +836,7 @@ I setenv(cS name, cS value, I overwrite)
 }
 #endif
 
-K _setenv(K a,K b) {
+K _setenv(K a,K b) {if(inThreadTask())R kerr("parallel side effect");
   I at=a->t, bt=b->t;
   P(at!=4 && bt!=-3,TE)//strictly these types
   I r=setenv(*kS(a),CSK(b),1);
@@ -1088,7 +1113,7 @@ K _T()
 }
 K _n(){R ci(NIL);}
 K _h()
-{
+{if(inThreadTask())R kerr("parallel side effect");
   C c[256];
   P(gethostname(c,256),SE)
   R Ks(sp(c));  //oom
@@ -1097,14 +1122,14 @@ K _d(){R Ks(d_);}
 K _v(){R ci(KONA_GSET);}
 K _i(){R ci(KONA_IDX);}
 K _f(){R 0;} //Dummy function. Actual value computed inside of the parse function
-K _s(){R mstat();}
-K _p(){R ci(KONA_PORT);}
-K _w(){R ci(KONA_WHO);}
+K _s(){if(inThreadTask())R kerr("parallel side effect");R mstat();}
+K _p(){R ci(inThreadTask()?workerContext->port:KONA_PORT);}
+K _w(){R ci(inThreadTask()?workerContext->who:KONA_WHO);}
 K _u(){R NYI;}
-K _a(){R ci(KONA_ARGS);}
-K _k(){Z K x=0;if(!x){Z S d=KBUILD_DATE;x=newK(-3,strlen(d));M(x);strcpy(kC(x),d);}R ci(x);}
+K _a(){R ci(inThreadTask()?workerContext->args:KONA_ARGS);}
+K _k(){if(inThreadTask()){S d=KBUILD_DATE;K z=newK(-3,strlen(d));U(z)strcpy(kC(z),d);R z;}Z K x=0;if(!x){Z S d=KBUILD_DATE;x=newK(-3,strlen(d));M(x);strcpy(kC(x),d);}R ci(x);}
 K _m(){R NYI;}
-K _c(){R ci(KONA_CLIENT);}
+K _c(){R ci(inThreadTask()?workerContext->client:KONA_CLIENT);}
 
 /////////////////////////////////////////
 //Utility Functions /////////////////////

@@ -7,8 +7,7 @@ K _dot_monadic(K x,S f,I ln);
 #define DOT_monadic(x)	dot_monadic(x)
 #endif
 K make(K a);
-extern S d_;
-extern I fbs;
+extern KONA_TLS I fbs;
 K *denameS(S dir_string,S t,I create);
 extern KONA_TLS C errmsg[256];
 I isColonDyadic(K x);
@@ -36,5 +35,3 @@ extern KONA_TLS S fnc;
 extern KONA_TLS V fncp[128];
 extern KONA_TLS I fnci;
 extern KONA_TLS I fer;
-extern K KONA_GSET;
-extern K KONA_IDX;

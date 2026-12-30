@@ -85,7 +85,7 @@ Z K formatS(S x)
 }
 Z K formatF(F x, I y, I c)
 {
-  Z C buf[32];
+  C buf[32];
   int k=y;
   S b= 0==c?"%.*g":1==c?"%.*f":"%.*e";// %#.*g ??
   I n=sprintf(buf,b,k,x);
@@ -99,7 +99,7 @@ Z I ItoA(S buf, I n)
     int   len;
     int   docpy = 0;
     char  *ptr;
-    Z C   tmp[32];
+    C   tmp[32];
 
     if (n < 0)
     { sign = 1;
@@ -152,7 +152,7 @@ Z I ItoA(S buf, I n)
 }
 Z K formatI(I x)
 {
-  Z C buf[72];
+  C buf[72];
 
   I n=ItoA(buf,x);
   K z=newK(-3,n);

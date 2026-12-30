@@ -4,7 +4,7 @@ void finally();
 extern I PG;
 extern I fError;
 extern KONA_TLS I fer;
-extern __thread I fer1;
+extern KONA_TLS I fer1;
 extern KONA_TLS I fnci;
 extern S recur(S x);
 
@@ -120,9 +120,7 @@ extern S LS;
 extern K NIL;
 extern S IPC_PORT;
 extern S HTTP_PORT;
-extern S d_;
 extern I SEED;
-extern K KTREE;
 extern N SYMBOLS;
 K kerr(cS s);
 extern L DT_SIZE, DT_END_OFFSET, DT_ADVERB_OFFSET, DT_VERB_OFFSET, DT_SPECIAL_VERB_OFFSET;
