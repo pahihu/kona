@@ -8,6 +8,7 @@
 #include "v.h"
 #include "vf.h"
 #include "kx.h"
+#include "kr.h"
 
 KONA_TLS S lineA = 0;
 KONA_TLS S lineB = 0;
@@ -743,11 +744,19 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
                         I i;for(i=k;i<strlen(s);i++){
                                if(!fbr && s[i]==';')break;
                                else if(s[i]==':'|| (fbr && (s[i]=='x'||s[i]=='y'||s[i]=='z'))){fdc=1;break;}}
+                        if(krParsing && dict==wdTopDict){
+                          // Record ordinary parser creation policy in lexical order.
+                          // The scratch namespace may contain placeholders even for
+                          // reads; the loader must never create those read-only names.
+                          if(!krNoteName(u,fll&&fdc))R (L)ME;
+                          z=denameD(dict,u,1);captureGlobal(names,u,z);
+                          break;
+                        }
                         z=inKtree(dict,u,0);
 			KDBG(O("\n%s:%d fdc=%lld z=%p",__FILE__,__LINE__,fdc,z);)
                         if((!fdc)&&!z){L err=(L)VLE;
                            #ifndef DEBUG
-                           if(!inThreadTask()){oerr(); O("%s\n%c\n",u,'^');}
+                           if(!inThreadTask() && !krParsing){oerr(); O("%s\n%c\n",u,'^');}
                            #endif
                            R err;}
                         KDBG(O("\n%s:%d fdc=%lld ",__FILE__,__LINE__,fdc);) z=denameD(dict,u,fll&&fdc);

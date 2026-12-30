@@ -6,12 +6,12 @@
 #include "kc.h"
 #include "kbuild.h"
 #include "ks.h"
+#include "kr.h"
 
 I fLoad=0;
 
 S sp(S k);
 K*denameD(K*d,S t,I create);
-Z K filexist(S s);
 Z K backslash_b(S s,I n);
 Z K backslash_d(S s,I n,K*dict);
 Z K backslash_e(S s,I n);
@@ -80,50 +80,51 @@ void boilerplate()
 //Q. What if K is sending a large message to a client or server. Does it block?
 //A. ?
 
-Z K filexist(S s){
-  FILE*f;C b[PATH_MAX+1];S p;I n=0;
-  strcpy(b,s);
-recheck:
-  f=fopen(b,"r"); if(f){p=b;GC;}
-  strcat(b,".k");
-  f=fopen(b,"r"); if(f){p=b;GC;}
-  if(!n){
-    n=SN(khome);if(n+SN(s)+2>PATH_MAX)R 0;
-    strcpy(b,khome);strcpy(b+n,s); goto recheck; }
+/* Explicit extensions select exactly that format. Extensionless loads
+ * prefer a compiled sibling, then source, then the legacy bare filename. */
+Z I scriptPath(S name,I compile,C path[PATH_MAX+1]){
+  if(!*name || (compile && krSuffix(name,".kr")))R 0;
+  I explicit=krSuffix(name,".k") || krSuffix(name,".kr");
+  S suffixes[3]={".kr",".k",""};
+  if(explicit)suffixes[0]="";
+  I absolute=name[0]=='/' || name[0]=='\\' || (name[0] && name[1]==':');
+  DO(absolute?1:2,S prefix=i?khome:"";
+    for(I j=explicit?0:compile?1:0;j<(explicit?1:3);j++){
+      int n=snprintf(path,PATH_MAX+1,"%s%s%s",prefix,name,suffixes[j]);
+      if(n<0 || n>PATH_MAX)continue;
+      FILE *f=fopen(path,"rb");if(f){fclose(f);R 1;}
+    })
   R 0;
-cleanup:
-  fclose(f);
-  K kp=newK(-3,SN(p));M(kp);
-  strcpy(kC(kp),p);
-  R kp; }
-
-Z FILE *loadf(S s)
-{
-  FILE *f=0;
-  K p=filexist(s);
-  if(p)f=fopen(kC(p),"r");
-  if(!p||!f)show(kerr("file"));
-  cd(p);
-  R f;
+}
+Z K compileScript(S name){
+  C source[PATH_MAX+1],destination[PATH_MAX+1];
+  if(!scriptPath(name,1,source))R FE;
+  size_t n=strlen(source);if(krSuffix(source,".k"))n-=2;
+  if(n>PATH_MAX-3)R FE;
+  memcpy(destination,source,n);memcpy(destination+n,".kr",4);
+  R krCompileFile(source,destination);
 }
 
 K load(S s)
 {
-  I ofLoad=fLoad,ofCmplt=fCmplt; //global state
-  S old_;
-  K r;
-  fLoad=1;fCmplt=0; old_=d_;
-  if(!filexist(s)){O("%s: file not found\n",s);r=_n();GC;}
-  if(scrLim>124){O("limit\n");r=kerr("stack");GC;} scrLim++;
-  FILE*f=loadf(s);
-  if(!f){O("%s.k: file not found\n",s);r=FE;GC;}
-  lines(f); if(fclose(f)){r=FE;GC;} scrLim--;
-  if(fCmplt==1) { kerr("open-in-next-line"); oerr(); }
-  kerr("undescribed"); fer=fer1=0;
-  r=_n();
+  C path[PATH_MAX+1];
+  if(!scriptPath(s,0,path)){O("%s: file not found\n",s);R _n();}
+  if(scrLim>124)R kerr("stack");
+  I ofLoad=fLoad,ofCmplt=fCmplt;
+  S old_=d_;K r=0;
+  fLoad=1;fCmplt=0;scrLim++;
+  if(krSuffix(path,".kr")){
+    K records=krReadFile(path);
+    if(!records)goto cleanup;
+    I status=krLines(records);cd(records);if(status<0){r=ME;goto cleanup;}
+  }else{
+    FILE *f=fopen(path,"r");if(!f){r=FE;goto cleanup;}
+    lines(f);if(fclose(f)){r=FE;goto cleanup;}
+  }
+  if(fCmplt==1){kerr("open-in-next-line");oerr();}
+  kerr("undescribed");fer=fer1=0;r=_n();
 cleanup:
-  fLoad=ofLoad;fCmplt=ofCmplt;
-  d_=old_;
+  scrLim--;fLoad=ofLoad;fCmplt=ofCmplt;d_=old_;
   R r;
 }
 
@@ -135,6 +136,9 @@ K backslash(S s, I n, K*dict)
 {
   if(inThreadTask())R kerr("parallel side effect");
   S t; C b;
+  if(n>=3 && s[1]=='k' && s[2]=='r' && (n==3 || isspace((UC)s[3]))){
+    t=s+3;while(isspace((UC)*t))t++;R compileScript(t);
+  }
   if(1==n) //TODO: if error or waiting on matching )]} then \ will resolve
   {
     O("Backslash Commands:\n"
@@ -147,7 +151,8 @@ K backslash(S s, I n, K*dict)
       "\\b [s|t]  show/set break mode (stop|trace|none)\n"
       "\\d [d|^]  change k directory (^=previous)\n"
       "\\e [n]    show/set error flag (0=off,1=on,2=exit)\n"
-      "\\l f      load script f or f.k\n"
+      "\\l f      load script f.kr or f.k\n"
+      "\\kr f     compile f.k to f.kr without executing\n"
       "\\p [n]    show/set print precision (0=full)\n"
       "\\r [s]    show/set random seed (0=random)\n"
       "\\s [n]    show/set each-parallel subtasks (+threads, -processes, 0=serial)\n"

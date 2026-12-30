@@ -4,6 +4,7 @@
 #include "getline.h"
 #include <signal.h>
 #include "k.h"
+#include "kr.h"
 #include "kc.h"
 #include "km.h"
 #include "kx.h"
@@ -120,8 +121,8 @@ I args(int n,S*v) {
     CS(':', if(optopt=='s'){fprintf(stderr,"-s requires a subtask count\n");exit(1);} )
     CS('?',  O("%c\nabort",optopt); exit(0)) }
   multihomeini(IPC_PORT?&IPC_PORT:&HTTP_PORT);
-  S h=getenv("KINIT");if(h) load(h);
-  while(optind < lastn) load(v[optind++]);
+  S h=getenv("KINIT");if(h){K r=load(h);if(!r){oerr();exit(1);}cd(r);}
+  while(optind < lastn){K r=load(v[optind++]);if(!r){oerr();exit(1);}cd(r);}
   R 0; }
 
 K KFIXED;
@@ -284,7 +285,7 @@ I lines(FILE*f) {
   S a=0;I n=0;PDA p=0; fln=1; while(-1!=line(f,&a,&n,&p)){fln=0;} R 0;}
     //You could put lines(stdin) in main() to have not-multiplexed command-line-only input
 
-I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
+Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
   S s=0; I b=0,c=0,m=0; K k; F d;
 
   //kluge:  isatty() fails using mingw-10.0 with msys2
@@ -295,7 +296,8 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
     I o = 1;
   #endif
 
-  c=getline_(&s,&m,f);
+  if(record){K source=kK(record)[0];c=source->n;s=malloc(c+1);if(!s)R -1;memcpy(s,kC(source),c);s[c]=0;}
+  else c=getline_(&s,&m,f);
   // Do not block timer callbacks while waiting for input, but keep the
   // parser, evaluation, result display and release inside one gate.
   // A timer callback can itself launch parallel workers.
@@ -303,6 +305,7 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
     perror("Lock mutex in line()"); abort();}
   fbr=fer=0;fam=1;nfam=0;
   if(c==-1)GC;
+  if(!record){
   if(fln&&(s[0]=='#' && s[1]=='!')) GC;
   if(s[0]=='\\' && s[1]=='\n') {
     if(!fCheck&&fLoad) { c=-1; GC; }   //escape file load
@@ -320,9 +323,10 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
   trim(*a); //remove leading blanks
   S newA=recur(*a); if(newA){ free(*a); *a=newA; }  //check & fix 'Named Recursion' (issue #288)
   *n=strlen(*a); //strlen might have been changed in 'trim' or in 'recur'
+  }else{if(appender(a,n,s,c)){c=-1;goto cleanup;}fCmplt=0;}
   if((*a)[0]=='\\')fbs=1; else fbs=0;
 
-  RTIME(d,k=exTop(*a,*n))
+  RTIME(d,k=record?krExecuteEntry(record,*a):exTop(*a,*n))
 
   #ifdef DEBUG
     if(o&&k)O("Elapsed: %.7f\n",d);
@@ -331,7 +335,7 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
   if(o && fam)show(k);
   cd(k);
  cleanup:
-  if(fCheck && (strlen(s)==0 || s[strlen(s)-1]<0)) exit(0);
+  if(fCheck && !record && (!s || !*s || s[strlen(s)-1]<0)) exit(0);
   S ptr=0;
   if(!strcmp(errmsg,"value"));
   else if(strcmp(errmsg,"undescribed") && fer!=-1) { oerr(); I ctl=0;
@@ -368,6 +372,13 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
   if(pthread_mutex_unlock(&execute_mutex)){
     perror("Unlock mutex in line()"); abort();}
   R c; }
+
+I line(FILE*f,S*a,I*n,PDA*p){R lineImpl(f,a,n,p,0);}
+I krLines(K records){
+  S a=0;I n=0;PDA p=0;
+  DO(records->n,if(lineImpl(0,&a,&n,&p,kK(records)[i])<0)R -1)
+  R 0;
+}
 
 I tmr_ival=0;
 V timer_thread(V arg)

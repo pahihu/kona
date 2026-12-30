@@ -23,6 +23,7 @@
 #include "regex.h"
 #include "vg.h"
 #include "reactive.h"
+#include "kr.h"
 
 extern volatile sig_atomic_t interrupted;
 
@@ -2619,7 +2620,12 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_JUMP){pc=2*arg-2;continue;}
     if(op==IR_RETURN){z=stack[--sp];goto cleanup;}
     if(op==IR_DO_NEXT){
-      if(--*kI(stack[sp-1])>0)pc=2*arg-2;
+      // A file program must not mutate a constant or an arbitrary K object
+      // by branching into a counted loop with a forged counter.
+      K counter=stack[sp-1];
+      if(!counter || counter->t!=1 || counter->n!=1 || rc(counter)!=1 ||
+         !kWritable(counter) || *kI(counter)<=0){TE;goto cleanup;}
+      if(--*kI(counter)>0)pc=2*arg-2;
       else cd(stack[--sp]);
       continue;
     }
@@ -4408,6 +4414,265 @@ Z I irTopEligible(){
   R !reactiveEnabled && KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
      && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
 }
+/* Persistent script tier. The in-memory record is
+ * [normalized source; parser names; create flags; suppress result; program].
+ * On disk constants are tagged portable data or independent brace templates.
+ * Verification converts them to ordinary native IR objects before any line
+ * executes. Source is retained for preflight decline, never for replay. */
+KONA_TLS I krParsing=0;
+Z KONA_TLS K krNames=0,krCreates=0;
+
+Z I krBareName(S s){
+  if(!s || !isalpha((UC)*s))R 0;
+  for(s++;*s;s++)if(!isalnum((UC)*s) && *s!='_')R 0;
+  R 1;
+}
+I krNoteName(S name,I create){
+  if(!krBareName(name) || !krNames || krNames->n>=1024)R 0;
+  I flag=create!=0;
+  R kap(&krNames,&name) && kap(&krCreates,&flag);
+}
+Z I krText(K x){R x && x->t==-3 && x->n<=KR_MAX_ENTRY && !memchr(kC(x),0,x->n);}
+Z I krAtom(K x,I t){R x && x->t==t && x->n==1;}
+Z I krNamesValid(K x,I max){
+  if(!x || x->t!=-4 || x->n>max)R 0;
+  DO(x->n,if(!krBareName(kS(x)[i]))R 0)
+  R 1;
+}
+Z I krUnique(K x){
+  DO(x->n,DO2(i,if(kS(x)[i]==kS(x)[j])R 0))
+  R 1;
+}
+Z I krData(K x,I depth){
+  if(!x || depth>16 || x->t < -4 || x->t>6 || x->t==5)R 0;
+  if(!x->t)DO(x->n,if(!krData(kK(x)[i],depth+1))R 0)
+  R 1;
+}
+Z I krSlotOK(I slot,I top,I slots,I ng){
+  R slot>=0 && (slot<IR_MAX?(!top && slot<slots):(top && slot-IR_MAX<ng));
+}
+/* The ordinary compiler verifier assumes trusted operands. File IR has
+ * an explicit narrower whitelist, plus bounds on every operand even in
+ * unreachable code. In particular no holes or long inline composition payloads are admitted in schema v1. */
+Z I krVerify(IRBuilder *b,I slots){
+  if(b->n<1 || b->n>IR_MAX || b->nc>IR_MAX || b->ng>IR_MAX ||
+     (b->flags&~(IR_CALL_MASK|IR_LIST_ARGS|IR_WORD_CAPTURE|IR_GENERAL|IR_TOP_DATA|IR_LIVE_WRITES)))R 0;
+  if(b->top){if(!(b->flags&IR_TOP_DATA) || !(b->flags&IR_DYNAMIC_CALL))R 0;}
+  else if(b->ng || (b->flags&(IR_TOP_DATA|IR_LIVE_WRITES|IR_SELF_CALL)))R 0;
+  DO(b->ng,if(b->roles[i]<1 || (b->roles[i]&~(1|2|4|8|16)))R 0)
+  DO(b->n,I op=b->code[2*i];I a=b->code[2*i+1];
+    if(op>0){if(a || op>=DT_SIZE || (!irArrayVerb((V)(L)op,1) && !irArrayVerb((V)(L)op,2)))R 0;continue;}
+    if(a<0)R 0;
+    SW(op){
+      CS(IR_CONST,if(a>=b->nc || !krData(b->constants[a],0))R 0)
+      CS(IR_TOP_LITERAL,if(!b->top || a>=b->nc || b->constants[a]->t!=7 || b->constants[a]->n!=3)R 0)
+      CS(IR_GLOBAL,if(!b->top || a>=b->ng)R 0)
+      CSR(IR_LOAD,) CSR(IR_TARGET_LOAD,) CS(IR_STORE,if(!krSlotOK(a,b->top,slots,b->ng) ||
+        ((op==IR_LOAD || op==IR_TARGET_LOAD) && a>=IR_MAX))R 0)
+      CS(IR_MODIFY,if(!krSlotOK(a/DT_SIZE,b->top,slots,b->ng) || !irVerb((V)(L)(a%DT_SIZE),2))R 0)
+      CS(IR_AMEND,if(!krSlotOK(a/DT_SIZE,b->top,slots,b->ng) ||
+        ((V)(L)(a%DT_SIZE)!=offsetColon && !irOrdinary((V)(L)(a%DT_SIZE),1) && !irOrdinary((V)(L)(a%DT_SIZE),2)))R 0)
+      CS(IR_EMPTY_PATH,if(!krSlotOK(a,b->top,slots,b->ng))R 0)
+      CSR(IR_LIST,) CSR(IR_PATH,) CS(IR_APPLY,if(a>=IR_MAX)R 0)
+      CSR(IR_NATIVE,) CS(IR_NATIVE_STAGED,if(a>=DT_SIZE || (!irOrdinary((V)(L)a,1) && !irOrdinary((V)(L)a,2)))R 0)
+      CS(IR_PRIMITIVE,{I verb=a/IR_MAX;I argc=a%IR_MAX;
+        if(verb>=DT_SIZE || !irOrdinary((V)(L)verb,DT[verb].arity) || argc>valence((V)(L)verb))R 0;})
+      CS(IR_VERB,if(a>=DT_SIZE || (!irOrdinary((V)(L)a,1) && !irOrdinary((V)(L)a,2)))R 0)
+      CSR(IR_ADVERB1,) CS(IR_ADVERB2,if(a/DT_SIZE>=DT_SIZE || !irAdverb((V)(L)(a/DT_SIZE),(V)(L)(a%DT_SIZE),op==IR_ADVERB1?1:2))R 0)
+      CS(IR_CALL_ADV1,if(!b->top || a/DT_SIZE>=b->ng ||
+        !adverbClass((V)(L)(a%DT_SIZE)) || !(b->roles[a/DT_SIZE]&4))R 0)
+      CS(IR_EACH_CHAIN,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(a,w);
+        if(start<0 || !irChainValid(w+start,IR_CHAIN_MAX-start))R 0;})
+      CS(IR_SEEDED_CHAIN,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(a,w);
+        if(start<0 || !irSeededChainValid(w+start,IR_CHAIN_MAX-start))R 0;})
+      CS(IR_COMPOSE,{V w[IR_CHAIN_MAX+1];I nouns;if(irComposeCode(a,w,&nouns)<0)R 0;})
+      CS(IR_DERIVED,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(a,w);
+        if(start<0 || start>=IR_CHAIN_MAX-1 || (UI)w[start]<DT_VERB_OFFSET ||
+           (UI)w[start]>=DT_SPECIAL_VERB_OFFSET)R 0;
+        for(I j=start+1;j<IR_CHAIN_MAX;j++)if(!adverbClass(w[j]))R 0;})
+      CSR(IR_DERIVE,) CSR(IR_PREFIX,) CS(IR_FINISH_INFIX,{V w[IR_CHAIN_MAX+1];I start=irChainDecode(a,w);
+        if(start<1 || (op!=IR_PREFIX && start==IR_CHAIN_MAX))R 0;
+        for(I j=start;j<IR_CHAIN_MAX;j++)if(!adverbClass(w[j]))R 0;})
+      CSR(IR_JZ,) CSR(IR_DO_ENTER,) CSR(IR_DO_NEXT,) CS(IR_JUMP,if(a>b->n)R 0)
+      CSR(IR_NEXT,) CS(IR_TOP_WORD,if(a>1)R 0)
+      CS(IR_RETURN,if(b->top || a)R 0)
+      CSR(IR_NIL,) CSR(IR_POP,) CSR(IR_BEGIN_STORE,) CSR(IR_ERROR_ENTER,) CSR(IR_ERROR_EXIT,) CS(IR_PREP_INFIX,if(a)R 0)
+      CD:R 0;
+    })
+  R irVerify(b);
+}
+Z K krDictNames(K d){
+  K z=newK(-4,d->n);U(z)
+  DO(d->n,kS(z)[i]=*kS(kK(DI(d,i))[0]))
+  R z;
+}
+Z K krPackBuilder(IRBuilder *b,I slots);
+Z K krPackFunction(K f){
+  K p=kV(f)[PARAMS],l=kV(f)[LOCALS];
+  if(p->n+l->n>IR_MAX || !irIndependentLiteral(f))R 0;
+  K tree=irFreshTree(f);U(tree)
+  K fw=wd_(kC(kVC(f)),kVC(f)->n,&tree,f);
+  IRBuilder b;K program=0;
+  if(fw && irBuild(f,fw,tree,0,0,&b) && !b.ng)program=krPackBuilder(&b,tree->n);
+  cd(fw);cd(tree);if(!program)R 0;
+  K result=newK(0,5),tag=Ki(1),params=krDictNames(kV(f)[PARAMS]),locals=krDictNames(kV(f)[LOCALS]);
+  if(!result || !tag || !params || !locals){cd(result);cd(tag);cd(params);cd(locals);cd(program);R 0;}
+  kK(result)[0]=tag;kK(result)[1]=ci(kVC(f));kK(result)[2]=params;kK(result)[3]=locals;kK(result)[4]=program;
+  if(!krNamesValid(params,IR_MAX) || !krNamesValid(locals,IR_MAX) ||
+     !krUnique(params) || !krUnique(locals)){cd(result);R 0;}
+  DO(params->n,DO2(locals->n,if(kS(params)[i]==kS(locals)[j]){cd(result);R 0;}))
+  R result;
+}
+Z K krPackBuilder(IRBuilder *b,I slots){
+  if(!krVerify(b,slots))R 0;
+  K ir=newK(0,4);U(ir)
+  K ops=kK(ir)[0]=newK(-1,2*b->n),constants=kK(ir)[1]=newK(0,b->nc);
+  K globals=kK(ir)[2]=newK(-4,b->ng),roles=kK(ir)[3]=newK(-1,b->ng+1);
+  if(!ops || !constants || !globals || !roles){cd(ir);R 0;}
+  memcpy(kI(ops),b->code,2*b->n*sizeof(I));
+  memcpy(kS(globals),b->globals,b->ng*sizeof(S));
+  memcpy(kI(roles),b->roles,b->ng*sizeof(I));kI(roles)[b->ng]=b->flags;
+  DO(b->nc,K x=b->constants[i];K v=0;
+    if(x->t==7){if(b->top)v=krPackFunction(x);}
+    else if(krData(x,0)){
+      v=newK(0,2);
+      if(v){kK(v)[0]=Ki(0);kK(v)[1]=ci(x);if(!kK(v)[0]){cd(v);v=0;}}
+    }
+    if(!v){cd(ir);R 0;}kK(constants)[i]=v;)
+  R ir;
+}
+/* Do not speculate about system values, qualified names, command strings
+ * or explicit global assignment inside a brace. The original source
+ * record is authoritative for forms outside this initial tier. */
+Z I krSafeSource(S s){
+  if(!*s || *s=='\\' || strstr(s,":\\t") || strlen(s)>65536)R 0;
+  for(S p=s;*p;p++){
+    if((*p=='_' && (isalnum((UC)p[1]) || p[1]=='_')) ||
+       (*p==':' && p[1]==':'))R 0;
+    if(*p=='.' && !(isdigit((UC)p[1]) || (p>s && isdigit((UC)p[-1]))))R 0;
+  }
+  R 1;
+}
+K krCompileEntry(S source){
+  K record=newK(0,5);U(record)
+  K text=kK(record)[0]=newK(-3,strlen(source));M(text,record)
+  memcpy(kC(text),source,text->n);
+  DO(4,kK(record)[i+1]=_n())
+  if(KONA_APL_DYAD || !krSafeSource(source))R record;
+  K scratch=Kd(),names=newK(-4,0),creates=newK(-1,0);
+  if(!scratch || !names || !creates){cd(scratch);cd(names);cd(creates);cd(record);R 0;}
+  extern KONA_TLS I fdc;
+  K savedTree=KTREE;S savedDir=d_,savedA=lineA,savedB=lineB;
+  I old[]={fll,fbr,fbs,fdc,fer,fer1,KONA_IR,KONA_DEBUG,reactiveEnabled};
+  C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
+  KTREE=scratch;d_=sp(".k");fll=fbr=fbs=fdc=fer=fer1=KONA_DEBUG=0;KONA_IR=1;reactiveEnabled=0;
+  krParsing=1;krNames=names;krCreates=creates;
+  K a=wdTop(source,text->n),program=0;
+  I silent=0;
+  if(a && fer!=2 && a->t==7 && !a->n && !kV(a)[CONJ]){
+    IRBuilder b;
+    if(irBuild(a,a,0,source,1,&b)){
+      K c=kVC(a);silent=c->n>2 && kV(c)[1]==offsetColon && kV(c)[2]!=offset3m;
+      program=krPackBuilder(&b,0);
+    }
+  }
+  cd(a);names=krNames;creates=krCreates;
+  krParsing=0;krNames=krCreates=0;
+  cd(KTREE);KTREE=savedTree;d_=savedDir;lineA=savedA;lineB=savedB;
+  fll=old[0];fbr=old[1];fbs=old[2];fdc=old[3];fer=old[4];fer1=old[5];KONA_IR=old[6];KONA_DEBUG=old[7];reactiveEnabled=old[8];
+  memcpy(errmsg,savedError,sizeof(savedError));
+  if(program){
+    K globals=kK(program)[2];I valid=1;
+    DO(globals->n,I found=0;DO2(names->n,if(kS(globals)[i]==kS(names)[j]){found=1;break;})
+      if(!found){valid=0;break;})
+    if(!valid){cd(program);program=0;}
+  }
+  if(program){
+    K flag=Ki(silent);if(!flag){cd(program);cd(names);cd(creates);cd(record);R 0;}
+    KSET(kK(record)[1],names);KSET(kK(record)[2],creates);KSET(kK(record)[3],flag);KSET(kK(record)[4],program);
+  }else{cd(names);cd(creates);}
+  R record;
+}
+Z K krUnpackProgram(K packed,I top,I slots,I arity);
+Z K krUnpackFunction(K packed){
+  if(packed->t || packed->n!=5 || !krText(kK(packed)[1]))R 0;
+  K params=kK(packed)[2],locals=kK(packed)[3];
+  if(!krNamesValid(params,IR_MAX) || !krNamesValid(locals,IR_MAX) ||
+     !krUnique(params) || !krUnique(locals) || params->n+locals->n>IR_MAX)R 0;
+  DO(params->n,DO2(locals->n,if(kS(params)[i]==kS(locals)[j])R 0))
+  K ir=krUnpackProgram(kK(packed)[4],0,params->n+locals->n,params->n);U(ir)
+  K f=Kv();M(f,ir)
+  f->n=3;kV(f)[CODE]=ci(kK(packed)[1]);
+  DO(2,K names=i?locals:params;K *dict=(K*)kV(f)+(i?LOCALS:PARAMS);
+    DO2(names->n,K e=newEntry(kS(names)[j]);if(!e || !kap(dict,&e)){cd(e);cd(f);cd(ir);R 0;}cd(e)))
+  if(!irIndependentLiteral(f)){cd(f);cd(ir);R 0;}
+  K memo=newK(0,1);M(memo,f,ir)
+  kK(memo)[0]=ir;kV(f)[CACHE_IR]=memo;
+  R f;
+}
+Z K krUnpackProgram(K packed,I top,I slots,I arity){
+  if(!packed || packed->t || packed->n!=4)R 0;
+  K ops=kK(packed)[0],constants=kK(packed)[1],names=kK(packed)[2],roles=kK(packed)[3];
+  if(ops->t!=-1 || !ops->n || ops->n%2 || ops->n>2*IR_MAX ||
+     constants->t || constants->n>IR_MAX || !krNamesValid(names,IR_MAX) || !krUnique(names) ||
+     roles->t!=-1 || roles->n!=names->n+1)R 0;
+  K native=newK(0,4);U(native)
+  kK(native)[0]=ci(ops);kK(native)[2]=ci(names);kK(native)[3]=ci(roles);
+  K pool=kK(native)[1]=newK(0,constants->n);M(pool,native)
+  DO(constants->n,K c=kK(constants)[i];K x=0;
+    if(c->t || c->n<2 || !krAtom(kK(c)[0],1)){cd(native);R 0;}
+    I tag=*kI(kK(c)[0]);
+    if(tag==0 && c->n==2 && krData(kK(c)[1],0))x=ci(kK(c)[1]);
+    else if(tag==1 && top)x=krUnpackFunction(c);
+    if(!x){cd(native);R 0;}kK(pool)[i]=x)
+  IRBuilder b={0};b.top=top;b.arity=arity;b.n=ops->n/2;b.nc=pool->n;b.ng=names->n;b.flags=kI(roles)[b.ng];
+  memcpy(b.code,kI(ops),ops->n*sizeof(I));memcpy(b.constants,kK(pool),pool->n*sizeof(K));
+  memcpy(b.roles,kI(roles),b.ng*sizeof(I));
+  if(!krVerify(&b,slots)){cd(native);R 0;}
+  R native;
+}
+I krValidateEntry(K record){
+  if(!record || record->t || record->n!=5 || !krText(kK(record)[0]))R 0;
+  K names=kK(record)[1],creates=kK(record)[2],silent=kK(record)[3],program=kK(record)[4];
+  if(program->t==6)R names->t==6 && creates->t==6 && silent->t==6;
+  if(!krNamesValid(names,1024) || creates->t!=-1 || creates->n!=names->n ||
+     !krAtom(silent,1) || *kI(silent)<0 || *kI(silent)>1)R 0;
+  DO(creates->n,if(kI(creates)[i]<0 || kI(creates)[i]>1)R 0)
+  K native=krUnpackProgram(program,1,0,0);if(!native)R 0;
+  K globals=kK(native)[2];
+  DO(globals->n,I found=0;DO2(names->n,if(kS(globals)[i]==kS(names)[j]){found=1;break;})
+    if(!found){cd(native);R 0;})
+  KSET(kK(record)[4],native);
+  R 1;
+}
+K krExecuteEntry(K record,S source){
+  K ir=kK(record)[4];
+  if(ir->t==6 || !irTopEligible())R exTop(source,strlen(source));
+  K names=kK(record)[1],creates=kK(record)[2];I pending[1024]={0};
+  // Dry-run the parser's name creation rules before touching the namespace.
+  DO(names->n,S name=kS(names)[i];if(irGlobalSlot(d_,name))continue;
+    I found=0;DO2(i,if(pending[j] && kS(names)[j]==name){found=1;break;})
+    if(found)continue;
+    if(!kI(creates)[i])R exTop(source,strlen(source));
+    pending[i]=1)
+  DO(names->n,if(pending[i] && !denameS(d_,kS(names)[i],1))R 0)
+  K f=Kv();U(f)
+  IRProgram p=irView(ir);K *globals[IR_MAX];
+  if(!irBindingsReady(&p,f,globals)){cd(f);R exTop(source,strlen(source));}
+  K pool=kK(ir)[1];DO(pool->n,K x=kK(pool)[i];if(x->t==7)kV(x)[CONTeXT]=d_;)
+  lineA=source;
+  I ofam=fam;nfam++;frg++;
+  if(*kI(kK(record)[3]))fam=0;
+  K stack[IR_MAX];
+#ifdef DEBUG
+  irTopHits++;
+#endif
+  K z=irExecute(&p,0,f,0,globals,stack);
+  frg--;if(!frg){encp=0;KSET(encf,0);KSET(grnt,0)}
+  cd(f);
+  R exFinish(z,ofam);
+}
+
 K exTop(S source,I n){
   if(!nfam && !frg && !irActive && reactiveEnabled && !reactiveHasActive())reactiveEnabled=0;
   if(!irTopEligible() || !source || *source=='\\')R ex(wd(source,n));
