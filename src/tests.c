@@ -1960,6 +1960,23 @@ Z void testsPersistentWorkers(void){
   C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
 }
 
+// A hit still refreshes every live value/word address. A layout change
+// rebuilds the plan, and a fresh namespace can reuse the same shape safely.
+Z void testsBindingTemplates(void){
+  I saved=parallelTasks;
+  parallelSet("0");parallelSet("3");
+  I builds=parallelTemplateBuilds,hits=parallelTemplateHits;
+  TC_("1", "g:0;f:{.k.g+:x;.k.g};do[8;r:f':1 2 3 4 5 6];(r;g)~(1 3 3 7 5 11;0)")
+  symbolCheck("namespace template layout reused",parallelTemplateBuilds>builds && parallelTemplateHits>hits);
+  builds=parallelTemplateBuilds;
+  TC_("1", "g:{x+1};f:{g[x],x};a:f':1 2;g:+[10;];b:f':1 2;(a;b)~((2 1;3 2);(11 1;12 2))")
+  symbolCheck("namespace template invalidates changed callable layout",parallelTemplateBuilds>=builds+2);
+  TC_("1", "g:10;f:{x,g};a:f':1 2;g:20;b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))")
+  TC_("1", ".k.a:1;.k.a..note:10;f:{x,.k.a..note};a:f':1 2;.k.a..note:20;b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))")
+  TC_("1", "g:`a`b!1 2;f:{x;g};r:f':1 2 3;do[10;t:f':1 2];r[0;`a]:99;(r;g)~((`a`b!99 2;`a`b!1 2;`a`b!1 2);`a`b!1 2)")
+  C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
+}
+
 I test()
 { testtime=clock();
 
@@ -1972,6 +1989,7 @@ I test()
   testsParallel();
   testsParallelBindings();
   testsPersistentWorkers();
+  testsBindingTemplates();
   symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);

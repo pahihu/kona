@@ -119,6 +119,26 @@ for no_ir in [False, True]:
     assert run(3, source, no_ir) == run(3, source, no_ir)
 print("Persistent worker repeated, mixed-size and RNG batches: PASS")
 
+# Same-shape payload changes, changed callable layouts, qualified namespace
+# replacement, attributes, and previously returned private dictionaries.
+template_cases = [
+    "g:10;f:{x,g};a:f':1 2;g:20;b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))",
+    "g:1 2;f:{x,g};a:f':1 2;g:3 4 5;b:f':1 2;(a;b)~((1 1 2;2 1 2);(1 3 4 5;2 3 4 5))",
+    "g:{x+1};f:{g[x],x};a:f':1 2;g:{x+10};b:f':1 2;(a;b)~((2 1;3 2);(11 1;12 2))",
+    "g:+[1;];f:{g[x],x};a:f':1 2;g:+[10;];b:f':1 2;(a;b)~((2 1;3 2);(11 1;12 2))",
+    "g:{x+1};f:{g[x],x};a:f':1 2;g:+[10;];b:f':1 2;(a;b)~((2 1;3 2);(11 1;12 2))",
+    ".k.d.v:10;f:{x,.k.d.v};a:f':1 2;replace:{.k.d::`v`w!20 30;x};replace[0];b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))",
+    ".k.a:1;.k.a..note:10;f:{x,.k.a..note};a:f':1 2;.k.a..note:20;b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))",
+    "maker:{[a]{x+a}};c:maker[7];f:{c[x],x};a:f':1 2;c:maker[20];b:f':1 2;(a;b)~((8 1;9 2);(21 1;22 2))",
+    "g:`a`b!1 2;f:{x;g};r:f':1 2 3;do[10;t:f':1 2];r[0;`a]:99;(r;g)~((`a`b!99 2;`a`b!1 2;`a`b!1 2);`a`b!1 2)",
+]
+for no_ir in [False, True]:
+    for workers in [1, 3, 8]:
+        for source in template_cases:
+            actual = run(workers, source, no_ir)
+            assert actual == "1", (workers, no_ir, source, actual)
+print("Versioned namespace template refresh and isolation: %d PASS" % (6 * len(template_cases)))
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args
