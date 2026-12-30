@@ -101,6 +101,24 @@ for no_ir in [False, True]:
         assert actual == "1", (no_ir, source, actual)
 print("Shared binding copy-on-write expressions: %d PASS" % (2 * len(cow_cases)))
 
+# Repeated general batches must start with a fresh parser, RNG, regex and
+# private namespace even when reusing the same physical worker.
+persistent_cases = [
+    ("g:0;f:{.k.g+:x;.k.g};do[40;r:f':1 2 3 4 5 6];(r;g)", "(1 3 3 7 5 11\n 0)"),
+    ("g:{x*x};f:{g[x],x};do[50;r:f':!8];r~((0 0;1 1;4 2;9 3;16 4;25 5;36 6;49 7))", "1"),
+    ("f:{x _rematch \"a.*\"};do[40;r:f':(\"abc\";\"bbb\";\"acd\")];r", "1 0 1"),
+]
+# Test alternating numeric/general jobs and variable input lengths.
+for no_ir in [False, True]:
+    for source, expected in persistent_cases:
+        actual = run(3, source, no_ir)
+        assert actual == expected, (source, no_ir, expected, actual)
+    source = "g:{x*x};f:{g[x],x};do[100;r:-:':!2;r:f':!8;r:-:':!4];r"
+    assert run(3, source, no_ir) == "0 -1 -2 -3"
+    source = "f:{(?x;3 _draw 100)};do[50;r:f':(1 1 2;3 4 3;5 5 6)];r"
+    assert run(3, source, no_ir) == run(3, source, no_ir)
+print("Persistent worker repeated, mixed-size and RNG batches: PASS")
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args
@@ -126,7 +144,7 @@ else:
     os.close(slave)
     try:
         # Worker error must not terminate the console or replay the call.
-        os.write(master, b"\\e 0\n\\s\n{x+1 2}':(1 2;1 2 3;1 2)\n{_exit x}':1 2\n{`0:$x}':1 2\n{[x]{x}}':1 2\n\\s -2\n\\s\n{x*x}':1 2 3\n{x+`bad}':!4\n{[x]{x}}':1 2\n{_exit x}':1 2\n\\s 0\n\\s\n1+1\n\\\\\n")
+        os.write(master, b"\\e 0\n\\s\n{x+1 2}':(1 2;1 2 3;1 2)\n{_exit x}':1 2\n{`0:$x}':1 2\n{[x]{x}}':1 2\n{x*x}':1 2 3\n{x _rematch \"a.*\"}':(\"abc\";\"acd\")\n{x _rematch \"\"}':(\"abc\";\"acd\")\n{x*x}':1 2 3\n\\s 1\n{x*x}':1 2 3\n\\s 4\n{x*x}':1 2 3\n\\s -2\n\\s\n{x*x}':1 2 3\n{x+`bad}':!4\n{[x]{x}}':1 2\n{_exit x}':1 2\n\\s 0\n\\s\n1+1\n\\\\\n")
         data = bytearray()
         until = time.monotonic() + 15
         while time.monotonic() < until:
@@ -144,7 +162,7 @@ else:
                 break
         assert child.wait(timeout=2) == 0
         lines = [line.strip() for line in data.decode().splitlines() if line.strip()]
-        assert lines == ["3", "length error", "parallel side effect error", "parallel side effect error", "parallel result error", "-2", "1 4 9", "type error", "nonce error", "subtask error", "0", "2"], lines
+        assert lines == ["3", "length error", "parallel side effect error", "parallel side effect error", "parallel result error", "1 4 9", "1 1", "No previous regular expression error", "1 4 9", "1 4 9", "1 4 9", "-2", "1 4 9", "type error", "nonce error", "subtask error", "0", "2"], lines
     finally:
         if child.poll() is None:
             child.kill()

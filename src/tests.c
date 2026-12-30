@@ -1925,6 +1925,41 @@ Z void testsParallel(void)
   parallelTasks=saved;
 }
 
+// Prove physical thread reuse independently of the logical job count.
+// Each TC_ creates and destroys its own namespace while workers stay idle.
+Z void testsPersistentWorkers(void){
+  I saved=parallelTasks;
+  parallelSet("0");parallelSet("4");
+  I starts=parallelWorkerStarts,jobs=parallelJobs;
+  TC_("0 1 4 9", "{x*x}':!4")
+  symbolCheck("persistent pool lazily starts four threads",parallelWorkerStarts-starts==4 && parallelJobs-jobs==4);
+  starts=parallelWorkerStarts;jobs=parallelJobs;
+  TC_("0 -1", "-:':!2")
+  TC_("(1 3 3 7 5 11 7 15;0)", "g:0;f:{.k.g+:x;.k.g};do[5;r:f':1 2 3 4 5 6 7 8];(r;g)")
+  TC_("1 2 6 24", "f:{:[x<2;1;x*_f[x-1]]};f':1 2 3 4")
+  symbolCheck("persistent pool reuses workers across kernels and snapshots",parallelWorkerStarts==starts && parallelJobs-jobs==26);
+  parallelSet("2");
+  TC_("0 1 4 9", "{x*x}':!4")
+  symbolCheck("pool shrink preserves remaining threads",parallelWorkerStarts==starts);
+  parallelSet("5");
+  TC_("0 1 4", "{x*x}':!3")
+  symbolCheck("pool grows only for active chunks",parallelWorkerStarts==starts+1);
+  TC_("0 1 4 9 16", "{x*x}':!5")
+  symbolCheck("pool grows lazily to configured limit",parallelWorkerStarts==starts+3);
+#ifndef WIN32
+  parallelSet("-2");
+  TC_("0 1 4 9", "{x*x}':!4")
+  parallelSet("2");
+  TC_("0 1 4 9", "{x*x}':!4")
+  symbolCheck("switching to processes retires all threads",parallelWorkerStarts==starts+5);
+#endif
+  starts=parallelWorkerStarts;
+  parallelSet("0");parallelSet("2");
+  TC_("0 1 4 9", "{x*x}':!4")
+  symbolCheck("zero subtasks retires all threads",parallelWorkerStarts==starts+2);
+  C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
+}
+
 I test()
 { testtime=clock();
 
@@ -1936,6 +1971,7 @@ I test()
   testsSymbols();
   testsParallel();
   testsParallelBindings();
+  testsPersistentWorkers();
   symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
