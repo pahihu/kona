@@ -910,14 +910,24 @@ when their semantics and context are identical to the general application.
   subtask counts are configured by `-s N` and `\s N`; zero is serial,
   and negative process counts are unavailable on Windows.
 - Keep verified numeric IR/native kernels as the cheap parallel tier.
-  General thread jobs install a TLS interpreter context with a private
-  namespace, input range, lexical contexts, mutable callable state and
-  remapped borrowed word slots. Never expose mutable parent slots or
-  activation caches to workers. Only immutable brace source and verified
-  plain-data IR graphs may be shared; mark their reference counts shared
-  before publishing jobs. Shared counts use atomic updates (or a pool
-  lock fallback); private counts use ordinary arithmetic. Do not read an
-  object after releasing a nonfinal reference.
+  General thread jobs install a TLS interpreter context with private
+  namespace binding/attribute slots, input slots, lexical contexts, mutable
+  callable state and remapped borrowed word slots. Never expose mutable
+  parent slots or activation caches to workers. Classify and publish
+  ordinary atoms/vectors and function/dictionary-free list graphs once per
+  batch, along with immutable brace text and verified plain-data IR.
+  Mapped vectors are sampled once into a shared heap payload. Keep
+  dictionaries/entries, projection containers and mutable compiler
+  publication memo slots private, even if they contain only ordinary data.
+- Mark all shared graph nodes before publishing jobs. Shared counts use
+  atomic updates (or a pool lock fallback); private counts use ordinary
+  arithmetic. A published child can have rc==1 if the shared container
+  owns its sole reference: never infer writability from rc alone; use
+  kWritable/kReadOnly in mutating/reuse paths. Copy published lists along
+  the changed amendment path, not their untouched descendants. Append
+  detaches the published object and retains old storage until its source
+  bytes are consumed; never memcpy a concurrently changing refcount word.
+  Do not read an object after releasing a nonfinal reference.
 - Worker-local allocator lanes refill from and return to the central pool
   in batches; release-build private allocation takes no central lock.
   DEBUG retains its global tracking gate. Protect interning and complete

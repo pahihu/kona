@@ -24,12 +24,25 @@ command `\s f` has been replaced.
 projections still use the lightweight private-frame path, even with
 `KONA_NO_IR=1`. General functions execute in independent interpreter
 contexts, including named calls, recursion, projections, captured functions,
-nested adverbs, and symbol and mixed data. Each chunk has a private copy
-of the namespace, mutable function state, lexical contexts and input range.
-The snapshot preserves the relationships between borrowed word slots.
-Immutable brace text and eligible plain-data compiled programs may instead
-be shared; their reference counts are synchronized. Private objects use
-ordinary reference-count arithmetic. Returned ordinary data crosses the
+nested adverbs, and symbol and mixed data. Each chunk has private namespace
+binding slots, mutable function state, lexical contexts and input slots;
+the binding view preserves the relationships between borrowed word slots.
+The parent publishes ordinary atoms, vectors and function/dictionary-free
+list graphs once per batch. These payloads, immutable brace source and
+eligible compiled programs are shared read-only with synchronized reference
+counts; private objects use ordinary reference-count arithmetic. Mapped
+vectors are sampled into one shared heap copy per batch, not published as
+file-backed objects. Dictionaries and entries are still private because
+the evaluator borrows their value/attribute addresses. Mutable function
+caches and projection/activation containers also remain private.
+
+Assignments replace private binding slots; indexed amendment detaches a
+published payload on first write. For a published list, only the affected
+path is copied, retaining unchanged descendants. Appending, reverse and
+scan optimizations must not overwrite any published object during the
+batch, including a borrowed child with reference count one. Shared data
+can be retained and reused after join; the ordinary serial reference-count
+copy rules then apply. Returned ordinary data crosses the
 join boundary directly; function-valued results are rejected, including
 functions nested within other results. Functions and closures can be
 created and called inside a worker.
@@ -58,9 +71,12 @@ DEBUG builds still serialize allocator tracking. Memory statistics after
 join have exact live/reserved/mapped totals and a conservative high-water
 estimate; no running-batch statistics are exposed.
 
-The general path copies the namespace once per chunk, so large workspaces
-and small/cheap tasks may cost more than serial each. The numeric fast path
-avoids this cost. Snapshot failures and worker errors are propagated, not
+The general path still copies namespace slot metadata, mutable callable
+state and nonshareable structures once per chunk. Large ordinary data
+payloads no longer multiply by the worker count. Full pure-data graph
+classification occurs once per batch, and actual writes can require
+private copies. Small/cheap tasks may still cost more than serial each;
+the numeric fast path avoids general binding setup. Snapshot failures and worker errors are propagated, not
 replayed on the parent. There is no concurrent shared mutable namespace or
 general-purpose concurrent external interpreter API.
 

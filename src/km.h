@@ -90,6 +90,15 @@ static inline I kRefWord(K x){R parallelAlloc?__atomic_load_n(&x->_c,__ATOMIC_RE
 I kRefWord(K x);
 #endif
 #define rc(x) ((x)?(kRefWord(x)&~K_SHARED_REF)>>8:0)
+// A published child can have rc==1 when its sole owning list is shared.
+// Uniqueness alone therefore does not permit mutation during a batch.
+static inline I kReadOnly(K x){R parallelAlloc && x && (kRefWord(x)&K_SHARED_REF)!=0;}
+static inline I kWritable(K x){
+  if(!x)R 0;
+  I c=kRefWord(x);
+  R (c&~(K_SHARED_REF|255))==256 && (!parallelAlloc || !(c&K_SHARED_REF));
+}
+
 void shareK(K x); // Only before workers launch; no mutation after publication.
 typedef struct KMapping KMapping;
 KMapping *newKMapping(V base,I length);

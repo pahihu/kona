@@ -80,6 +80,27 @@ for no_ir in [False, True]:
 print("General thread snapshot expressions: %d PASS" % (2 * 3 * len(general_cases)))
 print("Worker namespace isolation and deterministic chunk RNG: PASS")
 
+# COW semantics: explicit global changes accumulate within each chunk,
+# ordinary reads and in-place primitive optimizations must not alter the
+# parent or another chunk. Also test modifying a returned shared value
+# after joining, when it must behave like ordinary reference-counted data.
+cow_cases = [
+    "g:10 20 30;f:{.k.g[0]+:x;.k.g};r:f':1 2 3 4 5 6;(r;g)~((11 20 30;13 20 30;13 20 30;17 20 30;15 20 30;21 20 30);10 20 30)",
+    "g:(10 20;30 40);f:{.k.g[0;1]+:x;.k.g};r:f':1 2 3 4 5 6;(r;g)~(((10 21;30 40);(10 23;30 40);(10 23;30 40);(10 27;30 40);(10 25;30 40);(10 31;30 40));(10 20;30 40))",
+    "g:(1 2 3;4 5 6);f:{x;|:'g};r:f':1 2 3 4;(r;g)~((4#,(3 2 1;6 5 4));(1 2 3;4 5 6))",
+    "g:(1 2 3;4 5 6);f:{x;+\\'g};r:f':1 2 3 4;(r;g)~((4#,(1 3 6;4 9 15));(1 2 3;4 5 6))",
+    "g:(1 2;3 4);f:{.k.g[0]:x,x+1;.k.g};r:f':1 2 3 4;(r;g)~(((1 2;3 4);(2 3;3 4);(3 4;3 4);(4 5;3 4));(1 2;3 4))",
+    ".k.d.v:10 20 30;f:{.k.d.v[0]+:x;.k.d.v};r:f':1 2 3 4 5 6;(r;.k.d.v)~((11 20 30;13 20 30;13 20 30;17 20 30;15 20 30;21 20 30);10 20 30)",
+    "g:(10 20;30 40);f:{a:g;a[0;1]+:x;a};r:f':1 2 3 4;(r;g)~(((10 21;30 40);(10 22;30 40);(10 23;30 40);(10 24;30 40));(10 20;30 40))",
+    "g:10 20 30;f:{.k.g,:x;.k.g};r:f':1 2 3 4 5 6;(r;g)~((10 20 30 1;10 20 30 1 2;10 20 30 3;10 20 30 3 4;10 20 30 5;10 20 30 5 6);10 20 30)",
+    "g:(10 20;30 40);f:{x;g};r:f':1 2 3;r[0;0;0]:99;(r;g)~(((99 20;30 40);(10 20;30 40);(10 20;30 40));(10 20;30 40))",
+]
+for no_ir in [False, True]:
+    for source in cow_cases:
+        actual = run(3, source, no_ir)
+        assert actual == "1", (no_ir, source, actual)
+print("Shared binding copy-on-write expressions: %d PASS" % (2 * len(cow_cases)))
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args

@@ -592,7 +592,7 @@ K reverse(K a)
   I at=a->t,an=a->n;
   if(0<at)R ci(a);//Atoms
   K z;
-  if (1==rc(a)){
+  if (kWritable(a)){
     I n=an>>1;
     z=ci(a);
     if(!n)R z;

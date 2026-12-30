@@ -338,7 +338,7 @@ K plus_scan(K x, K y)
 
   K z;
 
-  if(!x && 1==rc(y) && (yt==t || sizeof(I)==sizeof(F))) z=ci(y); //reuse vector you know will be discarded
+  if(!x && kWritable(y) && (yt==t || sizeof(I)==sizeof(F))) z=ci(y); //reuse vector you know will be discarded
   else z=newK(t,n);
   U(z)
 

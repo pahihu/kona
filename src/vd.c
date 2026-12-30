@@ -141,7 +141,7 @@ K dot_ref(K *p, K *x, K *z, I s, K c, K y)
   // The recursive multidimensional case must descend into the detached
   // value, not the original shared list/dictionary. d was borrowed
   // from the slot before cloning; refresh it before indexing children.
-  if(rc(d)>1){K copy=kclone(d);U(copy);*p=copy;cd(d);d=copy;}
+  if(!kWritable(d) && dt!=6){K copy=amendCopy(d);U(copy);*p=copy;cd(d);d=copy;}
 
   if(-1==s && 0==fn && -3!=ft)
   {
@@ -302,7 +302,7 @@ K dot_tetradic(K a, K b, K c, K y)//Handles triadic and tetradic case
 
     p = denameS(d_,*kS(a),1);
     U(p) //oom
-    if(1<rc(*p)){K x=*p;*p=kclone(x);cd(x);} // KLONE: should be OK
+    if((*p)->t!=6 && !kWritable(*p)){K x=*p;*p=amendCopy(x);if(!*p){*p=x;R 0;}cd(x);} // KLONE: should be OK
   }
   else q = kclone(a); // KLONE: OK
 

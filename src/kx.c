@@ -2293,7 +2293,7 @@ Z K irTakeArgs(K *stack,I *sp,I argc){
 // The destination is resolved after RHS evaluation, never held in IR.
 Z K amendEvaluated(K *slot,K path,K verb,K rhs){
   if(cirValRef(slot,rhs)){K copy=kclone(rhs);cd(rhs);rhs=copy;if(!rhs)R 0;}
-  if(rhs && (rhs->t==0 || rhs->t==5) && rc(rhs)>1){
+  if(rhs && (rhs->t==0 || rhs->t==5) && rc(rhs)>1 && !(rhs->t==0 && kReadOnly(rhs))){
     K copy=kcopy(rhs);cd(rhs);rhs=copy;if(!rhs)R 0;
   }
   K h=dot_tetradic_2(slot,path,verb,rhs);
@@ -2549,7 +2549,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       }
       // The slot and the assignment expression each own a reference.
       // General lists/dicts follow the legacy assignment copy convention.
-      K value=(a->t==0 || a->t==5) && rc(a)>1?kcopy(a):ci(a);
+      K value=(a->t==0 || a->t==5) && rc(a)>1 && !(a->t==0 && kReadOnly(a))?kcopy(a):ci(a);
       if(!value)goto cleanup;
       KSET(*slot,value);
       if(value!=a){cd(a);stack[sp-1]=ci(value);}
@@ -2576,7 +2576,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       }
       // Preserve dot_ref's copy-on-write amendment rule, including when
       // the RHS itself retained another reference to the old value.
-      if(rc(*slot)>1){K copy=kclone(*slot);if(!copy)goto cleanup;KSET(*slot,copy);}
+      if((*slot)->t!=6 && !kWritable(*slot)){K copy=amendCopy(*slot);if(!copy)goto cleanup;KSET(*slot,copy);}
       a=*slot;b=stack[sp-1];
       fnc=DT[verb].text;
       // The interpreted amendment records the operator in dot_tetradic_2
@@ -2725,16 +2725,18 @@ typedef struct {
 #endif
 } ParallelJob;
 
-// A snapshot remaps both K objects and the borrowed K* slots embedded in
-// parsed words. The map owns a reference to every new object until all
-// fixups are complete. Raw word caches of brace functions are discarded;
-// their source and immutable compiled programs can be shared.
+// A worker binding view remaps borrowed K* slots embedded in parsed words.
+// The per-worker map owns new mutable objects until fixups complete.
+// Ordinary immutable payload graphs are classified/published once per
+// batch, and retained by reference rather than copied per worker.
+// Dictionaries/entries and callable activation state have private slots.
 typedef struct { V key,value;I owned,busy; } SnapshotEntry;
 typedef struct { V *dest;V source; } SnapshotFix;
-typedef struct {
+typedef struct SnapshotMap {
   SnapshotEntry *table;size_t capacity,count;
   SnapshotFix *fix;size_t fixes,limit;
   KWorkerContext *context;
+  struct SnapshotMap *published; // common eligibility memo; parent-only
   I failed;
 } SnapshotMap;
 Z size_t snapshotHash(V key,size_t mask){
@@ -2773,20 +2775,51 @@ Z I snapshotFixWord(SnapshotMap *m,V *dest,V source){
   }
   m->fix[m->fixes++]=(SnapshotFix){dest,source};R 1;
 }
-Z I snapshotPlain(K x,I depth){
+// The common memo is also a cycle guard. A dictionary's entries contain
+// addressable value/attribute slots and are never published as bindings.
+// Function-free lists and nonmapped atoms/vectors are read-only graphs;
+// a parent reference pins them throughout the batch. A shared child's
+// refcount can be one, so all in-place mutators must respect kReadOnly.
+Z I snapshotPublishable(SnapshotMap *m,K x,I depth){
   if(!x || depth>128 || isMappedK(x) || xt<-4 || xt>6 || xt==5)R 0;
-  if(xt==0)DO(xn,if(!snapshotPlain(kK(x)[i],depth+1))R 0)
-  R 1;
+  if(xt==6)R 1;
+  SnapshotMap *pub=m->published;
+  SnapshotEntry *e=snapshotFind(pub,x);
+  if(e && e->key)R !e->busy && e->value!=0;
+  if(!snapshotPut(pub,x,0,0,1)){m->failed=1;R 0;}
+  I plain=1;
+  if(xt==0)DO(xn,if(!snapshotPublishable(m,kK(x)[i],depth+1)){plain=0;break;})
+  e=snapshotFind(pub,x);
+  e->busy=0;e->value=plain?(V)1:0;
+  if(pub->failed)m->failed=1;
+  if(plain)shareK(x);
+  R plain;
 }
-Z void snapshotPublish(K x){
-  shareK(x);if(xt==0)DO(xn,snapshotPublish(kK(x)[i]))
+// Mapped vectors keep their existing snapshot semantics: sample the
+// mapping into heap storage, but do it only once for the whole batch.
+// Do not publish the file-backed header or depend on external file writes.
+Z K snapshotMappedCopy(SnapshotMap *m,K x){
+  SnapshotMap *pub=m->published;
+  SnapshotEntry *e=snapshotFind(pub,x);
+  if(e && e->key)R ci((K)e->value);
+  K z=newK(xt,xn);
+  if(!z){m->failed=1;R 0;}
+  memcpy(z->k,x->k,xn*bp(xt));
+  shareK(z);
+  if(!snapshotPut(pub,x,z,1,0)){cd(z);m->failed=1;R 0;}
+  R ci(z);
 }
-Z K snapshotCopy(SnapshotMap *m,K x,I depth){
+Z K snapshotCopyRole(SnapshotMap *m,K x,I depth,I privateSlots){
   if(!x || m->failed)R 0;
   if(depth>128){m->failed=1;R 0;}
   if(xt==6)R _n();
   SnapshotEntry *e=snapshotFind(m,x);
   if(e && e->key){if(e->busy){m->failed=1;R 0;}R ci((K)e->value);}
+  // Do not install a parent object or any of its slot addresses in the
+  // worker fixup map. Dictionary entries always get real private slots.
+  if(!privateSlots && xt>=-4 && xt<0 && isMappedK(x))R snapshotMappedCopy(m,x);
+  if(!privateSlots && snapshotPublishable(m,x,depth))R ci(x);
+  if(m->failed)R 0;
   I t=xt,n=xn;
   if(t>7 || t<-5){m->failed=1;R 0;}
   K z=newK(t,t==7?TYPE_SEVEN_SIZE:n);
@@ -2796,7 +2829,7 @@ Z K snapshotCopy(SnapshotMap *m,K x,I depth){
   if(t==0 || t==5){
     // Install slot addresses before traversing nested values.
     DO(n,if(!snapshotPut(m,kK(x)+i,kK(z)+i,0,0))break;)
-    DO(n,if(m->failed)break;kK(z)[i]=snapshotCopy(m,kK(x)[i],depth+1))
+    DO(n,if(m->failed)break;kK(z)[i]=snapshotCopyRole(m,kK(x)[i],depth+1,t==5))
   }else if(t==7){
     kV(z)[CONTeXT]=kV(x)[CONTeXT];kV(z)[DEPTH]=kV(x)[DEPTH];
     for(I i=CODE;i<TYPE_SEVEN_SIZE;i++){
@@ -2813,19 +2846,25 @@ Z K snapshotCopy(SnapshotMap *m,K x,I depth){
         if(n==2)memcpy(kV(c),kV(code),code->n*sizeof(V)); // inert FFI descriptor
         else DO(code->n,if(!snapshotFixWord(m,kV(c)+i,kV(code)[i]))break;)
       }
-    }else kV(z)[CODE]=snapshotCopy(m,code,depth+1);
+    }else kV(z)[CODE]=snapshotCopyRole(m,code,depth+1,0);
     for(I i=LOCALS;i<TYPE_SEVEN_SIZE && !m->failed;i++){
       if(i==CACHE_WD)continue;
-      if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPlain(cache,0)){
+      if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPublishable(m,cache,0)){
         // Direct program is immutable, including its ordinary data
         // constants. One/two-slot publication memos are copied instead.
-        snapshotPublish(cache);kV(z)[i]=ci(cache);
-      }else kV(z)[i]=snapshotCopy(m,kV(x)[i],depth+1);
+        kV(z)[i]=ci(cache);
+      }else {
+        // Even a completely populated memo contains writable publication
+        // slots, and argument containers are writable activation state.
+        // Never classify these containers as ordinary noun lists.
+        kV(z)[i]=snapshotCopyRole(m,kV(x)[i],depth+1,i==CACHE_IR || i==CONJ);
+      }
     }
   }else memcpy(kV(z),kV(x),n*bp(t));
   e=snapshotFind(m,x);e->busy=0;
   R m->failed?0:ci(z);
 }
+Z K snapshotCopy(SnapshotMap *m,K x,I depth){R snapshotCopyRole(m,x,depth,0);}
 Z I snapshotResolve(SnapshotMap *m){
   for(size_t i=0;i<m->fixes && !m->failed;i++){
     SnapshotFix f=m->fix[i];
@@ -2854,9 +2893,9 @@ Z void snapshotFree(ParallelSnapshot *s){
   DO(AE(s->context.builtins),cd(s->context.builtins[i]))
   free(s->words);free(s);
 }
-Z ParallelSnapshot *snapshotCreate(V *p,K input,I begin,I end,uI seed){
+Z ParallelSnapshot *snapshotCreate(V *p,K input,I begin,I end,uI seed,SnapshotMap *published){
   ParallelSnapshot *s=calloc(1,sizeof(*s));if(!s){ME;R 0;}
-  SnapshotMap m={0};m.context=&s->context;
+  SnapshotMap m={0};m.context=&s->context;m.published=published;
   s->seed=seed;s->context.directory=d_;
   s->context.anchors=Kd();
   if(!s->context.anchors || !snapshotPut(&m,&KTREE,&s->context.tree,0,0))goto fail;
@@ -3146,15 +3185,17 @@ Z K eachParallel(V *p,K b){
     begin+=b->n/n+(i<b->n%n);j->end=begin)
   if(parallelTasks>0){
     if(general){
-      uI seed=genrand64_int64();
+      uI seed=genrand64_int64();SnapshotMap published={0};
       for(I i=0;i<n;i++){
         ParallelJob *j=jobs+i;
-        j->snapshot=snapshotCreate(p,b,j->start,j->end,seed+0x9e3779b97f4a7c15ULL*i);
+        j->snapshot=snapshotCreate(p,b,j->start,j->end,seed+0x9e3779b97f4a7c15ULL*i,&published);
         if(!j->snapshot){
           DO(n,snapshotFree(jobs[i].snapshot))
+          snapshotMapFree(&published);
           cd(z);cd(plan.program);free(jobs);R 0;
         }
       }
+      snapshotMapFree(&published);
     }
     parallelPoolBegin();
     for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,general?parallelGeneralThread:parallelThread,jobs+started)){

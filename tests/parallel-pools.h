@@ -87,6 +87,51 @@ Z I sharedRefTest(void){
   K after=mstat();I ok=kI(after)[0]==used;cd(after);
   R started==4&&ok;
 }
+// A published list can own its sole reference to a child. Borrowed
+// child arguments must not be modified by unique-refcount fast paths.
+// Appending a shared vector/list must copy and consume precisely one
+// reference, even if the appended data aliases the old allocation.
+extern K plus_scan(K,K);
+typedef struct {K source;I ok;} CowTest;
+Z void *sharedCowWorker(void *arg){
+  CowTest *j=arg;
+  parallelPoolEnter();
+  K x=j->source,v=kK(x)[0];
+  K r=reverse(v),s=plus_scan(0,v);
+  j->ok=r && s && r!=v && s!=v && v->n==3 &&
+    kI(r)[0]==3 && kI(r)[2]==1 && kI(s)[2]==6 &&
+    kI(v)[0]==1 && kI(v)[1]==2 && kI(v)[2]==3;
+  cd(r);cd(s);
+  K c=ci(v);
+  if(!kapn(&c,kI(v)+1,2) || c==v || c->n!=5 ||
+     kI(c)[3]!=2 || kI(c)[4]!=3 || v->n!=3)j->ok=0;
+  cd(c);
+  c=ci(x);
+  if(!kap(&c,kK(x)) || c==x || c->n!=2 ||
+     kK(c)[0]!=v || kK(c)[1]!=v || x->n!=1)j->ok=0;
+  cd(c);
+  cd(x);
+  parallelPoolLeave();
+  R 0;
+}
+Z I sharedCowTest(void){
+  K before=mstat();I used=kI(before)[0];cd(before);
+  K x=newK(0,1),v=newK(-1,3);
+  DO(3,kI(v)[i]=i+1)
+  kK(x)[0]=v;shareK(v);shareK(x);
+  CowTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
+  DO(4,jobs[i].source=ci(x))
+  parallelPoolBegin();
+  for(;started<4;started++)if(pthread_create(threads+started,0,sharedCowWorker,jobs+started))break;
+  DO(started,if(pthread_join(threads[i],0))abort();)
+  parallelPoolEnd();
+  DO(4,if(i<started){if(!jobs[i].ok)ok=0;}else cd(jobs[i].source))
+  if(rc(x)!=1 || rc(v)!=1 || x->n!=1 || v->n!=3 ||
+     kI(v)[0]!=1 || kI(v)[1]!=2 || kI(v)[2]!=3)ok=0;
+  cd(x);
+  K after=mstat();if(kI(after)[0]!=used)ok=0;cd(after);
+  R started==4 && ok;
+}
 Z I testsParallelPools(void)
 {
   PoolTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
@@ -102,5 +147,6 @@ Z I testsParallelPools(void)
   }else cd(jobs[i].input);)
   I accounting=poolAccountingTest();
   I refs=sharedRefTest();
-  R started==4&&ok&&accounting&&refs;
+  I cow=sharedCowTest();
+  R started==4&&ok&&accounting&&refs&&cow;
 }

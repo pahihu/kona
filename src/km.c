@@ -559,16 +559,21 @@ Z I repoolInner(V v,I r)//assert r < KP_MAX
 I repool(V v,I r){parallelMemEnter();I z=repoolInner(v,r);parallelMemLeave();R z;}
 Z I kexpander(K*p,I n) //expand only.
 {
-  // File views have no spare pool capacity. Copy to a private heap object;
-  // the caller releases its old reference after consuming the append data.
-  if(isMappedK(*p)){
+  // File views and published objects cannot be expanded in place. Copy
+  // to a private heap object; the caller retains the old reference until
+  // after consuming append data (which may point into the old object).
+  if(isMappedK(*p) || kReadOnly(*p)){
     K a=*p; I r;
     P(n<a->n||n>(II-3*(I)sizeof(I)-1)/bp(a->t),0)
     I d=sz(a->t,n);
     MEMDBG(d+=sizeof(size_t);)
     P((uI)d>SIZE_MAX,0)
     K x=kalloc(d,&r); U(x)
-    memcpy(x,a,sz(a->t,a->n)); x->_c=256; slsz(x,r);
+    // Never memcpy the atomic refcount word from a published object.
+    x->t=a->t;x->n=a->n;
+    memcpy(x->k,a->k,sz(a->t,a->n)-3*sizeof(I));
+    x->_c=256;slsz(x,r);
+    if(a->t==0 || a->t==5)DO(a->n,ci(kK(x)[i]))
     MEMDBG(MarkK(x);)
     *p=x; R 1;
   }
@@ -629,7 +634,7 @@ Z I kexpander(K*p,I n) //expand only.
 
 Z K kap1_(K *a,V v)//at<=0
 {
-  K k=*a,old=isMappedK(k)?k:0;
+  K k=*a,old=(isMappedK(k)||kReadOnly(k))?k:0;
   I t=k->t,m=k->n,p=m+1;
   MEMDBG(CheckK(k);)
   if(!kexpander(&k,p))R 0;
@@ -661,7 +666,7 @@ Z K kap1_(K *a,V v)//at<=0
 Z K kapn_(K *a,V v,I n)
 {
   if(!a||!n)R 0;
-  K k=*a,old=isMappedK(k)?k:0;
+  K k=*a,old=(isMappedK(k)||kReadOnly(k))?k:0;
   MEMDBG(CheckK(k);)
   I t=k->t,m=k->n,p=m+n;
   if(6==t)

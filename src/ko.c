@@ -112,6 +112,19 @@ K _kclone(K a)//Deep copy -- eliminate where possible
   R z;
 }
 
+// Only shared function-free list payloads reach this fast path; detach
+// their slots, not the untouched descendants. Recursive amend detaches
+// each changed descendant as it follows the index path. All other
+// values retain the established deep-clone amendment semantics.
+K amendCopy(K x){
+  if(xt==0 && kReadOnly(x)){
+    K z=newK(0,xn);U(z)
+    DO(xn,kK(z)[i]=ci(kK(x)[i]))
+    R z;
+  }
+  R kclone(x);
+}
+
 K collapse(K x) //oom
 {
   if(xt==1 && xn==1) R x;

@@ -1840,6 +1840,30 @@ Z void testsSymbols()
 
 #include "../tests/parallel-pools.h"
 
+// Assert actual zero-copy return, not just value equality: the worker
+// receives the parent's original ordinary vector/list. The CLI suite
+// also verifies post-join mutation and nested indexed amendment.
+Z void testsParallelBindings(void){
+  I saved=parallelTasks;parallelTasks=3;
+  kreci=0;KTREE=Kd();
+  K z=X("source:(!4096;2.5 3.5);f:{x;source};f':1 2 3");
+  K *slot=denameS(".k","source",0);K source=slot?*slot:0;
+  I shared=source && z && z->t==0 && z->n==3;
+  if(shared)DO(3,if(kK(z)[i]!=source)shared=0;)
+  symbolCheck("parallel ordinary payload returned without copying",shared);
+  cd(z);
+  z=X("f:{.k.source[0;0]+:x;.k.source};f':1 2 3");
+  I path=source && source->t==0 && source->n==2 && z && z->t==0 && z->n==3;
+  if(path)DO(3,K child=kK(z)[i];
+    if(!child || child->t!=0 || child->n!=2 ||
+       kK(child)[0]==kK(source)[0] || kK(child)[1]!=kK(source)[1] ||
+       kI(kK(child)[0])[0]!=i+1 || kI(kK(source)[0])[0]!=0)path=0;)
+  symbolCheck("indexed amend copies only the changed published path",path);
+  cd(z);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  I clean=1;DO(kreci,if(krec[i])clean=0)
+  symbolCheck("shared binding references released",clean);
+  parallelTasks=saved;
+}
 Z void testsParallel(void)
 {
   I saved=parallelTasks;
@@ -1911,6 +1935,7 @@ I test()
   testsIR();
   testsSymbols();
   testsParallel();
+  testsParallelBindings();
   symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
@@ -1955,6 +1980,18 @@ Z I testsIO()
   ioCheck("integer vector mapped/copy round trip",wr&&a&&b&&isMappedK(a)&&!isMappedK(b)&&matchI(ints,a)&&matchI(ints,b));
   cd(wr); cd(b);
   if(a){
+    // Mapping is sampled once into a shared heap payload. All worker
+    // returns own the same sampled object, not the file mapping itself.
+    I saved=parallelTasks;parallelTasks=3;KTREE=Kd();
+    K *slot=denameS(".k","mappedsource",1);
+    if(slot){cd(*slot);*slot=ci(a);}
+    K returned=X("h:{x;mappedsource};f:{h[x]};f':1 2 3");
+    I shared=slot && returned && returned->t==0 && returned->n==3 && kK(returned)[0]!=a &&
+      !isMappedK(kK(returned)[0]) && matchI(a,kK(returned)[0]);
+    if(shared)DO(3,if(kK(returned)[i]!=kK(returned)[0])shared=0;)
+    ioCheck("mapped binding sampled once per thread batch",shared);
+    cd(returned);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+    parallelTasks=saved;
     K alias=ci(a);
     // Expand a mapped vector while another reference still needs its view.
     // Append source itself is in that view.
