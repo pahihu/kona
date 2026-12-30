@@ -1836,6 +1836,51 @@ Z void testsSymbols()
   symbolCheck("unsigned lexical symbol order and prefixes",ok);
 }
 
+Z void testsParallel(void)
+{
+  I saved=parallelTasks;
+  I count[]={0,1,3,16,
+#ifndef WIN32
+    -1,-3,-16,
+#endif
+  };
+  DO(AE(count),
+    parallelTasks=count[i];
+    I before=parallelJobs;
+    TC_("0 1 4 9 16 25 36", "{x*x}':!7")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),7):0)))
+      O("\nFailed: each-parallel worker count %lld (%lld actual)\n",count[i],parallelJobs-before);
+    TC_("0 -1 -2 -3 -4", "-:':!5")
+    before=parallelJobs;
+    TC_("3 7 11", "{+/x}':(1 2;3 4;5 6)")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),3):0)))
+      O("\nFailed: each-parallel reduction worker count %lld\n",count[i]);
+    before=parallelJobs;
+    TC_("1 2 5 10 17", "f:{a:x*x;a+1};f':!5")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),5):0)))
+      O("\nFailed: each-parallel local worker count %lld\n",count[i]);
+    before=parallelJobs;
+    TC_("5 6 7 8 9", "a:5;f:{x+a};f':!5")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),5):0)))
+      O("\nFailed: each-parallel global read worker count %lld\n",count[i]);
+    before=parallelJobs;
+    TC_("1 2 3 4 5", "f:+[1;];f':!5")
+    if(!tp(parallelJobs-before==(count[i]?MIN(ABS(count[i]),5):0)))
+      O("\nFailed: each-parallel projection worker count %lld\n",count[i]);
+    TC_("1 4 9", "f:{x*x};g:f':;g[1 2 3]")
+    TC_("1 4 9", "f:{x*x};g:f':;g 1 2 3")
+    TC_("2 3 4", "-':1 3 6 10")
+    TC_("8 1", "10 -'':2 3")
+    TC_(",5", "{x+1}':,4")
+    TC_("()", "{x+1}':!0")
+    TC_("5", "{x+1}':4")
+    TC_("(,\"0\";,\"1\";,\"2\")", "{$x}':!3")
+    TC_("(1 2;2 3;3 4)", "{x,x+1}':1 2 3")
+    TC_("3 5 7", "{x+1}':2 4 6")
+  )
+  parallelTasks=saved;
+}
+
 I test()
 { testtime=clock();
 
@@ -1845,6 +1890,7 @@ I test()
   testsIO();  //could become slow - in the future may not want to test by default
   testsIR();
   testsSymbols();
+  testsParallel();
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
   cd(KTREE);

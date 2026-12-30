@@ -10,7 +10,7 @@ K kap(K *a,V v);
 K itemAtIndex(K a,I i);
 K ex1(V *w,K k,I *i,I n,I f);
 K _n();
-extern C errmsg[256];
+extern KONA_TLS C errmsg[256];
 I bk(V p);
 K wd_(S s,int n,K *dict,K func);
 K ex(K a);
@@ -51,5 +51,6 @@ K builtin_script(S s);
 
 extern I KONA_IR;
 #ifdef DEBUG
+extern I parallelJobs;
 extern __thread I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif

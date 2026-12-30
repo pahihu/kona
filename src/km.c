@@ -192,10 +192,22 @@ Z void H(I n){O("\n");DO(2*n,O(" "))}
 //Arthur says he doesn't use malloc or free. Andrei Moutchkine claims smallest unit is vm page (his truss says no malloc + add pages one at a time).
 //Arthur not using malloc is probably true. No strdup & related functions in binary's strings. Note: Skelton references "different allocator" not in \w report
 //This source would be improved by getting ridding of remaing malloc/calloc/realloc
+// The parallel evaluator only enters audited data kernels. Protect their
+// allocations and reference counts while workers are live. Recursive cd()
+// calls use a per-thread nesting counter rather than relocking the mutex.
+I parallelAlloc=0;
+Z pthread_mutex_t parallelMemory=PTHREAD_MUTEX_INITIALIZER;
+Z KONA_TLS I parallelMemoryDepth=0;
+Z void parallelMemEnter(void){
+  if(parallelAlloc && !parallelMemoryDepth++)pthread_mutex_lock(&parallelMemory);
+}
+Z void parallelMemLeave(void){
+  if(parallelAlloc && !--parallelMemoryDepth)pthread_mutex_unlock(&parallelMemory);
+}
 #ifdef DEBUG
-K _cdg(K *pX,S f,I ln){K x=*pX;
+Z K cdInner(K *pX,S f,I ln){K x=*pX;
 #else
-K cd(K x){
+Z K cdInner(K x){
 #endif
   CKP();
   #ifdef DEBUG
@@ -257,9 +269,16 @@ K cd(K x){
 }
 
 #ifdef DEBUG
-K _cig(K x,S f,I ln)
+K _cdg(K *pX,S f,I ln)
+{parallelMemEnter();K z=cdInner(pX,f,ln);parallelMemLeave();R z;}
 #else
-K ci(K x)
+K cd(K x)
+{parallelMemEnter();K z=cdInner(x);parallelMemLeave();R z;}
+#endif
+#ifdef DEBUG
+Z K ciInner(K x,S f,I ln)
+#else
+Z K ciInner(K x)
 #endif
 {
   CKP();
@@ -281,6 +300,14 @@ K ci(K x)
   R x;
 }
 
+#ifdef DEBUG
+K _cig(K x,S f,I ln)
+{parallelMemEnter();K z=ciInner(x,f,ln);parallelMemLeave();R z;}
+#else
+K ci(K x)
+{parallelMemEnter();K z=ciInner(x);parallelMemLeave();R z;}
+#endif
+
 I bp(I t) {if(-5==t)R sizeof(I);SW(ABS(t)){CSR(1, R sizeof(I)) CSR(2, R sizeof(F)) CSR(3, R sizeof(C)) CD: R sizeof(V); } } //Default 0/+-4/5/6/7  (assumes sizeof(K)==sizeof(S)==...)
 I sz(I t,I n){R 3*sizeof(I)+(7==t?TYPE_SEVEN_SIZE:n)*bp(t)+(3==ABS(t));} //not recursive. assert sz() > 0:  Everything gets valid block for simplified munmap/(free)
 
@@ -293,9 +320,9 @@ Z I nearPG(I i){ I k=((size_t)i)&(PG-1);R k?i+PG-k:i;}//up 0,8,...,8,16,16,...
 //Keyword "backingstore" in old k mailing list archives - extra KSWAP beyond regular swap space
 
 #ifdef DEBUG
-K _newK(I t, I n,S f,I ln)
+Z K newKInner(I t, I n,S f,I ln)
 #else
-K newK(I t, I n)
+Z K newKInner(I t, I n)
 #endif
 { 
   K z;
@@ -313,6 +340,14 @@ K newK(I t, I n)
   MEMDBG(MarkK(z);)
   R z;
 }
+
+#ifdef DEBUG
+K _newK(I t,I n,S f,I ln)
+{parallelMemEnter();K z=newKInner(t,n,f,ln);parallelMemLeave();R z;}
+#else
+K newK(I t,I n)
+{parallelMemEnter();K z=newKInner(t,n);parallelMemLeave();R z;}
+#endif
 
 #ifdef GMALLOC
 Z V ma(I k)

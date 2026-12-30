@@ -2,6 +2,11 @@
 
 #include "incs.h"
 #include <signal.h>
+#include <stdint.h>
+#ifndef WIN32
+#include <sys/wait.h>
+#endif
+#include "0.h"
 
 #include "k.h"
 #include "kc.h"
@@ -19,6 +24,23 @@ extern volatile sig_atomic_t interrupted;
 #define KSET(x,y)  {K _y=y;cd(x);x=_y;}
 
 Z K bv_ex(V *p,K k);
+Z K eachParallel(V *p,K b);
+I parallelTasks=0;
+#ifdef DEBUG
+I parallelJobs=0;
+#endif
+Z I parallelDepth=0;
+Z KONA_TLS I parallelWorker=0;
+I parallelSet(S s){
+  S end;errno=0;I n=strtoll(s,&end,10);
+  if(end==s || errno || n>INT_MAX || n<-INT_MAX)R 0;
+  while(isspace((UC)*end))end++;
+  if(*end)R 0;
+#ifdef WIN32
+  if(n<0)R 0;
+#endif
+  parallelTasks=n;R 1;
+}
 K dv_ex(K a,V *p,K b);
 Z K _ex0(V *v,K k,I r,int _f);
 Z K vfKnown(V q,K g,I known);
@@ -28,7 +50,7 @@ Z V ex_(V a,I r);
 Z int cirValRef(K *p,K y);
 K kdef(I n);
 
-__thread I fer=0;    // Flag Early Return
+KONA_TLS I fer=0;    // Flag Early Return
 __thread I fer1=0;
 __thread I fwh=0;    // Flag While
 __thread I stk=0;    // Stack counter
@@ -42,9 +64,9 @@ __thread K cls=0;    // Closure: level 2 linkage
 __thread K encf=0;   // Enclosing Function
 __thread I encp=0;   // Enclosing Function Param
 __thread I frg=0;    // Flag reset globals
-         S fnc=0;    // Most recent function from Dispatch Table
-         V fncp[128];// DT pointers of executed functions
-         I fnci=0;   // indicator of next function pointer position
+KONA_TLS S fnc=0;    // Most recent function from Dispatch Table
+KONA_TLS V fncp[128];// DT pointers of executed functions
+KONA_TLS I fnci=0;   // indicator of next function pointer position
          I fom=0;    // Flag overMonad (curried)
          I fam=1;    // Flag amend: 1=OK to print response
 	 I nfam=0;   // Flag: nest fam
@@ -435,7 +457,12 @@ K dv_ex(K a, V *p, K b)
 
   if((UI)adverb == offsetEachright) R eachright2(a, p, b);
   if((UI)adverb == offsetEachleft) R eachleft2(a, p, b);
-  if((UI)adverb == offsetEachpair) R eachpair2(a, p, b);
+  if((UI)adverb == offsetEachpair){
+    V *base=o;
+    while(adverbClass(*base))base--;
+    if(valence(*base)==1){if(a)R VE;R eachParallel(p,b);}
+    R eachpair2(a,p,b);
+  }
 
   //this could be better ??
   I gn=0;
@@ -530,8 +557,8 @@ Z I irArrayVerb(V w,I arity){
 // use a dyadic primitive without a seed; prefix each uses a monad.
 // Monadic over/scan can iterate a predicate/function and remain interpreted.
 Z I irAdverb(V verb,V adv,I arity){
-  if(adv==(V)offsetOver || adv==(V)offsetScan || adv==(V)offsetEachpair)
-    R irArrayVerb(verb,2);
+  if(adv==(V)offsetEachpair)R irArrayVerb(verb,2) || (arity==1 && irArrayVerb(verb,1));
+  if(adv==(V)offsetOver || adv==(V)offsetScan)R irArrayVerb(verb,2);
   if(adv==(V)offsetEach)R irArrayVerb(verb,arity);
   if(adv==(V)offsetEachright || adv==(V)offsetEachleft)
     R arity==2 && irArrayVerb(verb,2);
@@ -2287,7 +2314,7 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
   I topData=p->flags&IR_TOP_DATA,captured=ir && irCaptureCache(f);
   for(I pc=0;pc<p->n;pc+=2){
     I op=p->code[pc],arg=p->code[pc+1];
-    if(interrupted){interrupted=0;BE;goto cleanup;}
+    if(interrupted){if(!parallelWorker)interrupted=0;BE;goto cleanup;}
     if(op==IR_LOAD || op==IR_TARGET_LOAD){
       if(!*frame[arg]){VLE;goto cleanup;}
       stack[sp++]=ci(*frame[arg]);continue;
@@ -2368,6 +2395,12 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_NATIVE || op==IR_NATIVE_STAGED){
       V verb=(V)(L)arg;I arity=DT[arg].arity;
       a=arity==2?stack[--sp]:0;b=stack[--sp];
+      if(parallelWorker){
+        z=arity==2?((K(*)(K,K))DT[arg].func)(a,b):((K(*)(K))DT[arg].func)(b);
+        cd(a);cd(b);
+        if(!z || fer>0)goto cleanup;
+        stack[sp++]=z;z=0;continue;
+      }
       V words[4]={&a,verb,&b,0};
       I oldstk=stk,oldstk1=stk1;
       if(op==IR_NATIVE_STAGED && irArrayVerb(verb,arity) && b && b->t!=7 && (!a || a->t!=7)){
@@ -2481,8 +2514,10 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       stack[sp++]=z;z=0;continue;
     }
     if(op==IR_POP || op==IR_NEXT){
-      if(op==IR_NEXT && arg){encp=0;KSET(encf,0);KSET(grnt,0)}
-      if(op==IR_NEXT && grnt && (!prnt || 2==rc(prnt)))KSET(prnt,ci(grnt));
+      if(!parallelWorker){
+        if(op==IR_NEXT && arg){encp=0;KSET(encf,0);KSET(grnt,0)}
+        if(op==IR_NEXT && grnt && (!prnt || 2==rc(prnt)))KSET(prnt,ci(grnt));
+      }
       cd(stack[--sp]);
       continue;
     }
@@ -2615,9 +2650,16 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
       a=op==IR_ADVERB2?stack[--sp]:0;b=stack[--sp];
       // Same primitive/adverb dispatch and each-context handling as ex2.
       I each=op==IR_ADVERB1 && words[1]==(V)offsetEach;
-      if(each && !grnt)grnt=ci(prnt);
-      z=dv_ex(a,words+1,b);
-      if(each && prnt==grnt)KSET(grnt,0)
+      if(parallelWorker){
+        // Preflight admits only numeric native reductions with an alternate
+        // kernel, never the general word evaluator from a worker thread.
+        K(*reduce)(K,K)=DT[arg/DT_SIZE].alt_funcs.verb_over;
+        z=reduce(0,b);
+      }else{
+        if(each && !grnt)grnt=ci(prnt);
+        z=dv_ex(a,words+1,b);
+      }
+      if(!parallelWorker && each && prnt==grnt)KSET(grnt,0)
       cd(a);cd(b);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;
@@ -2641,6 +2683,315 @@ cleanup:
   if(assigning && fer>0){cd(z);R _n();}
   R z;
 }
+
+// Each-parallel: contiguous chunks, one result per input item. Worker
+// results are placed into their original positions before demotion.
+// The shared interpreter is not reentrant: threads run only verified
+// numeric expressions and audited native kernels, never arbitrary words.
+typedef struct {
+  K program, bound, globals[IR_MAX];
+  I slots, boundLeft;
+  V primitive, reduce;
+} ParallelPlan;
+typedef struct {
+  ParallelPlan *plan;
+  V *p;
+  K input, output;
+  I start, end;
+  C error[256];
+  pthread_t thread;
+#ifndef WIN32
+  FILE *file;
+  pid_t pid;
+#endif
+} ParallelJob;
+
+Z I parallelNumeric(K x){R x && ABS(xt)>=1 && ABS(xt)<=2;}
+Z K parallelCopy(K x){
+  K y=newK(xt,xn);U(y)
+  memcpy(y->k,x->k,xn*bp(xt));R y;
+}
+Z I parallelMonad(V w){
+  // These kernels accept and return numeric atoms/vectors and do not
+  // invoke K, intern symbols, or modify any shared evaluator state.
+  R irNumericMonad(w) || (irOrdinary(w,1) && verbsChar(w)=='_');
+}
+Z I parallelDyad(V w){R irNumericDyad(w) || (irOrdinary(w,2) && verbsChar(w)=='^');}
+Z I parallelReduce(V w){
+  R parallelDyad(w) && DT[(L)w].alt_funcs.verb_over!=0;
+}
+Z I parallelPlan(ParallelPlan *plan,V *p,K x){
+  if(!irNumericContext())R 0;
+  if(x->t==0){DO(x->n,if(!parallelNumeric(kK(x)[i]))R 0)}
+  else if(!parallelNumeric(x))R 0;
+  V w=p[-1];K f=0;
+  if(parallelMonad(w)){plan->primitive=w;R 1;}
+  if(w==(V)offsetOver && parallelReduce(p[-2])){plan->reduce=p[-2];R 1;}
+  if((UI)w<=DT_SIZE)R 0;
+  f=*(K*)w;
+  if(!f || f->t!=7)R 0;
+  K conj=kV(f)[CONJ];
+  if(f->n==1){
+    V *words=kW(f);
+    if(conj){
+      if(conj->t || conj->n!=2 || kVC(f)->n!=2 || !parallelDyad(words[0]))R 0;
+      K left=kK(conj)[0],right=kK(conj)[1];
+      if((!left)==(!right) || !parallelNumeric(left?left:right))R 0;
+      plan->primitive=words[0];plan->bound=left?left:right;plan->boundLeft=left!=0;R 1;
+    }
+    if(kVC(f)->n==3 && (UI)words[0]>DT_SIZE && parallelDyad(words[1]) &&
+       parallelNumeric(*(K*)words[0])){
+      plan->primitive=words[1];plan->bound=*(K*)words[0];plan->boundLeft=1;R 1;
+    }
+    if(kVC(f)->n==2 && parallelMonad(words[0])){plan->primitive=words[0];R 1;}
+    if(kVC(f)->n==3 && words[1]==(V)offsetOver && parallelReduce(words[0])){
+      plan->reduce=words[0];R 1;
+    }
+    R 0;
+  }
+  if(f->n!=3 || conj || ((K)kV(f)[PARAMS])->n!=1 ||
+     (kV(f)[CACHE_TREE] && !irFrame(f,kV(f)[CACHE_TREE])) || irCaptureCache(f))R 0;
+  K locals=kV(f)[LOCALS];
+  if(locals->n>=IR_MAX)R 0;
+  plan->slots=locals->n+1;
+  // Do not speculative-parse names, system forms or nested literals that
+  // can alter the namespace or produce parse-time side effects. Permit
+  // declared names and existing numeric globals, numbers and ordinary
+  // numeric verb punctuation. Unknown identifiers never reach the parser.
+  K code=kV(f)[CODE];S name=*kS(kK(DI(kV(f)[PARAMS],0))[0]);size_t nn=strlen(name);
+  for(S u=kC(code);*u;){
+    if(isalpha((UC)*u)){
+      S v=u;while(isalnum((UC)*u)||*u=='_')u++;
+      if((size_t)(u-v)==nn && !memcmp(v,name,nn))continue;
+      S sym=spn(v,u-v);
+      if(DE(locals,sym))continue;
+      K *slot=irGlobalSlot(kV(f)[CONTeXT],sym);
+      if(!slot || !parallelNumeric(*slot))R 0;
+    }else if(*u=='_' && (isalnum((UC)u[1]) || u[1]=='_'))R 0;
+    else if(isdigit((UC)*u) || isspace((UC)*u) || strchr("+-*%|&^<>=~#_/();:",*u))u++;
+    else if(*u=='.' && ((u>kC(code) && isdigit((UC)u[-1])) || isdigit((UC)u[1])))u++;
+    else R 0;
+  }
+  K ir=*irProgramSlot(f);
+  if(ir && ir->t==0 && ir->n==4)ir=ci(ir);
+  else{
+    K tree=irFreshTree(f);U(tree)
+    K copy=kclone(f);M(copy,tree)
+    S savedLine=lineB;I savedFll=fll,savedFer=fer,savedIR=KONA_IR;
+    C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
+    // Name metadata is required even if ordinary bytecode dispatch is
+    // disabled: this verified private program is the thread safety gate.
+    KONA_IR=1;
+    K fw=wd_(kC(code),code->n,&tree,copy);
+    KONA_IR=savedIR;
+    lineB=savedLine;fll=savedFll;fer=savedFer;memcpy(errmsg,savedError,sizeof(savedError));
+    ir=fw?irCompile(copy,fw,tree):0;
+    cd(fw);cd(tree);cd(copy);
+  }
+  if(!ir || ir->t!=0){cd(ir);R 0;}
+  IRProgram q=irView(ir);
+  DO(q.ng,K *slot=irGlobalSlot(kV(f)[CONTeXT],q.names[i]);
+    if(!slot || !parallelNumeric(*slot)){cd(ir);R 0;}
+    plan->globals[i]=*slot)
+  K constants=kK(ir)[1];
+  DO(constants->n,if(!parallelNumeric(q.constants[i])){cd(ir);R 0;})
+  for(I pc=0;pc<q.n;pc+=2){
+    I op=q.code[pc],arg=q.code[pc+1];
+    if((op==IR_LOAD || op==IR_STORE) && arg>=0 && arg<plan->slots)continue;
+    if(op==IR_MODIFY && arg/DT_SIZE<plan->slots && parallelDyad((V)(L)(arg%DT_SIZE)))continue;
+    if(op==IR_CONST || op==IR_RETURN || op==IR_GLOBAL || op==IR_BEGIN_STORE ||
+       op==IR_ERROR_ENTER || op==IR_ERROR_EXIT || op==IR_POP || op==IR_NEXT)continue;
+    if(op==IR_NATIVE_STAGED)op=arg;
+    if(op==IR_ADVERB1 && arg%DT_SIZE==offsetOver && parallelReduce((V)(L)(arg/DT_SIZE)))continue;
+    if(op>0 && (parallelMonad((V)(L)op) || parallelDyad((V)(L)op)))continue;
+    cd(ir);R 0;
+  }
+  K *memo=irProgramSlot(f);
+  if(KONA_IR && !*memo && (memo==(K*)kV(f)+CACHE_IR || !q.ng))*memo=ci(ir);
+  plan->program=ir;R 1;
+}
+
+Z void *parallelThread(void *arg){
+  ParallelJob *j=arg;ParallelPlan *plan=j->plan;
+  parallelWorker=1;fer=0;fnci=0;
+  K constants[IR_MAX]={0},globals[IR_MAX]={0},stack[IR_MAX],bound=0;
+  K *globalSlots[IR_MAX];
+  IRProgram q={0};
+  if(plan->bound && !(bound=parallelCopy(plan->bound)))goto done;
+  if(plan->program){
+    q=irView(plan->program);
+    I n=kK(plan->program)[1]->n;
+    DO(n,if(!(constants[i]=parallelCopy(q.constants[i])))goto done;)
+    q.constants=constants;
+    DO(q.ng,if(!(globals[i]=parallelCopy(plan->globals[i])))goto done;globalSlots[i]=globals+i)
+    // All operations and binding roles have been audited; no instruction
+    // may resolve into the live namespace from a worker.
+    q.flags=0;
+  }
+  for(I i=j->start;i<j->end;i++){
+    if(interrupted){BE;break;}
+    K a, z;
+    if(j->input->t==0)a=parallelCopy(kK(j->input)[i]);
+    else a=itemAtIndex(j->input,i);
+    if(!a)break;
+    if(bound)z=((K(*)(K,K))DT[(L)plan->primitive].func)(plan->boundLeft?bound:a,plan->boundLeft?a:bound);
+    else if(plan->primitive)z=((K(*)(K))DT[(L)plan->primitive].func)(a);
+    else if(plan->reduce)z=((K(*)(K,K))DT[(L)plan->reduce].alt_funcs.verb_over)(0,a);
+    else {
+      K values[IR_MAX],*frame[IR_MAX];
+      values[0]=a;
+      DO(plan->slots,if(i)values[i]=_n();frame[i]=values+i)
+      z=irExecute(&q,0,0,frame,globalSlots,stack);
+      DO(plan->slots,cd(values[i]))
+      a=0;
+    }
+    cd(a);
+    if(!z || fer==2){cd(z);if(!fer)ME;break;}
+    kK(j->output)[i]=z;
+  }
+done:
+  if(plan->program){DO(kK(plan->program)[1]->n,cd(constants[i])) DO(q.ng,cd(globals[i]))}
+  cd(bound);
+  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
+  parallelWorker=0;R 0;
+}
+
+#ifndef WIN32
+// Children inherit the calling context using fork's copy-on-write
+// snapshot. Only ordinary data results are transported, not raw pointers,
+// functions, mapped storage or changes to the child's namespace.
+Z I parallelData(K x,I depth){
+  if(!x || depth>128 || xt<-4 || xt>6)R 0;
+  if(xt==0 || xt==5)DO(xn,if(!parallelData(kK(x)[i],depth+1))R 0)
+  R 1;
+}
+Z I parallelIO(int fd,V data,size_t n,I writing){
+  char *p=data;
+  while(n){
+    ssize_t r=writing?write(fd,p,MIN(n,1<<20)):read(fd,p,MIN(n,1<<20));
+    if(r<0 && errno==EINTR)continue;
+    if(r<=0)R 0;
+    p+=r;n-=r;
+  }
+  R 1;
+}
+Z void parallelChild(ParallelJob *j){
+  parallelDepth++;
+  K z=newK(0,j->end-j->start),prnt0=ci(prnt),grnt0=ci(grnt);
+  if(z)for(I i=j->start;i<j->end;i++){
+    if(interrupted){BE;break;}
+    if(j->input->t==0){
+      if(prnt0)KSET(prnt,ci(prnt0))
+      if(grnt0)KSET(grnt,ci(grnt0))
+    }
+    K a=itemAtIndex(j->input,i);
+    K r=a?dv_ex(0,j->p-1,a):0;cd(a);
+    if(grnt && !prnt)prnt=ci(grnt);
+    if(!r || fer==2){cd(r);if(!fer)ME;break;}
+    kK(z)[i-j->start]=r;
+  }
+  cd(prnt0);cd(grnt0);
+  if(fer!=2 && !parallelData(z,0))NE;
+  int fd=fileno(j->file);I bytes=0;
+  V buf=0;
+  if(fer!=2 && z){
+    bytes=rep(z,0);
+    if(bytes<=0 || (uI)bytes>SIZE_MAX || !(buf=calloc(1,(size_t)bytes)))ME;
+    else if(wrep(z,buf,0)!=bytes)NE;
+  }
+  if(fer==2){snprintf(j->error,sizeof(j->error),"%s",errmsg);bytes=0;}
+  I ok=parallelIO(fd,j->error,sizeof(j->error),1) &&
+       parallelIO(fd,&bytes,sizeof(bytes),1) &&
+       (!bytes || parallelIO(fd,buf,(size_t)bytes,1));
+  // No parent atexit handlers, stdio flushes or interpreter cleanup.
+  _Exit(ok?0:1);
+}
+Z I parallelRead(ParallelJob *j){
+  int fd=fileno(j->file);I bytes=0,used=0;
+  struct stat st;
+  if(lseek(fd,0,SEEK_SET)<0 || fstat(fd,&st) ||
+     !parallelIO(fd,j->error,sizeof(j->error),0) ||
+     !parallelIO(fd,&bytes,sizeof(bytes),0))R 0;
+  j->error[sizeof(j->error)-1]=0;
+  if(j->error[0])R 1;
+  if(bytes<=0 || (uI)bytes>SIZE_MAX || st.st_size<(off_t)(sizeof(bytes)+sizeof(j->error)) ||
+     (uI)bytes!=(uI)st.st_size-sizeof(bytes)-sizeof(j->error))R 0;
+  V buf=malloc((size_t)bytes);U(buf)
+  if(!parallelIO(fd,buf,(size_t)bytes,0)){free(buf);R 0;}
+  K z=rrep(buf,buf+bytes,&used,0,0);free(buf);
+  if(!z || used!=bytes || z->t || z->n!=j->end-j->start){cd(z);R 0;}
+  DO(z->n,kK(j->output)[j->start+i]=ci(kK(z)[i]))
+  cd(z);R 1;
+}
+#endif
+
+Z K eachParallel(V *p,K b){
+  if(!parallelTasks || parallelDepth || b->t>0 || !b->n ||
+     fCheck || KONA_DEBUG || !strcmp(fBreak,"s"))R each2(0,p,b);
+  I n=MIN(ABS(parallelTasks),b->n);
+  ParallelPlan plan={0};
+  // General functions, captures and nonnumeric data remain on the native
+  // evaluator when threads are requested. Never replay a partial task.
+  if(parallelTasks>0 && !parallelPlan(&plan,p,b)){if(fer==2)R 0;R each2(0,p,b);}
+  K z=newK(0,b->n);
+  ParallelJob *jobs=calloc((size_t)n,sizeof(*jobs));
+  if(!z || !jobs){cd(z);cd(plan.program);free(jobs);R ME;}
+  I begin=0,started=0,failed=0;
+  C error[256]="";
+  DO(n,ParallelJob *j=jobs+i;
+    j->plan=&plan;j->p=p;j->input=b;j->output=z;j->start=begin;
+    begin+=b->n/n+(i<b->n%n);j->end=begin)
+  if(parallelTasks>0){
+    parallelAlloc=1;
+    for(;started<n;started++)if(pthread_create(&jobs[started].thread,0,parallelThread,jobs+started)){
+      strcpy(error,"thread");break;
+    }
+    DO(started,if(pthread_join(jobs[i].thread,0))abort();)
+    parallelAlloc=0;
+    DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
+  }
+#ifndef WIN32
+  else{
+    fflush(NULL);
+    for(;started<n;started++){
+      ParallelJob *j=jobs+started;
+      if(!(j->file=tmpfile())){strcpy(error,"file");break;}
+      pid_t pid=fork();
+      if(!pid)parallelChild(j);
+      if(pid<0){strcpy(error,"fork");break;}
+      j->pid=pid;
+    }
+    if(started<n)DO(started,kill(jobs[i].pid,SIGKILL))
+    // Poll waits so Ctrl-C can stop every child, including a long-running
+    // kernel or a function which does not check the interpreter flag.
+    I live=started;
+    while(live){
+      if(interrupted || failed){DO(started,if(jobs[i].pid>0)kill(jobs[i].pid,SIGKILL))}
+      DO(started,ParallelJob *j=jobs+i;if(j->pid>0){
+        int status;pid_t r=waitpid(j->pid,&status,WNOHANG);
+        if(r<0 && errno==EINTR)continue;
+        if(r){j->pid=0;live--;
+          if(r<0 || !WIFEXITED(status) || WEXITSTATUS(status))failed=1;
+          else if(!parallelRead(j) || j->error[0])failed=1;
+        }
+      })
+      if(live)usleep(1000);
+    }
+    DO(n,if(jobs[i].file)fclose(jobs[i].file))
+    DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
+  }
+#endif
+#ifdef DEBUG
+  parallelJobs+=started;
+#endif
+  cd(plan.program);free(jobs);
+  if(interrupted){interrupted=0;cd(z);R BE;}
+  if(error[0] || failed || started!=n){cd(z);R kerr(error[0]?error:"subtask");}
+  DO(z->n,if(!kK(z)[i]){cd(z);R kerr("subtask");})
+  z=demote(z);if(z && z->t==1)z->t=-1;
+  R z;
+}
+
 
 Z K exFinish(K z,I ofam);
 Z K exIR(K ir,K f,K tree,K **globals){
@@ -2713,7 +3064,9 @@ Z K vfKnown(V q, K g,I known)
     // O("DBG: q>(V)DT_SIZE valence=%lld\n",n);
     K e=*(K*)q;
     // O("DBG: e={%lld,%lld}\n",e->t,e->n);
-    if(e->t==7 && e->n==1 && (V)kS(kK(e)[CODE])[0]>(V)DT_SIZE && (*(K*)kS(kK(e)[CODE])[0])->t==7){n=2; ee=1;}}
+    if(e->t==7 && e->n==1 && (V)kS(kK(e)[CODE])[0]>(V)DT_SIZE && (*(K*)kS(kK(e)[CODE])[0])->t==7){
+      if(!(n==1 && kW(e)[kVC(e)->n-2]==(V)offsetEachpair)){n=2;ee=1;}
+    }}
 
   if(ee && !kV(g)[0] && kV(g)[1])fom=1;
 
@@ -3154,6 +3507,9 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
       K p = kV(z)[CODE];
       I i=p->n-2; //not the terminating NULL, but the entry before
       V*q=(V*) kK(p)+i;
+      if(*q==(V)offsetEachpair && j==1 && k->n==1 && kK(k)[0]){
+        x=vfKnown(&z,k,j);cd(z);CDk(R x);
+      }
 
       K t=0; I adv=adverbClass(*q);
       if(adv && k->n==1) t=first(k);
@@ -3223,7 +3579,14 @@ Z K bv_ex(V*p,K k) {
 
   if(offsetEachright==(L)q) { P(k->n!=2,VE) K a=kK(k)[0],b=kK(k)[1]; R eachright2(a,p,b); }
   if(offsetEachleft ==(L)q) { P(k->n!=2,VE) K a=kK(k)[0],b=kK(k)[1]; R eachleft2(a,p,b); }
-  if(offsetEachpair ==(L)q) R NYI;//todo: is this reachable?
+  if(offsetEachpair ==(L)q){
+    V *base=p-1;while(adverbClass(*base))base--;
+    I arity=valence(*base);
+    if(arity==1){if(k->n!=1)R VE;R eachParallel(p,kK(k)[0]);}
+    if(k->n==1)R eachpair2(0,p,kK(k)[0]);
+    if(k->n==2)R eachpair2(kK(k)[0],p,kK(k)[1]);
+    R VE;
+  }
   R vf_ex(*p,k); }
 
 K ex1(V*w,K k,I*i,I n,I f)//convert verb pieces (eg 1+/) to seven-types, default to ex2 (full pieces in between semicolons/newlines)

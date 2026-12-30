@@ -104,15 +104,16 @@ I args(int n,S*v) {
         strncpy(kC(a),v[i],len);
         if(i&&!strcmp(v[i],"--"))lastn=i;
         kK(KONA_ARGS)[i]=a)
-  while(-1!=(c=getopt(lastn,v,":2gqh:i:e:x:")))SW(c) {
+  while(-1!=(c=getopt(lastn,v,":2gqh:i:e:x:s:")))SW(c) {
     CS('2',  KONA_APL_DYAD=1;)
     CS('g',  KONA_DEBUG=1;)
     CS('h',  if(IPC_PORT)O("-i accepted, cannot also have -h\n"); else HTTP_PORT=optarg;)
     CS('i',  if(HTTP_PORT)O("-h accepted, cannot also have -i\n"); else {IPC_PORT=optarg;*kI(KONA_PORT)=atol(IPC_PORT);})
     CS('e',  k=X(optarg); cd(k); exit(0) )
+    CS('s', if(!parallelSet(optarg)){fprintf(stderr,"%s: invalid subtask count (-s)\n",optarg);exit(1);})
     CS('q',  KONA_QUIET=1;)
     CS('x',  k=X(optarg); printAtDepth(0,k,0,0,0,0); O("\n"); cd(k); exit(0) )
-    CSR(':', )
+    CS(':', if(optopt=='s'){fprintf(stderr,"-s requires a subtask count\n");exit(1);} )
     CS('?',  O("%c\nabort",optopt); exit(0)) }
   multihomeini(IPC_PORT?&IPC_PORT:&HTTP_PORT);
   S h=getenv("KINIT");if(h) load(h);
@@ -280,7 +281,7 @@ I lines(FILE*f) {
     //You could put lines(stdin) in main() to have not-multiplexed command-line-only input
 
 I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
-  S s=0; I b=0,c=0,m=0; K k; F d; fbr=fer=0; fam=1; nfam=0;
+  S s=0; I b=0,c=0,m=0; K k; F d;
 
   //kluge:  isatty() fails using mingw-10.0 with msys2
   #ifndef __MINGW32__
@@ -290,11 +291,18 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
     I o = 1;
   #endif
 
-  if(-1==(c=getline_(&s,&m,f))) GC;
+  c=getline_(&s,&m,f);
+  // Do not block timer callbacks while waiting for input, but keep the
+  // parser, evaluation, result display and release inside one gate.
+  // A timer callback can itself launch parallel workers.
+  if(pthread_mutex_lock(&execute_mutex)){
+    perror("Lock mutex in line()"); abort();}
+  fbr=fer=0;fam=1;nfam=0;
+  if(c==-1)GC;
   if(fln&&(s[0]=='#' && s[1]=='!')) GC;
   if(s[0]=='\\' && s[1]=='\n') {
     if(!fCheck&&fLoad) { c=-1; GC; }   //escape file load
-    if(fCheck) { fCheck--;R 0; }   //escape suspended execution with single backslash
+    if(fCheck) { fCheck--;pthread_mutex_unlock(&execute_mutex);R 0; }   //escape suspended execution with single backslash
     if(*a) GC; }                    //escape continue with single backslash
   appender(a,n,s,c);         //"strcat"(a,s)
   I v=complete(*a,*n,p,0);   //will allocate if p is null
@@ -310,13 +318,7 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
   *n=strlen(*a); //strlen might have been changed in 'trim' or in 'recur'
   if((*a)[0]=='\\')fbs=1; else fbs=0;
 
-  if(pthread_mutex_lock(&execute_mutex)){
-    perror("Lock mutex in line()"); abort();}
-
   RTIME(d,k=exTop(*a,*n))
-
-  if(pthread_mutex_unlock(&execute_mutex)){
-    perror("Unlock mutex in line()"); abort();}
 
   #ifdef DEBUG
     if(o&&k)O("Elapsed: %.7f\n",d);
@@ -359,6 +361,8 @@ I line(FILE*f, S*a, I*n, PDA*p) {  //just starting or just executed: *a=*n=*p=0,
               O("count    : %lld\n",cnt); fWksp=0; }
   if(o && !fLoad)prompt(b+fCheck);
   kerr("undescribed"); fll=fer=fer1=fnci=fom=0; fnc=lineA=lineB=0; if(cls){cd(cls);cls=0;}
+  if(pthread_mutex_unlock(&execute_mutex)){
+    perror("Unlock mutex in line()"); abort();}
   R c; }
 
 I tmr_ival=0;
@@ -366,16 +370,14 @@ V timer_thread(V arg)
 {
   for(;;){
     if(tmr_ival){
+      if(pthread_mutex_lock(&execute_mutex)){
+        perror("Lock mutex in timer_thread()"); abort();}
       K a=_n(),h=*denameS(".",".m.ts",0),z=0;
-      if(6!=h->t){
-        if(pthread_mutex_lock(&execute_mutex)){
-          perror("Lock mutex in timer_thread())"); abort();}
-        z=at(h,a);
-        if(pthread_mutex_unlock(&execute_mutex)){
-          perror("Unlock mutex in timer_thread())"); abort();}
-      }
-      if(z)cd(z);
-      cd(a);
+      if(6!=h->t)z=at(h,a);
+      cd(z);cd(a);
+      if(pthread_mutex_unlock(&execute_mutex)){
+        perror("Unlock mutex in timer_thread()"); abort();}
+
     }
 #ifdef WIN32
     win_usleep(tmr_ival?1000*tmr_ival:10000);

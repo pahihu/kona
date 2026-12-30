@@ -15,7 +15,6 @@ Z K filexist(S s);
 Z K backslash_b(S s,I n);
 Z K backslash_d(S s,I n,K*dict);
 Z K backslash_e(S s,I n);
-Z K backslash_s(S s);
 Z K backslash_t(S s);
 Z K backslash_v(S s,I n,K*dict);
 Z K backslash_w(S s);
@@ -128,14 +127,6 @@ cleanup:
   R r;
 }
 
-I stepopt(S s,I n)
-{
-  if(n==1&&*s=='\n')R 0;
-  else if((n==1&&*s=='/')||(n==2&&*s=='/'&&s[1]=='\n'))R 1;
-  else if((n==1&&*s=='\\')||(n==2&&*s=='\\'&&s[1]=='\n'))R 2;
-  else R 3;
-}
-
 K precision(UI n){if(n>PPMAX)R DOE; PPON=n!=0; PP=PPON?n:PPMAX; R _n();}
 
 K precision_(void){R Ki(PPON?PP:0);}
@@ -158,7 +149,7 @@ K backslash(S s, I n, K*dict)
       "\\l f      load script f or f.k\n"
       "\\p [n]    show/set print precision (0=full)\n"
       "\\r [s]    show/set random seed (0=random)\n"
-      "\\s f      step script f or f.k\n"
+      "\\s [n]    show/set each-parallel subtasks (+threads, -processes, 0=serial)\n"
       "\\t [n]    show/set timer interval in msec (0=disable)\n"
       "          calls niladic .m.ts\n"
       "\\t e      measure runtime of some k expression\n"
@@ -197,6 +188,7 @@ K backslash(S s, I n, K*dict)
                "/: eachright    2 #/: (\"alpha\";\"bravo\";\"charlie\")    take each right\n"
               "\\: eachleft     0 1 2 3 #\\: \"abc\"     take each left\n"
                "': eachpair     apply pairwise  -':1 3 4 8 10\n"
+               "': eachparallel map monadic function  {x*x}':1 2 3 4\n"
                );
       )
       CS('+', O(
@@ -467,7 +459,7 @@ K backslash(S s, I n, K*dict)
       CS('m',R NYI) //shows nonstandard system commands
       CS('p',if(*t){I p; P(!StoI(t,&p),TE); R precision(p);} else R precision_();)
       CS('r',if(*t){I r; P(!StoI(t,&r),TE); seedPRNG(r); R _n();} else {seedPRNG(SEED); R Ki(SEED);})
-      CS('s',R backslash_s(t))
+      CS('s',if(!*t)R Ki(parallelTasks);if(!parallelSet(t))R DOE;R _n())
       CS('t',R backslash_t(t)) //TODO: also \t [digits]
       CS('v',R backslash_v(s,n,dict))
       CS('w',R backslash_w(s)) //used,allocated,mapped. lfop: Linux & 'ps' use /proc/self/stat or /proc/<MY_PID>/stat
@@ -531,43 +523,6 @@ Z K backslash_e(S s,I n) {
   if(n==4 && s[3]==*"1") { fError=1; R _n(); }
   if(n==4 && s[3]==*"2") { fError=2; R _n(); }
   O("valid options are: 0, 1, 2\n"); R _n();
-}
-
-Z K backslash_s(S s)
-{
-  S t,u=0,w; I c=0,d,n,m=0,l=0,r;
-  FILE*f=loadf(s);
-  K k=0,y=0,z=0;
-  P(!f,_n());
-  while(0<(c=wds(&y,f)))
-  { n=y->n; t=kC(y);
-    w=t; while(isspace(*w++))l++;
-    if(l==n||!n){if(y)cd(y); y=0; continue;}
-    O("%s ",t);
-    if(-1==getline_(&u,&m,stdin))GC;
-    d=stepopt(u,m);
-    if(d==1){if(y)cd(y); y=0; continue;}else if(d==2)GC;
-    show(k=ex(wd(t,n)));
-    if(k){cd(k); k=0;}
-    if(y){cd(y); y=0;}
-    do{
-      prompt(1);
-      if(0>wds_(&z,stdin,1))GC;
-      w=kC(z); l=z->n;
-      d=stepopt(w,l);
-      if(d==1){if(z)cd(z); z=0; break;}else if(d==2)GC;
-      show(k=ex(wd(w,l)));
-      if(k){cd(k); k=0;}
-      if(z){cd(z); z=0;}
-    }while(d==0||d==3);
-  }
-cleanup:
-  r=fclose(f); if(r)R FE;
-  free(u);
-  if(k)cd(k);
-  if(y)cd(y);
-  if(z)cd(z);
-  R _n();
 }
 
 Z K backslash_t(S s) {

@@ -138,4 +138,7 @@ extern K CheckK(K),ReadK(K,S,I);
 #define __thread
 #endif
 
+// Actual TLS for worker diagnostics; legacy evaluator state is unchanged.
+#define KONA_TLS _Thread_local
+
 #endif

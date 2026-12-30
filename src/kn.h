@@ -10,7 +10,7 @@ void *get_in_addr(struct sockaddr *sa);
 extern pthread_mutex_t execute_mutex;
 extern S HTTP_PORT;
 K _n();
-extern C errmsg[256];
+extern KONA_TLS C errmsg[256];
 I bswapI(I n);
 void dm1(S msg,M1*m);
 I oerr();

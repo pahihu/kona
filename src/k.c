@@ -24,7 +24,7 @@
 extern SOCKET listener;
 #endif
 
-C errmsg[256]; //TODO: pthread_getspecific (not __thread) thread-local storage (different for mac os x)
+KONA_TLS C errmsg[256];
 extern K kerr(cS s){ if(strcmp(s,"undescribed"))fer=2; R snprintf(errmsg,256,"%s",s),(K)0; }
 
 Z K XN(S s,I n);
@@ -166,6 +166,13 @@ I valence(V p)
         //R valence(q)-1;
       }  //if(!VA(q) && (*q)->t==7) R valence(q);
 
+    }
+    // A standalone derived each-pair is ambivalent in the underlying
+    // dyad case, but unary each-parallel takes exactly one argument.
+    if((L)k==offsetEachpair && i>1){
+      I j=i-2;while(j>0 && adverbClass(kW(v)[j]))j--;
+      V q=kW(v)[j];
+      if(!adverbClass(q) && valence(q)==1)R 1;
     }
     if(adverbClass(k)) R 2;
     if(sva(k)>1 && i>1 && !VA(kW(v)[i-2]))R valence(k)-1; //NB: f:(7+);g:(1+|+); both dyad-plus, f valence 1, g valence 2. Rule is 1 for nd; 2 for vd;

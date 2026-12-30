@@ -901,3 +901,26 @@ when their semantics and context are identical to the general application.
   valence. Do not bypass normal argument merge, frame validation,
   error handling, recursion, or context checks. Cold targets, holes,
   partial applications and special linkage remain on the native bridge.
+
+
+### Each-parallel extension
+
+- Unary `':` maps with ordinary each result shape and retains the original
+  dyadic each-pair semantics, including nested and seeded forms. Signed
+  subtask counts are configured by `-s N` and `\s N`; zero is serial,
+  and negative process counts are unavailable on Windows.
+- Do not run the general evaluator concurrently in threads. Thread jobs
+  use a verified numeric-only IR subset or audited native kernels,
+  private operand/frame/global copies, TLS diagnostics, and the allocator
+  gate. Decline unsafe shapes before executing any item; do not retry an
+  execution error on the legacy path. Keep the console/timer evaluation
+  gate held while workers are live. The private certification compiler
+  may run even when ordinary IR dispatch is disabled.
+- Process jobs inherit a snapshot and return only native serialized data
+  from contiguous ranges through private temporary files. Reap all child
+  PIDs on every exit and preserve input order, ordinary demotion and the
+  parent namespace. Child effects are not merged; nested process jobs
+  run serially. Process mode is not a general fork-safe FFI environment.
+- Run the debug suite both ways; its worker-count assertions verify real
+  launches rather than just equality with serial output. Also run
+  `make test-parallel` for CLI and POSIX console/process coverage.
