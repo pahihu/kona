@@ -34,6 +34,7 @@ I parallelTasks=0;
 I parallelJobs=0,parallelWorkerStarts=0,parallelTemplateBuilds=0,parallelTemplateHits=0;
 I parallelWorkerPrepared=0,parallelWorkerEvaluated=0;
 I parallelLazyDeferred=0,parallelLazyMaterialized=0;
+I parallelLazyLayoutBuilds=0,parallelLazyLayoutHits=0;
 I parallelSnapshotFailWorker=-1,parallelSnapshotFailAt=0;
 #endif
 Z KONA_TLS I parallelDepth=0;
@@ -2956,6 +2957,8 @@ enum { BWORD_PENDING=-1, BWORD_TREE=-2, BWORD_ANCHOR=-3 };
 // Raw dispatch indices and &NIL are copied directly, never relocated.
 typedef struct { I dest,offset,target,index;V source; } BindingFix;
 typedef struct { K entry;I first,end; } BindingLazySlot;
+typedef struct { I entry,first,end,dir; } BindingLazyCandidate;
+typedef struct { I node,entry,parent,blocked,active; } BindingLazyDirectory;
 typedef struct BindingChunk {
   BindingGraph graph;
   BindingRef *input,*anchors;
@@ -2964,7 +2967,7 @@ typedef struct BindingChunk {
   K *copies;size_t copyCap;
   ParallelSnapshot snapshot;
   BindingLazySlot *lazy;size_t lazyCap,lazyCount,lazyPending;
-  K *lazyDirectorySlot;
+  K **lazyDirectories;size_t lazyDirectoryCap,lazyDirectoryCount;
   I lazyFailed, lazyFailAt;
 #ifdef DEBUG
   I lazyMade,lazyDeferred;
@@ -2978,8 +2981,13 @@ typedef struct {
   BindingFix *fix;size_t fixes,fixCap;
   K inputVector;V *outer,*outerWords;size_t outerCap;I words;
   V treeSlot;
-  I *incoming,*lazyEntries;size_t incomingCap,lazyEntryCap;
-  I lazyDirectoryEntry;size_t lazyCount;
+  I *incoming,*lazyEntries,*lazyDirectoryEntries;
+  size_t incomingCap,lazyEntryCap,lazyDirectoryEntryCap;
+  UC *pins;size_t pinCap;
+  BindingLazyCandidate *candidate;size_t candidateCap,candidates;
+  BindingLazyDirectory *directory;size_t directoryCap,directories;
+  size_t lazyCount,lazyDirectoryCount;
+  uI lazyVersion;I lazyValid;
   uI version;
 } BindingTemplate;
 Z BindingTemplate bindingTemplate;
@@ -3183,7 +3191,7 @@ fail:
   snapshotMapClear(&b->overlay);R 0;
 }
 
-// Defer only exclusive, contiguous private brace graphs in .k. Count
+// Defer only exclusive, contiguous private brace graphs in namespaces. Count
 // *all* references (including worker-specific inputs and borrowed words)
 // before selecting candidates. A second owner or outside relocation pins
 // the entire subtree. Namespace entry objects themselves remain eager:
@@ -3191,9 +3199,12 @@ fail:
 Z void bindingIncoming(BindingTemplate *b,BindingRef r){
   if(r.node>=0 && (size_t)r.node<b->graph.nodes)b->incoming[r.node]++;
 }
+Z void bindingPin(BindingTemplate *b,BindingRef r){
+  if(r.node>=0 && (size_t)r.node<b->graph.nodes)b->pins[r.node]=1;
+}
 Z I bindingPinnedFix(BindingTemplate *b,BindingFix f){
   if(f.target==BWORD_TREE)R 1;
-  if(f.target>=0)bindingIncoming(b,(BindingRef){f.target,0});
+  if(f.target>=0)bindingPin(b,(BindingRef){f.target,0});
   R 0;
 }
 Z I bindingExclusive(BindingTemplate *b,I node,I depth){
@@ -3214,41 +3225,83 @@ Z I bindingEntry(BindingTemplate *b,I i){
   BindingNode *a=b->graph.node+i;
   R a->t==0 && a->n==3 && a->count==3;
 }
-Z void bindingPlanLazy(BindingTemplate *b,I workers){
-  BindingGraph *g=&b->graph;V storage;
-  b->lazyCount=0;
-  I root=b->root[BROOT_TREE].node;
-  if(root<0 || g->nodes<128 || g->node[root].t!=5 ||
-     !BIND_RESERVE(b->incoming,b->incomingCap,g->nodes) ||
-     !BIND_RESERVE(b->lazyEntries,b->lazyEntryCap,g->nodes))R;
-  memset(b->incoming,0,g->nodes*sizeof(I));
-  DO(BROOT_COUNT,bindingIncoming(b,b->root[i]))
-  DO(g->edges,bindingIncoming(b,g->edge[i]))
-  DO(b->fixes,if(bindingPinnedFix(b,b->fix[i]))R;)
-  DO(workers,BindingChunk *c=b->chunks+i;
-    DO2(c->graph.edges,bindingIncoming(b,c->graph.edge[j]))
-    DO2(c->inputs,bindingIncoming(b,c->input[j]))
-    DO2(c->anchorCount,bindingIncoming(b,c->anchors[j]))
-    DO2(c->fixes,if(bindingPinnedFix(b,c->fix[j]))R;))
-  if(b->incoming[root]!=1)R;
-  BindingNode *r=g->node+root;I dir=-1,dirEntry=-1;
-  DO(r->count,I entry=g->edge[r->first+i].node;
-    if(!bindingEntry(b,entry))continue;
-    BindingNode *e=g->node+entry;
-    // The entry name is always a scalar symbol, either shared or private.
-    if(!e->source || (!kK(e->source)[0] || kK(e->source)[0]->t!=4 || *kS(kK(e->source)[0])!=sp("k")))continue;
-    dir=g->edge[e->first+1].node;dirEntry=entry;break;)
-  if(dir<0 || b->incoming[dir]!=1 || g->node[dir].t!=5)R;
-  b->lazyDirectoryEntry=dirEntry;
-  BindingNode *d=g->node+dir;
+// The common graph version covers private node shape, ownership edges
+// and root indices. Cache only its structural candidates: raw word
+// relocations, input and external anchors are live, per-batch pins.
+Z void bindingLazyDirectory(BindingTemplate *b,I node,I owner,I parent){
+  BindingGraph *g=&b->graph;
+  if(node<0 || (size_t)node>=g->nodes || b->incoming[node]!=1 || g->node[node].t!=5)R;
+  I dir=b->directories++;
+  b->directory[dir]=(BindingLazyDirectory){node,owner,parent,0,0};
+  BindingNode *d=g->node+node;
   DO(d->count,I entry=g->edge[d->first+i].node;
     if(!bindingEntry(b,entry))continue;
     BindingNode *e=g->node+entry;I value=g->edge[e->first+1].node;
-    if(value<0 || g->node[value].t!=7 || g->node[value].n!=3)continue;
+    if(value<0)continue;
+    BindingNode *v=g->node+value;
+    if(v->t==5){bindingLazyDirectory(b,value,entry,dir);continue;}
+    if(v->t!=7 || v->n!=3)continue;
     I end=bindingExclusive(b,value,0);
     if(end<0)continue;
-    e->lazyTarget=value+1;g->node[value].lazyEnd=end;
-    b->lazyEntries[b->lazyCount++]=entry;)
+    b->candidate[b->candidates++]=((BindingLazyCandidate){entry,value,end,dir});)
+}
+Z I bindingLazyLayout(BindingTemplate *b){
+  if(b->lazyValid && b->lazyVersion==b->version){
+#ifdef DEBUG
+    parallelLazyLayoutHits++;
+#endif
+    R 1;
+  }
+  BindingGraph *g=&b->graph;V storage;
+  b->lazyValid=0;b->candidates=b->directories=0;
+  if(!BIND_RESERVE(b->incoming,b->incomingCap,g->nodes) ||
+     !BIND_RESERVE(b->candidate,b->candidateCap,g->nodes) ||
+     !BIND_RESERVE(b->directory,b->directoryCap,g->nodes))R 0;
+  memset(b->incoming,0,g->nodes*sizeof(I));
+  DO(BROOT_COUNT,bindingIncoming(b,b->root[i]))
+  DO(g->edges,bindingIncoming(b,g->edge[i]))
+  bindingLazyDirectory(b,b->root[BROOT_TREE].node,-1,-1);
+  b->lazyVersion=b->version;b->lazyValid=1;
+#ifdef DEBUG
+  parallelLazyLayoutBuilds++;
+#endif
+  R 1;
+}
+Z void bindingPlanLazy(BindingTemplate *b,I workers){
+  BindingGraph *g=&b->graph;V storage;
+  b->lazyCount=b->lazyDirectoryCount=0;
+  if(g->nodes<128 || !bindingLazyLayout(b) || !b->candidates ||
+     !BIND_RESERVE(b->pins,b->pinCap,g->nodes) ||
+     !BIND_RESERVE(b->lazyEntries,b->lazyEntryCap,b->candidates) ||
+     !BIND_RESERVE(b->lazyDirectoryEntries,b->lazyDirectoryEntryCap,b->directories))R;
+  memset(b->pins,0,g->nodes);
+  DO(b->fixes,if(bindingPinnedFix(b,b->fix[i]))R;)
+  DO(workers,BindingChunk *c=b->chunks+i;
+    DO2(c->graph.edges,bindingPin(b,c->graph.edge[j]))
+    DO2(c->inputs,bindingPin(b,c->input[j]))
+    DO2(c->anchorCount,bindingPin(b,c->anchors[j]))
+    DO2(c->fixes,if(bindingPinnedFix(b,c->fix[j]))R;))
+  // Parent-first directory traversal propagates every outside pin down
+  // its subtree. A borrowed raw slot can expose that whole directory.
+  DO(b->directories,BindingLazyDirectory *d=b->directory+i;
+    d->blocked=b->pins[d->node] || (d->entry>=0 && b->pins[d->entry]) ||
+      (d->parent>=0 && b->directory[d->parent].blocked);
+    d->active=0;)
+  DO(b->candidates,BindingLazyCandidate *a=b->candidate+i;
+    if(b->directory[a->dir].blocked || b->pins[a->entry] ||
+       memchr(b->pins+a->first,1,a->end-a->first))continue;
+    g->node[a->entry].lazyTarget=a->first+1;g->node[a->first].lazyEnd=a->end;
+    b->lazyEntries[b->lazyCount++]=a->entry;
+    b->directory[a->dir].active=1;)
+  // Any ancestor may be exposed as an ordinary dictionary. Keep the
+  // stable owning entry's slot (not the dictionary pointer: its storage
+  // may move when a worker adds new names).
+  for(size_t i=b->directories;i>0;){
+    BindingLazyDirectory *d=b->directory+--i;
+    if(!d->active || d->parent<0)continue;
+    b->directory[d->parent].active=1;
+    b->lazyDirectoryEntries[b->lazyDirectoryCount++]=d->entry;
+  }
 }
 // Seal all parent-dependent metadata before dispatch. Workers never
 // dereference a parent private object/slot, including raw code: copy only
@@ -3387,8 +3440,10 @@ void parallelBindingValue(K entry){
 }
 void parallelBindingExpose(K value){
   BindingChunk *c=workerContext->lazy;
-  if(!c || (value!=c->snapshot.context.tree && value!=*c->lazyDirectorySlot))R;
-  DO(c->lazyCap,if(c->lazy[i].entry)bindingMaterialize(c,c->lazy+i))
+  if(!c || !value || value->t!=5)R;
+  I expose=value==c->snapshot.context.tree;
+  if(!expose)DO(c->lazyDirectoryCount,if(value==*c->lazyDirectories[i]){expose=1;break;})
+  if(expose)DO(c->lazyCap,if(c->lazy[i].entry)bindingMaterialize(c,c->lazy+i))
 }
 Z void bindingPatch(BindingChunk *c,BindingFix f){
   ParallelSnapshot *s=&c->snapshot;
@@ -3464,7 +3519,9 @@ Z I bindingInstantiate(BindingTemplate *b,BindingChunk *c,I begin,I end,I failAt
     if(b->lazyCount>SIZE_MAX/2 || !BIND_RESERVE(c->lazy,c->lazyCap,2*b->lazyCount))goto done;
     memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
     c->lazyCount=c->lazyPending=0;c->lazyFailed=0;c->lazyFailAt=failAt;
-    c->lazyDirectorySlot=kK(copies[b->lazyDirectoryEntry])+1;
+    if(!BIND_RESERVE(c->lazyDirectories,c->lazyDirectoryCap,b->lazyDirectoryCount))goto done;
+    c->lazyDirectoryCount=b->lazyDirectoryCount;
+    DO(b->lazyDirectoryCount,c->lazyDirectories[i]=kK(copies[b->lazyDirectoryEntries[i]])+1)
     DO(b->lazyCount,I entry=b->lazyEntries[i];I first=b->graph.node[entry].lazyTarget-1;
       BindingLazySlot *slot=bindingLazyFind(c,copies[entry]);
       *slot=((BindingLazySlot){copies[entry],first,b->graph.node[first].lazyEnd});
@@ -3496,7 +3553,7 @@ Z void bindingFinish(BindingTemplate *b,I keepSnapshots){
   DO(BROOT_COUNT,b->root[i].value=0;)
   if(b->fixes)memset(b->fix,0,b->fixes*sizeof(*b->fix));
   if(b->outerWords && b->words<=b->outerCap)memset(b->outerWords,0,b->words*sizeof(V));
-  b->lazyCount=0;b->fixes=0;b->outer=0;b->inputVector=0;b->treeSlot=0;b->words=0;
+  b->lazyCount=b->lazyDirectoryCount=0;b->fixes=0;b->outer=0;b->inputVector=0;b->treeSlot=0;b->words=0;
   for(size_t i=0;i<b->chunkSlots;i++){
     BindingChunk *c=b->chunks+i;
     bindingGraphClear(&c->graph);
@@ -3505,7 +3562,8 @@ Z void bindingFinish(BindingTemplate *b,I keepSnapshots){
     if(c->fixes)memset(c->fix,0,c->fixes*sizeof(*c->fix));
     c->inputs=c->anchorCount=c->fixes=0;
     if(c->lazyCount)memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
-    c->lazyCount=c->lazyPending=0;c->lazyDirectorySlot=0;c->lazyFailed=0;
+    if(c->lazyDirectoryCount)memset(c->lazyDirectories,0,c->lazyDirectoryCount*sizeof(K*));
+    c->lazyCount=c->lazyPending=c->lazyDirectoryCount=0;c->lazyFailed=0;
     // Completed jobs already cleared their owning references. This also
     // resets scalar context metadata for unlaunched/preparation failures.
     if(!keepSnapshots)snapshotReset(&c->snapshot);
@@ -3517,7 +3575,7 @@ Z void snapshotStorageTrim(I n){
   for(size_t i=n;i<b->chunkSlots;i++){
     BindingChunk *c=b->chunks+i;
     bindingGraphFree(&c->graph);free(c->input);free(c->anchors);free(c->fix);
-    free(c->copies);free(c->lazy);free(c->snapshot.words);memset(c,0,sizeof(*c));
+    free(c->copies);free(c->lazy);free(c->lazyDirectories);free(c->snapshot.words);memset(c,0,sizeof(*c));
   }
   if((size_t)n<b->chunkSlots)b->chunkSlots=n;
 }
@@ -3525,7 +3583,8 @@ Z void snapshotStorageFree(void){
   BindingTemplate *b=&bindingTemplate;
   snapshotStorageTrim(0);free(b->chunks);
   snapshotMapFree(&b->map);snapshotMapFree(&b->overlay);snapshotMapFree(&b->published);
-  bindingGraphFree(&b->graph);free(b->fix);free(b->outerWords);free(b->incoming);free(b->lazyEntries);memset(b,0,sizeof(*b));
+  bindingGraphFree(&b->graph);free(b->fix);free(b->outerWords);free(b->incoming);free(b->lazyEntries);free(b->lazyDirectoryEntries);
+  free(b->pins);free(b->candidate);free(b->directory);memset(b,0,sizeof(*b));
 }
 
 // A result crossing back into the parent must not retain a borrowed slot
@@ -3581,7 +3640,8 @@ Z void *parallelGeneralThread(void *arg){
   // The slot table borrows private entries. Clear it before dropping the
   // namespace; a parked worker retains only allocation capacity.
   if(c->lazyCount)memset(c->lazy,0,c->lazyCap*sizeof(*c->lazy));
-  c->lazyCount=c->lazyPending=0;c->lazyDirectorySlot=0;
+  if(c->lazyDirectoryCount)memset(c->lazyDirectories,0,c->lazyDirectoryCount*sizeof(K*));
+  c->lazyCount=c->lazyPending=c->lazyDirectoryCount=0;
   workerContext=0;snapshotFree(s);parallelDepth=0;
   if(j->prepare)parallelPoolLeaveCached();else parallelPoolLeave();
   R 0;

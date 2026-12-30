@@ -53,7 +53,7 @@ void parallelWorkersShutdown(void);
 extern I KONA_IR;
 #ifdef DEBUG
 extern I parallelJobs,parallelWorkerStarts,parallelTemplateBuilds,parallelTemplateHits;
-extern I parallelLazyDeferred,parallelLazyMaterialized;
+extern I parallelLazyDeferred,parallelLazyMaterialized,parallelLazyLayoutBuilds,parallelLazyLayoutHits;
 extern I parallelWorkerPrepared,parallelWorkerEvaluated,parallelSnapshotFailWorker,parallelSnapshotFailAt;
 extern KONA_TLS I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif

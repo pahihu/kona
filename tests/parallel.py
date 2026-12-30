@@ -156,6 +156,34 @@ for no_ir in [False, True]:
         assert actual == expected, (no_ir, source, actual)
 print("Worker-side shell, transient graph and retained result: %d PASS" % (2 * len(worker_recipe_cases)))
 
+# Lazy namespace binding values retain real, ordered dictionary entries.
+# Exercise both direct and dynamic name resolution, whole-directory
+# exposure, dictionary growth, input pins and same-shape rebinding.
+nested_namespace = ";".join(".k.nest.q%d:{x+%d}" % (i, i) for i in range(60))
+lazy_cases = [
+    ("f:{pad11[x],x};do[20;r:f':1 2 3];r", "(12 1\n 13 2\n 14 3)"),
+    ("f:{x;(.`pad11)[x]};f':1 2 3", "12 13 14"),
+    ('f:{x;."pad11[5]"};f\':1 2 3', "16 16 16"),
+    ("f:{.k.newslot::x;((.`.k)@`pad11)[x]};f':1 2 3", "12 13 14"),
+    ("f:{x;(! .`.k)[0 1 179]};f':1 2 3", "(`pad0 `pad1 `pad179\n `pad0 `pad1 `pad179\n `pad0 `pad1 `pad179)"),
+    ("f:{pad11[x],x};a:f':1 2 3;pad11:{x+100};b:f':1 2 3;(a;b)~((12 1;13 2;14 3);(101 1;102 2;103 3))", "1"),
+    ("f:{.k.nest.q11[x],x};f':1 2 3", "(12 1\n 13 2\n 14 3)"),
+    ("f:{.k.nest.new::x;((.`.k.nest)@`q12)[x]};f':1 2 3", "13 14 15"),
+    ("f:{x;((((.`)@`k)@`nest)@`q12)[x]};f':1 2 3", "13 14 15"),
+    ("f:{x;(((.k)@`nest)@`q12)[x]};f':1 2 3", "13 14 15"),
+    ("f:{x;(! .`.k.nest)[0 1 59]};f':1 2 3", "(`q0 `q1 `q59\n `q0 `q1 `q59\n `q0 `q1 `q59)"),
+    ("a:.k.nest;f:{(a@`q12)[x],x};f':1 2 3", "(13 1\n 14 2\n 15 3)"),
+    ("f:{.k.nest.q11..note::x;.k.nest.q11[x],.k.nest.q11..note};f':1 2 3", "(12 1\n 13 2\n 14 3)"),
+    ("f:{x;.[`.k.nest;`q12;:;{x*10}];.k.nest.q12[x]};(f':1 2 3;.k.nest.q12[5])", "(10 20 30\n 17)"),
+    (".k.nest.v:10;f:{x,.k.nest.v};a:f':1 2;replace:{.k.nest::`v`w!20 30;x};replace[0];b:f':1 2;(a;b)~((1 10;2 10);(1 20;2 20))", "1"),
+]
+for no_ir in [False, True]:
+    for workers in [1, 3, 8]:
+        for source, expected in lazy_cases:
+            actual = run(workers, large_namespace + ";" + nested_namespace + ";" + source, no_ir)
+            assert actual == expected, (workers, no_ir, source, actual)
+print("Lazy callable bindings, namespace exposure and live pins: %d PASS" % (6 * len(lazy_cases)))
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args

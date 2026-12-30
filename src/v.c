@@ -38,7 +38,7 @@ K DI(K d, I i){R kK(d)[i];}         //dictionary index, yields entry
 S ES(K d){ R *kS(kK(d)[0]);}        //dictionary entry's symbol
 K DE(K d,S b){DO(d->n,K x=DI(d,i);if(b==ES(x))R x)R 0;} //dictionary entry lookup
 Z K* EIA(K a,I i){R kK(a)+i;}         //dictionary entry's address of i-th index
-K* EVP(K e){if(!kK(e)[1] && workerContext && workerContext->lazy)parallelBindingValue(e);R EIA(e,1);}            //dictionary entry's value-pointer address (K*)
+K* EVP(K e){if(workerContext && workerContext->lazy && !kK(e)[1])parallelBindingValue(e);R EIA(e,1);}            //dictionary entry's value-pointer address (K*)
 K* EAP(K e){R EIA(e,2);}            //dictionary entry's attribute_dictionary-pointer address (K*)
 K   EV(K e){R *EVP(e);}             //dictionary entry's stored value
 

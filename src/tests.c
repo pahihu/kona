@@ -2044,6 +2044,49 @@ Z void testsWorkerPreparation(void){
   symbolCheck("lazy materialization recovers on next batch",z && z->t==0 &&
     z->n==3 && kI(kK(z)[1])[0]==15);
   cd(z);
+  // The candidate layout is versioned, but the live input references
+  // are not: callable inputs pin their existing namespace graph.
+  z=X("h:{x[2]};h':({x+1};{x*3};{x-1})");cd(z);
+  deferred=parallelLazyDeferred;materialized=parallelLazyMaterialized;
+  z=X("h':(p11;p11;p11)");
+  symbolCheck("live callable input pins existing namespace binding",
+    z && z->t==-1 && z->n==3 && kI(z)[0]==13 && kI(z)[2]==13 &&
+    parallelLazyDeferred>deferred && parallelLazyMaterialized==materialized);
+  cd(z);
+  I lazyHits=parallelLazyLayoutHits;
+  z=X("do[6;r:h':(p11;p11;p11)];r");
+  symbolCheck("warm lazy layout hits still honor live callable input pins",
+    z && z->t==-1 && z->n==3 && kI(z)[0]==13 &&
+    parallelLazyLayoutHits>lazyHits && parallelLazyMaterialized==materialized);
+  cd(z);
+  at=0;
+  DO(60,at+=snprintf(source+at,sizeof(source)-at,".k.nest.q%lld:{x+%lld};",i,i);)
+  snprintf(source+at,sizeof(source)-at,"0");
+  z=X(source);cd(z);
+  I lazyBuilds=parallelLazyLayoutBuilds;
+  deferred=parallelLazyDeferred;materialized=parallelLazyMaterialized;
+  z=X("h:{.k.nest.q11[x],x};h':1 2 3");
+  symbolCheck("nested directory bindings deferred after layout change",
+    z && z->t==0 && z->n==3 && kI(kK(z)[0])[0]==12 &&
+    parallelLazyDeferred-deferred>=650 && parallelLazyMaterialized-materialized==3 &&
+    parallelLazyLayoutBuilds>lazyBuilds);
+  cd(z);
+  deferred=parallelLazyDeferred;materialized=parallelLazyMaterialized;
+  z=X("h:{.k.nest.added::x;((.`.k.nest)@`q12)[x]};h':1 2 3");
+  symbolCheck("nested directory exposure after growth completes private graph",
+    z && z->t==-1 && z->n==3 && kI(z)[0]==13 && kI(z)[2]==15 &&
+    parallelLazyDeferred>deferred &&
+    parallelLazyMaterialized-materialized==parallelLazyDeferred-deferred);
+  cd(z);
+  // K assignment can clone a dictionary. Explicitly retain the same
+  // directory here to exercise an actual graph alias, not a deep copy.
+  K *ns=denameS(".k",".k.nest",0),*alias=denameS(".k","alias",1);
+  K previous=*alias;*alias=ci(*ns);cd(previous);
+  materialized=parallelLazyMaterialized;
+  z=X("h:{(alias@`q12)[x],x};h':1 2 3");
+  symbolCheck("aliased nested directory remains eager",z && z->t==0 &&
+    z->n==3 && kI(kK(z)[2])[0]==15 && parallelLazyMaterialized==materialized);
+  cd(z);
   z=X("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)");
   symbolCheck("worker-side private dictionary aliases survive join",z && z->t==1 && *kI(z)==1);
   cd(z);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}

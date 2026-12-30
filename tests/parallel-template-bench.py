@@ -4,7 +4,9 @@
 Usage: python3 tests/parallel-template-bench.py BASELINE CANDIDATE
 POSIX only; CPU time includes all worker threads. Keep both executables
 built with the same compiler/flags. Each batch maps a general named function
-over eight integers; extra brace bindings are not invoked.
+over eight integers; extra brace bindings are not invoked. Compare
+named or symbolic lookup against whole-directory exposure (which
+intentionally materializes the deferred bindings).
 """
 import argparse
 import os
@@ -19,12 +21,18 @@ parser.add_argument("candidate")
 parser.add_argument("--batches", type=int, default=300)
 parser.add_argument("--workers", type=int, default=4)
 parser.add_argument("--runs", type=int, default=3)
+parser.add_argument("--sizes", type=int, nargs="+", default=[0, 50, 200, 500])
+parser.add_argument("--lookup", choices=["named", "symbol", "directory"], default="named")
+parser.add_argument("--nested", action="store_true", help="place extra braces in a nested directory")
+parser.add_argument("--no-ir", action="store_true")
 args = parser.parse_args()
-assert args.batches > 0 and args.workers > 0 and args.runs > 0
+assert args.batches > 0 and args.workers > 0 and args.runs > 0 and all(n >= 0 for n in args.sizes)
 executables = [os.path.abspath(p) for p in (args.baseline, args.candidate)]
 expected = "(0 0\n 1 1\n 4 2\n 9 3\n 16 4\n 25 5\n 36 6\n 49 7)"
 env = dict(os.environ)
 env.pop("KONA_NO_IR", None)
+if args.no_ir:
+    env["KONA_NO_IR"] = "1"
 
 
 def cpu():
@@ -33,12 +41,16 @@ def cpu():
 
 
 print(f"{args.batches} batches x 8 items, {args.workers} threads, "
-      f"{args.runs} alternating runs (median seconds)")
+      f"{args.runs} alternating runs (median seconds), lookup={args.lookup}, "
+      f"nested={args.nested}, IR={not args.no_ir}")
 print("extra braces | base wall | new wall | speedup | base CPU | new CPU")
-for size in (0, 50, 200, 500):
+body = {"named": "g[x],x", "symbol": "(.`g)[x],x",
+        "directory": "((.`.k)@`g)[x],x"}[args.lookup]
+prefix = ".k.extra." if args.nested else ""
+for size in args.sizes:
     source = ";".join(
-        [f"g{i}:{{x+{i}}}" for i in range(size)]
-        + ["g:{x*x}", "f:{g[x],x}", f"do[{args.batches};r:f':!8]", "r"]
+        [f"{prefix}g{i}:{{x+{i}}}" for i in range(size)]
+        + ["g:{x*x}", f"f:{{{body}}}", f"do[{args.batches};r:f':!8]", "r"]
     )
     timings = [[], []]
     for run in range(args.runs):

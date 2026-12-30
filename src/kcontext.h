@@ -5,8 +5,8 @@
 typedef struct KWorkerContext {
   K tree, gset, idx, anchors, args, who, port, client;
   S directory;
-  struct BindingChunk *lazy;
   K builtins[256];
+  struct BindingChunk *lazy;
 } KWorkerContext;
 extern KONA_TLS KWorkerContext *workerContext;
 extern I parallelAlloc;

@@ -120,6 +120,33 @@ shell preparation; no chunk evaluates K if any snapshot failed. Small
 snapshots use the same recipe on the coordinator, avoiding the extra
 rendezvous and sealing cost.
 
+Large sealed views also defer independent brace-function values in
+namespace dictionaries, including nested directories. The common graph
+version caches the candidate ranges: every private node of a candidate
+must form an exclusive contiguous graph with no raw-word relocations.
+The coordinator rechecks live references from chunk inputs, anchors
+and raw words on every batch; referenced candidates and aliased
+directories remain eager. Entry/name/attribute slots and directory
+order are still initialized before dispatch.
+
+A worker materializes a deferred graph on first value-slot lookup
+(including assignment, symbol/text evaluation and compiled global
+resolution). Shared payload references for deferred graphs are acquired
+only when the graph is installed; unused graphs need neither private K
+shells nor shared-edge reservations. Before a directory is exposed as
+a K value, the worker completes all remaining deferred bindings.
+Directory growth can relocate dictionary storage, so this exposure
+barrier tracks stable owning entry slots instead of dictionary addresses.
+The slot index is worker-local and cleared before releasing the
+namespace. It cannot escape with a result or survive into another batch.
+
+The readiness barrier still covers all eager preparation; a later
+allocation failure during lazy materialization aborts the batch even
+if user code traps the diagnostic. No partially installed graph is
+visible, and no work is retried in the parent. Small coordinator views,
+numeric jobs, and all ineligible callable graphs retain their old
+behavior. Actual savings depend on how many bindings are left unused.
+
 The per-chunk shell-address array, graph buffers, context record and word
 buffer are reused, but cleared of every K reference and borrowed address
 at job completion. Raw layout/scratch

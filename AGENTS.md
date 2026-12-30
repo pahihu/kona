@@ -987,3 +987,21 @@ when their semantics and context are identical to the general application.
   entries that can escape inside an ordinary result dictionary. Test
   shape changes, same-shape rebinds, namespace replacement, attributes,
   captured callables and retained dictionaries across warm batches.
+
+- Lazy worker binding candidates are pointer-free and versioned with the
+  common graph topology, not the current payloads. Only exclusive
+  contiguous brace graphs without raw words are deferred. Count all
+  common owning references and check every live chunk input, anchor
+  and raw-word target; a pin on a directory or its owner excludes all
+  descendants. Keep real entry/name/attribute shells and order. The
+  private NULL value slot is legal only until its first EVP lookup.
+  denameDirectory is for internal parser namespace traversal only;
+  denameD/denameS and irGlobalPath must complete lazy directories before
+  returning them as K values. Track the owning directory slot across
+  dictionary growth, not its old K pointer. Whole-directory exposure
+  completes all deferred bindings before ordinary dictionary operations.
+  Never bulk-reserve lazy shared edges; acquire them only when their
+  graph is wired. Treat deferred allocation failure as an unretryable
+  batch error, even if trapped inside K. Clear borrowed slot indices
+  before releasing the namespace and test actual deferral, live input
+  pins, nested growth/exposure, same-shape rebinds and failure recovery.
