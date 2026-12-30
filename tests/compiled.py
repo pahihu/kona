@@ -401,6 +401,30 @@ def test_qualified_bodies():
     print("Reusable qualified destination re-resolution: PASS")
 
 
+def test_primitive_over_all():
+    # Keep native convergence semantics, including empty/singleton
+    # arrays and native errors. Repeat on the same brace object.
+    cases = [
+        "f:{+//x};(f 1 2 3;f (1 2;3 4))",
+        "f:{+//x};f !0",
+        "f:{*//x};f ,2",
+        'f:{,//x};f ("ab";"cd")',
+        'f:{+//x};@[f;(1;"a");:]',
+        "+//2 3 4#1+!24",
+        ",//((1 2;3 4);(5 6;7 8))",
+        "*//2 2#1+!4",
+    ]
+    rng = random.Random(511)
+    for _ in range(25):
+        shape = " ".join(str(rng.randrange(1, 4)) for _ in range(3))
+        data = " ".join(str(rng.randrange(1, 4)) for _ in range(9))
+        for verb in ("+", "*", ","):
+            cases.append(f"f:{{{verb}//x}};a:{shape}#{data};(f[a];f[a])")
+    for expression in cases:
+        compare(expression)
+    print(f"Primitive over-all differential tests: {len(cases)} PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -1045,5 +1069,6 @@ if __name__ == "__main__":
     test_top_values()
     test_top_native()
     test_qualified_bodies()
+    test_primitive_over_all()
     if "--bench" in sys.argv[2:]:
         bench()

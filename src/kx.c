@@ -547,11 +547,14 @@ Z I irEmitAdverb(IRBuilder *b,V verb,V adv,I arity){
 }
 
 // Pack a primitive and short chain into byte-sized native dispatch indices.
-// Only outer each is admitted: e.g. +/' and +\\' apply native reduction/scan
-// to each subarray. No derived functions or word-list objects are built.
+// Outer each applies native reduction/scan to subarrays. Also admit
+// the primitive over-all idioms +//, *// and ,//; let dv_ex perform
+// native convergence rather than imposing a new reduction semantics.
 // Six indices fit in a K integer, even on a 32-bit host.
 Z I irChainValid(V *w,I n){
   if(n<3 || n>IR_CHAIN_MAX || !irAdverb(w[0],w[1],1))R 0;
+  if(n==3 && w[1]==(V)offsetOver && w[2]==(V)offsetOver &&
+     stringHasChar("+*,",verbsChar(w[0])))R 1;
   for(I i=2;i<n;i++)if(w[i]!=(V)offsetEach)R 0;
   R 1;
 }
@@ -2349,9 +2352,10 @@ Z K irExecute(IRProgram *p,K ir,K f,K **frame,K **globals,K *stack){
     if(op==IR_EACH_CHAIN){
       V words[IR_CHAIN_MAX+1];irChainDecode(arg,words);
       b=stack[--sp];
-      if(!grnt)grnt=ci(prnt);
+      I each=words[IR_CHAIN_MAX-1]==(V)offsetEach;
+      if(each && !grnt)grnt=ci(prnt);
       z=dv_ex(0,words+IR_CHAIN_MAX-1,b);
-      if(prnt==grnt)KSET(grnt,0)
+      if(each && prnt==grnt)KSET(grnt,0)
       cd(b);
       if(!z || fer>0)goto cleanup;
       stack[sp++]=z;z=0;continue;

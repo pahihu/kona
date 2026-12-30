@@ -114,6 +114,9 @@ Z void testsIR(){
     {"a:4","4"},
     {"(a;b)","(4;12 22 32)"},
     {"+[2;3]","5"},
+    {"+//2 3 4#1+!24","300"},
+    {"*//2 2#1+!4","24"},
+    {",//((1 2;3 4);(5 6;7 8))","1 2 3 4 5 6 7 8"},
   };
   DO(AE(topCases),
     I hits=irTopHits;
@@ -156,6 +159,15 @@ Z void testsIR(){
   result=X("a:12");irCheck("top-level assignment in current namespace",result&&result->t==1&&*kI(result)==12&&irTopHits==hits+1);cd(result);
   hits=irTopHits;
   result=X("a+3");irCheck("relative top-level namespace read",result&&result->t==1&&*kI(result)==15&&irTopHits==hits+1);cd(result);
+  // #98: parsing a fresh source after dynamic evaluation sees its
+  // assignments in the current namespace. Do not change the outer
+  // parser to create a late-bound bare name as a side effect.
+  result=X("x1:4;x2:9;x:2 5#\"y1:x1y2:x2\";.:'x");
+  K rowValues=X("4 9");
+  irCheck("dynamic rows return assigned values",result&&rowValues&&matchI(result,rowValues));
+  cd(result);cd(rowValues);
+  result=X("y1+y2");
+  irCheck("fresh parse sees relative dynamic bindings",result&&result->t==1&&*kI(result)==13);cd(result);
   d_=topContext;
   hits=irTopHits;
   result=X(".k.toptest.a+3");irCheck("qualified top-level namespace read",result&&result->t==1&&*kI(result)==15&&irTopHits==hits+1);cd(result);
@@ -1395,6 +1407,9 @@ Z void testsIR(){
   // Array shapes are native primitives; chained each delegates each
   // subarray to its original native reduction or scan.
   struct {S cold,warm,cv,wv;} arrays[]={
+    {"f:{+//x};f (1 2;3 4)","f ((1 2;3 4);(5 6;7 8))","10","36"},
+    {"f:{*//x};f (1 2;3 4)","f (2 3;4 5)","24","120"},
+    {"f:{,//x};f ((1 2;3 4);(5 6;7 8))","f (9 10;11 12)","1 2 3 4 5 6 7 8","9 10 11 12"},
     {"f:{&,/x};f (0 1;1 0)","f (1 0;0 1)","1 2","0 3"},
     {"f:{-+/&\\x};f 1 1 0","f 1 1 1 0","-2","-3"},
     {"f:{-+/&\\|\" \"=x};f \"abc    \"","f \"xy  \"","-4","-2"},

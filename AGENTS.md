@@ -282,9 +282,12 @@ when their semantics and context are identical to the general application.
   still decline (the _f exception is unchanged).
 - EACH_CHAIN encodes a primitive and up to five adverbs as checked
   byte-sized dispatch indices in a K integer, with at least two adverbs and
-  outer each only (e.g. +/' or +\' and nested each). Unpack a short
+  outer each (e.g. +/' or +\' and nested each), or exactly +//, *//,
+  ,// for the primitive over-all idioms. Unpack a short
   local array and call dv_ex once; retain native reduction and scan
-  kernels, not loops in bytecode. The last roles entry now contains
+  kernels and native convergence, not loops in bytecode. Only outer each
+  performs the native grandparent context transition; double-over does not.
+  The last roles entry now contains
   call-kind bits and a separate list-entry bit; mask the call-kind bits
   when deciding whether global slots can be borrowed.
 - For programs with a primitive each chain, no calls and no stores,
@@ -749,3 +752,12 @@ when their semantics and context are identical to the general application.
   invalidate CACHE_WD, which can borrow old dictionary-entry addresses
   even if the body begins with raw verbs. Retain immutable IR and validate
   its layout on entry; exercise repeated nested calls in both modes.
+
+- The second-pass historical survey records one review per observation in
+  tests/idiom-audit.csv; unresolved rows are not proposed language changes.
+  Dynamic evaluation creates bindings in the current namespace, but the
+  outer parser resolves bare names before execution. Preserve deferred
+  lookup through dot on text or symbol and visibility in subsequent
+  source entries. Do not execute statements during parsing to make #98
+  pass. The idiom gate checks both the diagnostic and separate-line
+  success.
