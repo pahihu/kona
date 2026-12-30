@@ -789,3 +789,27 @@ enlist, join and take. Data-only operands continue to use the native
 array kernels directly with no argument-list construction. No top-level
 cache, replacement array kernel or general closure engine is introduced.
 Captured-layout restrictions and unsupported raw/system forms remain.
+
+## General named adverbs and seeded primitive chains
+
+The numeric named-brace specialization remains unchanged for its valid
+inputs. If a target is a primitive, derived or composed descriptor, or
+an uninitialized binding to be assigned by the current source entry,
+lower through the general native application bridge instead of declining
+the whole program. Global targets are late bound at each use.
+
+The new verified IR_SEEDED_CHAIN opcode admits a whitelisted dyadic
+primitive, inner over/scan and outer each, for example `10 +/'rows`
+or `10 +\'rows`. It evaluates the RHS before the left, preserves
+the single-word and dyadic context transitions, and calls the existing
+native dv_ex on the raw dispatch chain. It does not instantiate a
+derived function or replace native array kernels. Only this three-word
+seeded-chain subset is admitted; arbitrary deeper dyadic chains,
+captured-layout context extensions and unsupported raw forms remain
+on words.
+
+DEBUG tests assert one-shot execution, cold compilation and warm reuse
+after removing CACHE_WD, target rebinding (primitive, derived and
+composed), exactly-once right-to-left effects, and recovery from a
+trapped failure without replay. The seeded differential cases include
+scalar/vector seeds, nested rows, empty inputs and error paths.

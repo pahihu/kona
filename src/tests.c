@@ -114,6 +114,9 @@ Z void testsIR(){
     {"a:4","4"},
     {"(a;b)","(4;12 22 32)"},
     {"+[2;3]","5"},
+    {"g:+;g/1 2 3","6"},
+    {"g:+/;g'(1 2;3 4)","3 7"},
+    {"10 +/'(1 2;3 4)","13 17"},
     {"+//2 3 4#1+!24","300"},
     {"*//2 2#1+!4","24"},
     {",//((1 2;3 4);(5 6;7 8))","1 2 3 4 5 6 7 8"},
@@ -1404,6 +1407,38 @@ Z void testsIR(){
   x=X("g:{x*2};f 5 6");expected=X("10 12");
   irCheck("callable target rebound to function resumes bytecode",x&&expected&&matchI(x,expected)
           &&f&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(f);
+  // Named native descriptors and nested seeded primitive chains are
+  // general applications, not the numeric brace-only specialization.
+  struct {S cold,warm,cv,wv;} extendedAdverbs[]={
+    {"g:+;f:{g/x};f 1 2 3","g:*;f 2 3 4","6","24"},
+    {"g:+;f:{x g/y};f[10;1 2 3]","g:*;f[2;3 4]","16","24"},
+    {"g:+/;f:{g'x};f (1 2;3 4)","g:*/;f (2 3;4 5)","3 7","6 20"},
+    {"g:2*+;f:{x g'y};f[1 2;3 4]","g:3*+;f[2 3;4 5]","8 12","18 24"},
+    {"f:{x +/'y};f[10 20;(1 2;3 4)]","f[20;(5 6;7 8)]","(13 23;17 27)","31 35"},
+    {"f:{x +\\'y};f[10;(1 2;3 4)]","f[20;(5 6;7 8)]","(10 11 13;10 13 17)","(20 25 31;20 27 35)"},
+    {"c:0;l:{c::(10*c)+1;x};r:{c::(10*c)+2;x};f:{(l x) +/'r y};f[10;(1 2;3 4)]",
+     "f[20;(5 6;7 8)]","13 17","31 35"},
+  };
+  DO(AE(extendedAdverbs),
+    x=X(extendedAdverbs[i].cold);f=X("f");ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+    K expected=X(extendedAdverbs[i].cv);
+    irCheck(extendedAdverbs[i].cold,x&&expected&&matchI(x,expected)&&ir&&ir->t==0);cd(expected);cd(x);
+    if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+    x=X(extendedAdverbs[i].warm);expected=X(extendedAdverbs[i].wv);
+    irCheck(extendedAdverbs[i].warm,x&&expected&&matchI(x,expected)&&ir&&ir->t==0
+        &&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
+  )
+  x=X("c");irCheck("seeded chain evaluates right before left exactly once",x&&x->t==1&&*kI(x)==2121);cd(x);
+  x=X("g:0;f:{g+:1;x +/'y};f[10;(1 2;3 4)]");f=X("f");cd(x);
+  ir=f&&f->t==7?kV(f)[CACHE_IR]:0;
+  if(f){cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;}
+  x=X("@[f[10;];(1 2;\"ab\");:]");
+  irCheck("seeded chain failure without replay",x&&x->t==0&&x->n==2&&kK(x)[0]->t==1&&*kI(kK(x)[0])==1
+          &&ir&&ir->t==0&&!kV(f)[CACHE_WD]);cd(x);
+  fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  x=X("g");irCheck("seeded chain failing call stores once",x&&x->t==1&&*kI(x)==2);cd(x);
+  x=X("f[20;(5 6;7 8)]");expected=X("31 35");
+  irCheck("seeded chain recovers warm",x&&expected&&matchI(x,expected)&&ir&&kV(f)[CACHE_IR]==ir&&!kV(f)[CACHE_WD]);cd(expected);cd(x);cd(f);
   // Array shapes are native primitives; chained each delegates each
   // subarray to its original native reduction or scan.
   struct {S cold,warm,cv,wv;} arrays[]={

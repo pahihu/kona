@@ -425,6 +425,37 @@ def test_primitive_over_all():
     print(f"Primitive over-all differential tests: {len(cases)} PASS")
 
 
+def test_extended_adverbs():
+    cases = [
+        "g:+;f:{g/x};a:f 1 2 3;g:*;b:f 2 3 4;(a;b)",
+        "g:+;f:{x g/y};f[10;1 2 3];g:*;f[2;3 4]",
+        "g:+/;f:{g'x};a:f (1 2;3 4);g:*/;b:f (2 3;4 5);(a;b)",
+        "g:2*+;f:{x g'y};a:f[1 2;3 4];g:3*+;b:f[2 3;4 5];(a;b)",
+        "g:+;g/1 2 3",
+        "g:+/;g'(1 2;3 4)",
+        "10 +/'(1 2;3 4)",
+        "f:{x +/'y};f[10 20;(1 2;3 4)]",
+        r"f:{x +\'y};f[10;(1 2;3 4)]",
+        "f:{x +/'y};@[f[10;];(1 2;\"ab\");:]",
+        "g:0;f:{g+:1;x +/'y};r:@[f[10;];(1 2;\"ab\");:];(g;r)",
+        "c:0;l:{c::(10*c)+1;x};r:{c::(10*c)+2;x};f:{(l x) +/'r y};z:f[10;(1 2;3 4)];(z;c)",
+        "f:{x +/'y};f[10;!0]",
+        r"f:{x +\'y};f[10;!0]",
+        "f:{x */'y};f[2;(1 2;3 4)]",
+        "f:{x ,/'y};f[10;(1 2;3 4)]",
+        "g:+;f:{g/x};f 1 2 3;g:{x+y};f 4 5",
+    ]
+    rng = random.Random(256)
+    for _ in range(25):
+        a,b = (rng.randrange(1,10) for _ in range(2))
+        data = " ".join(str(rng.randrange(1,10)) for _ in range(6))
+        for chain in ("+/'", r"+\'", "*/'"):
+            cases.append(f"f:{{x {chain}y}};v:2 3#{data};(f[{a};v];f[{b};v])")
+    for expression in cases:
+        compare(expression)
+    print(f"Extended native adverb differential tests: {len(cases)} PASS")
+
+
 def test():
     # Cover right-to-left arithmetic, explicit parameters, projection,
     # vector inputs, conditionals, errors and unsupported code fallback.
@@ -1070,5 +1101,6 @@ if __name__ == "__main__":
     test_top_native()
     test_qualified_bodies()
     test_primitive_over_all()
+    test_extended_adverbs()
     if "--bench" in sys.argv[2:]:
         bench()

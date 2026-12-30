@@ -761,3 +761,28 @@ when their semantics and context are identical to the general application.
   source entries. Do not execute statements during parsing to make #98
   pass. The idiom gate checks both the diagnostic and separate-line
   success.
+
+### General named adverbs and seeded nested primitive chains
+
+- Select the numeric CALL_ADV1/CALL_ADV2 specialization only if the
+  global's currently resolved value is a brace function and the existing
+  direct-operand and adverb restrictions hold. Other targets use
+  IR_PREFIX/IR_INFIX (or staged FINISH_INFIX), including primitive,
+  derived and composed descriptors and a parser-created nil binding
+  subsequently assigned in the same source entry. The general target
+  role resolves the current binding at use; do not capture its address
+  or force the specialized brace-only preflight on other callables.
+- IR_SEEDED_CHAIN handles a raw whitelisted dyadic primitive followed
+  by over or scan and one outer each. Stage the RHS single-word context
+  before evaluating the left word; then perform dyadicContext(left)
+  and call dv_ex with the raw dispatch chain. Do not construct a
+  derived-function object, scalarize arrays or perform the monadic
+  outer-each grandparent transition. The verifier checks the three
+  indices and consumes two owned operands, producing one result.
+  Captured-layout eligibility and arbitrary deeper dyadic chains
+  remain conservative.
+- The third-pass idiom audit documents all 12 former investigation rows
+  with deterministic tests for the explicit adaptations. Preserve
+  integer division and the existing SVD relative cutoff; when the
+  design is underdetermined sum only over actual RHS observations,
+  not padded SVD rows. No historical oracle was changed.
