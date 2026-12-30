@@ -257,9 +257,18 @@ Z I mark_number(S s,I n,I i,I*m)
   R c;
 }
 
+/* A prefix debugger marker belongs to the expression, not to the
+ * preceding verb. Spaces after a separator do not change its meaning. */
+Z I debugPrefix(S s,I i,I*m){
+  I j=i;while(j && (s[j-1]==' ' || s[j-1]=='\t'))j--;
+  R !j || ABS(m[j-1])==MARK_END || (j<i && s[j-1]==':');
+}
 Z I mark_adverb(S s,I n,I i,I*m){
   C c=s[i];
-  R m[i]?0:s[i-1]!=' '&&s[1]!=')'&&(c=='/'||c=='\\'||c=='\'')?i<n-1&&s[i+1]==':'?2:1:0; }
+  if(m[i] || (c!='/' && c!='\\' && c!='\''))R 0;
+  if((c=='\\'||c=='\'') && debugPrefix(s,i,m) && i+1<n && s[i+1]!=':')R 1;
+  R (!i || s[i-1]!=' ') && s[1]!=')'?i<n-1&&s[i+1]==':'?2:1:0;
+}
 
 Z I mark_verb(S s,I n,I i,I*m)
 {
@@ -279,7 +288,7 @@ Z I mark_verb(S s,I n,I i,I*m)
   }
   if(c>1)R 1+c;
 
-  if( s[i]=='\\' && (s[i-1]==' ' || s[i+1]==')' )) R 1;
+  if( s[i]=='\\' && ((i && s[i-1]==' ') || s[i+1]==')' )) R 1;
 
   c=0; //primitive verbs + - includes verb ":"
   if(isCharVerb(s[i])){c++;if(0)EAT_SPACES}
@@ -336,10 +345,10 @@ Z I syntaxChk(S s) {
   if(i>=n-1)R 0;
   for(j=i+1;j<n;++j) if(s[j]!=' ')break;  //2nd non-blank (if it exists)
   if(s[i]=='\\' && s[j]=='\\') R 0;
-  if((s[i]=='\'' && s[j]!='\"') || j==n) R 1;
+  if(j==n) R 1;
   for(i=0;i<n;++i) {
     if(s[i]=='\"')break;
-    if(s[i]=='\013' || s[i]=='\014' || (s[i]=='\'' && s[i-1]==';') || (i>1 && s[i]=='\'' && s[i-2]=='\\'))R 1;}
+    if(s[i]=='\013' || s[i]=='\014' || (i>1 && s[i]=='\'' && s[i-2]=='\\'))R 1;}
   if(n>1 && s[n-1]=='\'' && s[n-2]==':') R 1;
   if(n>1){for(i=1;i<n;++i){
     if(s[i]==',' && s[i-1]=='\\') R 1;

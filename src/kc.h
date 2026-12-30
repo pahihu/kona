@@ -86,3 +86,8 @@ extern S HOST_IFACE;
 
 extern I parallelTasks;
 I parallelSet(S s);
+
+I stepLines(FILE *f);
+I krStepLines(K records);
+I debugStepWait(void);
+I debugStopWait(void);

@@ -63,6 +63,31 @@ Z V ex_(V a,I r);
 Z int cirValRef(K *p,K y);
 K kdef(I n);
 
+/* A step request names a live binding, not a cached function pointer.
+ * Keep it armed until a fully supplied call actually enters that brace. */
+Z S stepName=0,stepDirectory=0;
+Z I stepActive=0;
+Z I debugStepping(void){R stepName || stepActive;}
+K debugArm(S name){
+  K *slot=denameS(d_,name,0);
+  if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3)R kerr("step target");
+  stepName=sp(name);stepDirectory=d_;
+  O("step armed: %s\n",name);R _n();
+}
+Z I debugEnter(K f){
+  if(stepActive || !stepName || inThreadTask())R 0;
+  K *slot=denameS(stepDirectory,stepName,0);
+  if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3 || kVC(*slot)!=kVC(f))R 0;
+  stepName=0;stepActive=1;
+  O("step function: ");show(f);R 1;
+}
+Z I debugStatement(I position){
+  if(!stepActive)R 1;
+  O("statement %lld\n",(long long)position);
+  if(debugStepWait())R 1;
+  debugCancel("step abort");R 0;
+}
+
 KONA_TLS I fer=0;    // Flag Early Return
 KONA_TLS I fer1=0;
 KONA_TLS I fwh=0;    // Flag While
@@ -1910,7 +1935,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
 
 Z I irReady(K ir,K f,K tree,K **globals){
   if(reactiveEnabled || !KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
-     || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
+     || debugStepping() || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
   // Pure primitive chains and join-over may consume materialized nested arrays.
   // Check only the top-level type; native kernels own element validation.
@@ -2869,7 +2894,7 @@ Z I parallelWorkersRun(ParallelJob *jobs,I n,void *(*run)(void *),I general){
 // No parser pointers, error state or lexical references survive a batch.
 Z void parallelResetExecution(I general){
   fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=fom=nfam=fnci=0;
-  fam=1;fnc=0;errmsg[0]=0;
+  fam=1;fnc=0;errmsg[0]=0;signalError=debugCancelled=0;
   memset(fncp,0,sizeof(fncp));
   irActive=0;irCalls=0;
 #ifdef DEBUG
@@ -3640,7 +3665,7 @@ Z void *parallelGeneralThread(void *arg){
     }
     kK(j->output)[i]=z;
   }
-  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
+  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",*errmsg?errmsg:"signal");
   KSET(prnt,0);KSET(grnt,0);KSET(cls,0);KSET(encf,0);
   // Release private caches and snapshots before returning the allocator lanes.
   parallelResetExecution(1);
@@ -3729,13 +3754,13 @@ Z I parallelPlan(ParallelPlan *plan,V *p,K x){
     K tree=irFreshTree(f);U(tree)
     K copy=kclone(f);M(copy,tree)
     S savedLine=lineB;I savedFll=fll,savedFer=fer,savedIR=KONA_IR;
-    C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
+    I savedSignal=signalError,savedCancel=debugCancelled;C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
     // Name metadata is required even if ordinary bytecode dispatch is
     // disabled: this verified private program is the thread safety gate.
     KONA_IR=1;
     K fw=wd_(kC(code),code->n,&tree,copy);
     KONA_IR=savedIR;
-    lineB=savedLine;fll=savedFll;fer=savedFer;memcpy(errmsg,savedError,sizeof(savedError));
+    lineB=savedLine;fll=savedFll;fer=savedFer;memcpy(errmsg,savedError,sizeof(savedError));signalError=savedSignal;debugCancelled=savedCancel;
     ir=fw?irCompile(copy,fw,tree):0;
     cd(fw);cd(tree);cd(copy);
   }
@@ -3804,7 +3829,7 @@ Z void *parallelThread(void *arg){
 done:
   if(plan->program){DO(kK(plan->program)[1]->n,cd(constants[i])) DO(q.ng,cd(globals[i]))}
   cd(bound);
-  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
+  if(fer==2)snprintf(j->error,sizeof(j->error),"%s",*errmsg?errmsg:"signal");
   parallelResetExecution(0);parallelWorker=0;parallelPoolLeaveCached();R 0;
 }
 
@@ -3846,7 +3871,7 @@ Z void parallelChild(ParallelJob *j){
     if(bytes<=0 || (uI)bytes>SIZE_MAX || !(buf=calloc(1,(size_t)bytes)))ME;
     else if(wrep(z,buf,0)!=bytes)NE;
   }
-  if(fer==2){snprintf(j->error,sizeof(j->error),"%s",errmsg);bytes=0;}
+  if(fer==2){snprintf(j->error,sizeof(j->error),"%s",*errmsg?errmsg:"signal");bytes=0;}
   I ok=parallelIO(fd,j->error,sizeof(j->error),1) &&
        parallelIO(fd,&bytes,sizeof(bytes),1) &&
        (!bytes || parallelIO(fd,buf,(size_t)bytes,1));
@@ -3874,7 +3899,7 @@ Z I parallelRead(ParallelJob *j){
 
 Z K eachParallel(V *p,K b){
   if(!parallelTasks || parallelDepth || b->t>0 || !b->n ||
-     fCheck || KONA_DEBUG || !strcmp(fBreak,"s"))R each2(0,p,b);
+     debugStepping() || fCheck || KONA_DEBUG || !strcmp(fBreak,"s"))R each2(0,p,b);
   I n=MIN(ABS(parallelTasks),b->n);
   ParallelPlan plan={0};
   // General functions, captures and nonnumeric data use private interpreter
@@ -4220,7 +4245,7 @@ Z K vfKnown(V q, K g,I known)
       if(stk > 2e6){kerr("stack"); GC; }
       stk++;
 
-      I j=0; K*e; K fw;
+      I j=0; K*e; K fw; I stepping=0;
 
       K otree=0;
       if(!(tree=kV(f)[CACHE_TREE])) {  //could merge this and and CACHE_WD check by duplicating the arg merge DO
@@ -4294,8 +4319,10 @@ Z K vfKnown(V q, K g,I known)
         goto clear_args;
       }
 
+      stepping=debugEnter(f);
       ci(fw); stk1++; z=ex(fw); stk1--;
 clear_args:
+      if(stepping)stepActive=0;
       // pahihu: tree may be released here, we do not hold a reference on it !!!
       // 'perm' test succeeds in TEST, caused DE in RELEASE
       tree=otree?(prnt?kV(prnt)[CACHE_TREE]:0):kV(f)[CACHE_TREE];
@@ -4412,7 +4439,7 @@ KONA_TLS I irTopHits=0;
 // executes; NULL after execution is an error, never a fallback signal.
 Z I irTopEligible(){
   R !reactiveEnabled && KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
-     && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
+     && !debugStepping() && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
 }
 /* Persistent script tier. The in-memory record is
  * [normalized source; parser names; create flags; suppress result; program].
@@ -4564,7 +4591,7 @@ K krCompileEntry(S source){
   extern KONA_TLS I fdc;
   K savedTree=KTREE;S savedDir=d_,savedA=lineA,savedB=lineB;
   I old[]={fll,fbr,fbs,fdc,fer,fer1,KONA_IR,KONA_DEBUG,reactiveEnabled};
-  C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
+  I savedSignal=signalError,savedCancel=debugCancelled;C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
   KTREE=scratch;d_=sp(".k");fll=fbr=fbs=fdc=fer=fer1=KONA_DEBUG=0;KONA_IR=1;reactiveEnabled=0;
   krParsing=1;krNames=names;krCreates=creates;
   K a=wdTop(source,text->n),program=0;
@@ -4580,7 +4607,7 @@ K krCompileEntry(S source){
   krParsing=0;krNames=krCreates=0;
   cd(KTREE);KTREE=savedTree;d_=savedDir;lineA=savedA;lineB=savedB;
   fll=old[0];fbr=old[1];fbs=old[2];fdc=old[3];fer=old[4];fer1=old[5];KONA_IR=old[6];KONA_DEBUG=old[7];reactiveEnabled=old[8];
-  memcpy(errmsg,savedError,sizeof(savedError));
+  memcpy(errmsg,savedError,sizeof(savedError));signalError=savedSignal;debugCancelled=savedCancel;
   if(program){
     K globals=kK(program)[2];I valid=1;
     DO(globals->n,I found=0;DO2(names->n,if(kS(globals)[i]==kS(names)[j]){found=1;break;})
@@ -4769,7 +4796,7 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
                      //Reverse execution/return multiple (paren not function or script) "list notation"  {4,5,6,7} -> {:,if,while,do}
 {
   VCHK(k);
-  I n=0, e=1, i,a,b;
+  I n=0, e=1, i,a,b,statement=0;
   while(v[n])if(bk(v[n++]))e++;
   b=e>1;
 
@@ -4778,7 +4805,7 @@ Z K _ex0(V*v,K k,I r,int _f) //r: {0,1,2} -> {code, (code), [code]}
   {
     CS(0, for(i=-1;i<n;i++)                      //  c:9;a+b;c:1
             if(-1==i||bk(v[i])){
-              cd(z); frg++; x=ex1(v+1+i,0,&i,n,1); frg--;
+              cd(z); if(stepActive && !debugStatement(++statement))CDk(R 0); frg++; x=ex1(v+1+i,0,&i,n,1); frg--;
               if(!frg){encp=0;
                 if(encf)KSET(encf,0)
                 if(grnt)KSET(grnt,0)}
@@ -4930,13 +4957,16 @@ K ex1(V*w,K k,I*i,I n,I f)//convert verb pieces (eg 1+/) to seven-types, default
   if(offsetColon==w[0] && (UI)w[1]>DT_SIZE && (UI)w[2]>DT_SIZE && fwh==0)
     {fer=1; if(f)*i=n; else *i=-1; if(reactiveEnabled && !reactiveRead(w[1]))R 0; K tmp=*(K*)*(w+1); R ci(tmp); }
   //if(in(*w,adverbs)) R NYI;//Adverb at beginning of snippet eg '1 2 3 or ;':1 2 3; or 4;\1+1;4
-  if( DT_ADVERB_OFFSET<=(L)*w && (L)*w<DT_VERB_OFFSET && offsetScan!=(L)*(w+1)) {
-    if(offsetScan==(L)*w) {
-      if(0==strcmp(fBreak,"n")) R ex2(w+1,k);
-      if(0==strcmp(fBreak,"t")) R ex2(w+1,k);
-      if(0==strcmp(fBreak,"s")) { fer=1; R ex2(w+1,k); } }
-    else if((V)offsetEach==*w) { if(3==ABS((*(K*)(w)[1])->t)) R ci(*(K*)(w)[1]); else R _n(); }
-    else  R NYI; }
+  if(DT_ADVERB_OFFSET<=(L)*w && (L)*w<DT_VERB_OFFSET && offsetScan!=(L)*(w+1)) {
+    if(offsetScan==(L)*w || offsetEach==(L)*w){
+      if(!w[1] || bk(w[1]))R SYE;
+      K x=ex2(w+1,k);U(x);
+      if(fer>0){R x;}
+      K z=offsetScan==(L)*w?tr_st(x):signalValue(x);
+      cd(x);R z;
+    }
+    else R NYI;
+  }
 
   I c=0; while(w[c] && !bk(w[c])){c++; if(offsetColon==w[c-1])break;} //must break or assignment is n^2  (a:b:c:1)
 
@@ -5020,7 +5050,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
     if(1!=sva(v[1])){d=ex1(v+(offsetColon==v[1]?2:3),k,0,0,1); }   // oom -- except it's ok for d to be 0 elsewhere
     d=bk(d)?0:d;
 
-    if(fer>0) { cd(c); cd(d); cd(b); R _n(); }
+    if(fer>0) { cd(c); cd(d); cd(b); R fer==2 && signalError?0:_n(); }
 
     if(KONA_DEBUG){
       O("-------------------\n");
@@ -5041,7 +5071,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   // O("DBG: v[0]=%p v[1]=%p sva(v[0])=%lld cva(v[1])==%lld\n",v[0],v[1],sva(v[0]),cva(v[1]));
   if(!sva(v[0]) && (i || 2==cva(v[1]))) {  //na+. or nv. case  (n noun, a adverb, + means regex one+ and . means regex anything )
     K t0;
-    t2=ex2(v+2+i,k); if(fer>0 && strcmp(errmsg,"undescribed")) R t2;
+    t2=ex2(v+2+i,k); if(fer>0 && (signalError || strcmp(errmsg,"undescribed"))) R t2;
        //these cannot be placed into single function call b/c order of eval is unspecified
     // O("DBG: t2=%p\n",t2);
     t3=ex_(v[1],1);
@@ -5055,7 +5085,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
             //Not thread-safe. Adding ex_ result to LOCALS on 7-1 is probably better. See below
     v[1]=VA(t3)?t3:(V)&t3;
     // O("\n%s:%d v=%p *v=%p",__FILE__,__LINE__,v,*v);fflush(stdout);
-    t0=ex_(*v,1); if(fer>0 && strcmp(errmsg,"undescribed")){cd(t2); if(!VA(t3))cd(t3); R(t0);}
+    t0=ex_(*v,1); if(fer>0 && (signalError || strcmp(errmsg,"undescribed"))){cd(t2); if(!VA(t3))cd(t3); R(t0);}
     dyadicContext(t0);
     if(!prnt && t0->t==7 && t0->n==3)prnt=ci(t0);
     if(*(v+1+i)==offsetDot && t0->t==7 && t0->n==1 && kK(kK(t0)[CODE])[1]==(V)offsetEach) {

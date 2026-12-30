@@ -57,3 +57,5 @@ extern I parallelLazyDeferred,parallelLazyMaterialized,parallelLazyLayoutBuilds,
 extern I parallelWorkerPrepared,parallelWorkerEvaluated,parallelSnapshotFailWorker,parallelSnapshotFailAt;
 extern KONA_TLS I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif
+
+K debugArm(S name);

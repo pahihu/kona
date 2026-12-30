@@ -25,7 +25,10 @@ extern SOCKET listener;
 #endif
 
 KONA_TLS C errmsg[256];
-extern K kerr(cS s){ if(strcmp(s,"undescribed"))fer=2; R snprintf(errmsg,256,"%s",s),(K)0; }
+KONA_TLS I signalError=0,debugCancelled=0;
+K ksignal(cS s){signalError=1;debugCancelled=0;fer=2;snprintf(errmsg,sizeof(errmsg),"%s",s);R 0;}
+K debugCancel(cS s){ksignal(s);debugCancelled=1;R 0;}
+extern K kerr(cS s){ signalError=debugCancelled=0;if(strcmp(s,"undescribed"))fer=2; R snprintf(errmsg,256,"%s",s),(K)0; }
 
 Z K XN(S s,I n);
 
@@ -89,8 +92,16 @@ K over(){R 0;} K scan(){R 0;} K each(){R 0;}
 K tr_st(K x){   //trace_stop
   if(inThreadTask())R kerr("parallel side effect");
   if(0==strcmp(fBreak,"t"))show(x);
-  if(0==strcmp(fBreak,"s")){O("stop\n"); O("%s\n",lineA); check();}
+  if(0==strcmp(fBreak,"s")){O("stop\n"); if(lineA)O("%s\n",lineA); if(!debugStopWait())R debugCancel("stop abort");}
   R ci(x); }
+/* Keep the existing dispatch ABI: prefix each is recognized by ex1
+ * as Signal, not added as a new ordinary primitive. */
+K signalValue(K x){
+  if(x->t==4)R ksignal(*kS(x));
+  if(x->t==-3)R ksignal(kC(x));
+  if(x->t==3){C text[2]={*kC(x),0};R ksignal(text);}
+  R TE;
+}
 K rtrn(K x) {fer=1; R ci(x);}
 K eachright(){R 0;} K eachleft(){R 0;} K eachpair(){R 0;}
 

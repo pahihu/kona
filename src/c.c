@@ -4,6 +4,7 @@
 #include "km.h"
 #include "c.h"
 #include "kc.h"
+#include "kx.h"
 #include "kbuild.h"
 #include "ks.h"
 #include "kr.h"
@@ -106,7 +107,7 @@ Z K compileScript(S name){
   R krCompileFile(source,destination);
 }
 
-K load(S s)
+Z K loadMode(S s,I step)
 {
   C path[PATH_MAX+1];
   if(!scriptPath(s,0,path)){O("%s: file not found\n",s);R _n();}
@@ -117,16 +118,37 @@ K load(S s)
   if(krSuffix(path,".kr")){
     K records=krReadFile(path);
     if(!records)goto cleanup;
-    I status=krLines(records);cd(records);if(status<0){r=ME;goto cleanup;}
+    I status=step?krStepLines(records):krLines(records);cd(records);if(status<0){r=ME;goto cleanup;}
   }else{
     FILE *f=fopen(path,"r");if(!f){r=FE;goto cleanup;}
-    lines(f);if(fclose(f)){r=FE;goto cleanup;}
+    if(step)stepLines(f);else lines(f);if(fclose(f)){r=FE;goto cleanup;}
   }
   if(fCmplt==1){kerr("open-in-next-line");oerr();}
   kerr("undescribed");fer=fer1=0;r=_n();
 cleanup:
   scrLim--;fLoad=ofLoad;fCmplt=ofCmplt;d_=old_;
   R r;
+}
+
+K load(S s){R loadMode(s,0);}
+
+/* Only a complete signed decimal argument belongs to each-parallel. */
+Z I stepNumber(S s){
+  if(*s=='+' || *s=='-')s++;
+  if(!isdigit((UC)*s))R 0;
+  while(isdigit((UC)*s))s++;
+  while(isspace((UC)*s))s++;
+  R !*s;
+}
+Z K backslash_s(S s){
+  while(isspace((UC)*s))s++;
+  if(!*s)R Ki(parallelTasks);
+  if(stepNumber(s)){if(!parallelSet(s))R DOE;R _n();}
+  S end=s+strlen(s);while(end>s && isspace((UC)end[-1]))end--;
+  if(*end){s=spn(s,end-s);if(!s)R ME;}
+  C path[PATH_MAX+1];
+  if(scriptPath(s,0,path))R loadMode(s,1);
+  R debugArm(s);
 }
 
 K precision(UI n){if(n>PPMAX)R DOE; PPON=n!=0; PP=PPON?n:PPMAX; R _n();}
@@ -149,7 +171,7 @@ K backslash(S s, I n, K*dict)
       "\\:        I/O verb help\n"
       "\\_        reserved word help\n"
       "\\.        assignment/amend, function, control flow help\n"
-      "\\b [s|t]  show/set break mode (stop|trace|none)\n"
+      "\\b [s|t|n]  show/set break mode (stop|trace|none)\n"
       "\\d [d|^]  change k directory (^=previous)\n"
       "\\e [n]    show/set error flag (0=off,1=on,2=exit)\n"
       "\\i [name] list invalid dependencies or direct dependents of name\n"
@@ -158,6 +180,7 @@ K backslash(S s, I n, K*dict)
       "\\p [n]    show/set print precision (0=full)\n"
       "\\r [s]    show/set random seed (0=random)\n"
       "\\s [n]    show/set each-parallel subtasks (+threads, -processes, 0=serial)\n"
+      "\\s file   step-load a script; \\s name arms a brace function\n"
       "\\t [n]    show/set timer interval in msec (0=disable)\n"
       "          calls niladic .m.ts\n"
       "\\t e      measure runtime of some k expression\n"
@@ -290,9 +313,9 @@ K backslash(S s, I n, K*dict)
               "do[m;e1;...;en] do all e m times. do[100;f[i];i+:1] \n"
               "while[x;e1;...;en] while x do e.  while[a>b; f a; a-:1] \n"
               "/ starts a comment. Must begin a line or have a space before\n"
-              "\\ is trace when beginning an expression inside a function (todo)\n"
+              "\\ is stop/trace when beginning an expression inside a function\n"
               ": is early return when beginning an expression inside a function\n"
-              "' is signal (todo)\n"
+              "' x signals an error (symbol or character message)\n"
               );
       )
       CS('_',
@@ -467,7 +490,7 @@ K backslash(S s, I n, K*dict)
       CS('m',R NYI) //shows nonstandard system commands
       CS('p',if(*t){I p; P(!StoI(t,&p),TE); R precision(p);} else R precision_();)
       CS('r',if(*t){I r; P(!StoI(t,&r),TE); seedPRNG(r); R _n();} else {seedPRNG(SEED); R Ki(SEED);})
-      CS('s',if(!*t)R Ki(parallelTasks);if(!parallelSet(t))R DOE;R _n())
+      CS('s',R backslash_s(t))
       CS('t',R backslash_t(t)) //TODO: also \t [digits]
       CS('v',R backslash_v(s,n,dict))
       CS('w',R backslash_w(s)) //used,allocated,mapped. lfop: Linux & 'ps' use /proc/self/stat or /proc/<MY_PID>/stat

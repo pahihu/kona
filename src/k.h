@@ -130,3 +130,10 @@ K TABLE_END();
 void nfinish();
 I rc(K x);
 K _hash(K x);
+
+K tr_st(K x);
+K signalValue(K x);
+K ksignal(cS s);
+extern KONA_TLS I signalError;
+K debugCancel(cS s);
+extern KONA_TLS I debugCancelled;

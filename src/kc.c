@@ -41,7 +41,7 @@ I KONA_DEBUG=0;
 I KONA_QUIET=0;
 
 Z I randomBits();
-I oerr(){R O("%s %s\n",errmsg,"error");}
+I oerr(){if(signalError)R O("%s\n",errmsg);R O("%s %s\n",errmsg,"error");}
 
 volatile sig_atomic_t interrupted=0;
 I scrLim=0;           //script load limit
@@ -285,7 +285,31 @@ I lines(FILE*f) {
   S a=0;I n=0;PDA p=0; fln=1; while(-1!=line(f,&a,&n,&p)){fln=0;} R 0;}
     //You could put lines(stdin) in main() to have not-multiplexed command-line-only input
 
-Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
+/* Step waits only for an empty line or abort. Do not evaluate debugger
+ * input in the active parser/activation context. */
+I debugStepWait(void){
+  S s=0;I n=0,c;
+  for(;;){
+    O("step [Return/\\ abort] ");fflush(stdout);
+    c=getline_(&s,&n,stdin);
+    if(c<0 || (s[0]=='\\' && (s[1]=='\n'||s[1]=='\r'||!s[1]))){free(s);R 0;}
+    if(s[0]=='\n'||s[0]=='\r'||!s[0]){free(s);R 1;}
+  }
+}
+/* Stop is a live continuation, unlike the legacy error monitor which
+ * is entered after the evaluator unwinds. Do not reenter the evaluator
+ * from this prompt: that would overwrite the suspended activation. */
+I debugStopWait(void){
+  S s=0;I n=0,c;
+  for(;;){
+    O(">  ");fflush(stdout);
+    c=getline_(&s,&n,stdin);
+    if(c<0 || (s[0]=='\\' && (s[1]=='\n'||s[1]=='\r'||!s[1]))){free(s);R 0;}
+    if(s[0]==':' && (s[1]=='\n'||s[1]=='\r'||!s[1])){free(s);R 1;}
+    O("enter : to resume or \\ to abort\n");
+  }
+}
+Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record,I step) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
   S s=0; I b=0,c=0,m=0; K k; F d;
 
   //kluge:  isatty() fails using mingw-10.0 with msys2
@@ -305,11 +329,19 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just execut
     perror("Lock mutex in line()"); abort();}
   fbr=fer=0;fam=1;nfam=0;
   if(c==-1)GC;
+  if(step){
+    S source=record?*a:s;
+    O("%s%s",source,source[0]&&source[strlen(source)-1]=='\n'?"":"\n");
+    if(!debugStepWait()){c=-1;fCmplt=0;GC;}
+  }
   if(!record){
   if(fln&&(s[0]=='#' && s[1]=='!')) GC;
+  if(fCheck && s[0]=='\'' && s[1]=='\n'){
+    fCheck--;free(s);pthread_mutex_unlock(&execute_mutex);R 0;
+  }
   if(s[0]=='\\' && s[1]=='\n') {
     if(!fCheck&&fLoad) { c=-1; GC; }   //escape file load
-    if(fCheck) { fCheck--;pthread_mutex_unlock(&execute_mutex);R 0; }   //escape suspended execution with single backslash
+    if(fCheck) { fCheck--;free(s);pthread_mutex_unlock(&execute_mutex);R 0; }   //escape suspended execution with single backslash
     if(*a) GC; }                    //escape continue with single backslash
   appender(a,n,s,c);         //"strcat"(a,s)
   I v=complete(*a,*n,p,0);   //will allocate if p is null
@@ -337,9 +369,10 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just execut
  cleanup:
   if(fCheck && !record && (!s || !*s || s[strlen(s)-1]<0)) exit(0);
   S ptr=0;
-  if(!strcmp(errmsg,"value"));
-  else if(strcmp(errmsg,"undescribed") && fer!=-1) { oerr(); I ctl=0;
-    if(fError){
+  if(!signalError && !strcmp(errmsg,"value"));
+  else if((signalError || strcmp(errmsg,"undescribed")) && fer!=-1) { oerr(); I ctl=0;
+    if(fCheck && signalError && *a && (*a)[0]=='\'')fCheck--;
+    else if(fError && !debugCancelled){
       if(2==fError)exit(1);
       if(lineA){
         if(fnc){ I cnt=0,i;
@@ -373,10 +406,21 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just execut
     perror("Unlock mutex in line()"); abort();}
   R c; }
 
-I line(FILE*f,S*a,I*n,PDA*p){R lineImpl(f,a,n,p,0);}
+I line(FILE*f,S*a,I*n,PDA*p){R lineImpl(f,a,n,p,0,0);}
 I krLines(K records){
   S a=0;I n=0;PDA p=0;
-  DO(records->n,if(lineImpl(0,&a,&n,&p,kK(records)[i])<0)R -1)
+  DO(records->n,if(lineImpl(0,&a,&n,&p,kK(records)[i],0)<0)R -1)
+  R 0;
+}
+
+I stepLines(FILE*f){
+  S a=0;I n=0;PDA p=0;fln=1;
+  while(lineImpl(f,&a,&n,&p,0,1)>=0)fln=0;
+  fln=0;R 0;
+}
+I krStepLines(K records){
+  S a=0;I n=0;PDA p=0;
+  DO(records->n,if(lineImpl(0,&a,&n,&p,kK(records)[i],1)<0)break;)
   R 0;
 }
 
