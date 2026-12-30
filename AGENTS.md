@@ -1036,3 +1036,15 @@ when their semantics and context are identical to the general application.
   any newly compiled or fallback constructs in KR.md. Run make test-kr
   in addition to the normal debug, compiled, idiom, parallel and reactive
   regressions.
+
+- .kr V2 writes canonical bounded varints and pools exact typed data and
+  symbol definitions. Keep V1 readable. Validate the unique data trees
+  before using any native references; don't rewalk a shared nested data
+  tree per instruction. Materialize the native program directly.
+- A record definition may be referenced repeatedly only without mutable
+  brace templates. Keep brace context, declaration and memo identity
+  private; share only immutable constants with normal ci/cd and COW.
+  Never memoize execution or resolved global slots. Validate every
+  definition and occurrence before starting evaluation; bound every
+  length, count, operand and reference. Benchmark repeated and distinct
+  entries and native array workloads against the previous format.
