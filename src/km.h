@@ -91,13 +91,11 @@ I kRefWord(K x);
 #endif
 #define rc(x) ((x)?(kRefWord(x)&~K_SHARED_REF)>>8:0)
 // A published child can have rc==1 when its sole owning list is shared.
-// Uniqueness alone therefore does not permit mutation during a batch.
-static inline I kReadOnly(K x){R parallelAlloc && x && (kRefWord(x)&K_SHARED_REF)!=0;}
-static inline I kWritable(K x){
-  if(!x)R 0;
-  I c=kRefWord(x);
-  R (c&~(K_SHARED_REF|255))==256 && (!parallelAlloc || !(c&K_SHARED_REF));
-}
+// The list can outlive the join and still have several owners. Keep the
+// publication bit sticky until the object is replaced/freed; only the
+// reference-count *updates* can become non-atomic after joining.
+static inline I kReadOnly(K x){R x && (kRefWord(x)&K_SHARED_REF)!=0;}
+static inline I kWritable(K x){R x && (kRefWord(x)&~(I)255)==256;}
 
 void shareK(K x); // Only before workers launch; no mutation after publication.
 typedef struct KMapping KMapping;

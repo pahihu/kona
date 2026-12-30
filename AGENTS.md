@@ -923,7 +923,9 @@ when their semantics and context are identical to the general application.
   atomic updates (or a pool lock fallback); private counts use ordinary
   arithmetic. A published child can have rc==1 if the shared container
   owns its sole reference: never infer writability from rc alone; use
-  kWritable/kReadOnly in mutating/reuse paths. Copy published lists along
+  kWritable/kReadOnly in mutating/reuse paths. The publication bit stays
+  set after join as long as that object exists: an aliased returned list
+  can still hold its child's only reference. Copy published lists along
   the changed amendment path, not their untouched descendants. Append
   detaches the published object and retains old storage until its source
   bytes are consumed; never memcpy a concurrently changing refcount word.

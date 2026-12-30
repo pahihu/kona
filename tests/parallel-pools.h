@@ -128,6 +128,14 @@ Z I sharedCowTest(void){
   DO(4,if(i<started){if(!jobs[i].ok)ok=0;}else cd(jobs[i].source))
   if(rc(x)!=1 || rc(v)!=1 || x->n!=1 || v->n!=3 ||
      kI(v)[0]!=1 || kI(v)[1]!=2 || kI(v)[2]!=3)ok=0;
+  // The result may keep several references to one list after join.
+  // Its sole owning reference to v does not make v safe for destructive
+  // reuse, even though no task is running now.
+  K alias=ci(x);
+  K r=reverse(v),s=plus_scan(0,v);
+  if(!r || !s || r==v || s==v || kI(v)[0]!=1 ||
+     kI(v)[1]!=2 || kI(v)[2]!=3 || kI(r)[0]!=3 || kI(s)[2]!=6)ok=0;
+  cd(r);cd(s);cd(alias);
   cd(x);
   K after=mstat();if(kI(after)[0]!=used)ok=0;cd(after);
   R started==4 && ok;

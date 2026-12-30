@@ -41,8 +41,10 @@ published payload on first write. For a published list, only the affected
 path is copied, retaining unchanged descendants. Appending, reverse and
 scan optimizations must not overwrite any published object during the
 batch, including a borrowed child with reference count one. Shared data
-can be retained and reused after join; the ordinary serial reference-count
-copy rules then apply. Returned ordinary data crosses the
+can be retained and reused after join; the publication bit remains set
+until replacement or release, since a returned list can still have
+multiple owners while its child has a count of one. Reference-count
+updates themselves return to the inexpensive serial path after join. Returned ordinary data crosses the
 join boundary directly; function-valued results are rejected, including
 functions nested within other results. Functions and closures can be
 created and called inside a worker.
