@@ -18,6 +18,32 @@ cases = [
     ('a:1;a..d:"a:5;7";a', "7"),
     ('a:1;a..d:"a+:1;7";a', "7"),
 ]
+# Queries must not read any dependency or create a missing symbol binding.
+inspect_cases = [
+    (r'a:1;b..d:"a+1";c..d:"b+1";."\\i"', '`.k.b `.k.c'),
+    (r'a:1;b..d:"a+1";c..d:"b+1";."\\i a"', ',`.k.b'),
+    (r'a:1;b..d:"a+1";c..d:"b+1";c;."\\i"', '0#`'),
+    (r'a:1;b..d:"a+1";c..d:"b+1";c;a:2;."\\i"', '`.k.b `.k.c'),
+    (r'a:1;b..d:"a+1";c..d:"b+1";c;a:2;b;."\\i"', ',`.k.c'),
+    (r'a:1;b..d:"a+1";b;b..d:_n;."\\i"', '0#`'),
+    (r'a:1;b..d:"a+1";b;b..d:"a+2";."\\i"', ',`.k.b'),
+    (r'a:1;b..d:"a+1";b;b:9;a:1;."\\i"', '0#`'),
+    (r'a:1;b..d:"a+1";b;b:9;a:2;."\\i"', ',`.k.b'),
+    (r'a:1;x:5;b..d:"{[x]x+a}[2]";."\\i x"', '0#`'),
+    (r'a:1;b..d:"{[x]x+a}[2]";."\\i a"', ',`.k.b'),
+    (r'a:1;b..d:"{[x]a:3;x+a}[2]";."\\i a"', '0#`'),
+    (r'a:1;b..d:"{[x]a :3;x+a}[2]";."\\i a"', '0#`'),
+    (r'a:1;b..d:"(1+(2+a))";."\\i a"', ',`.k.b'),
+    (r'a:2;b..d:"a+1";c..d:"1+0 / a";."\\i a"', ',`.k.b'),
+    (r'a:2;b..d:"`a";c..d:"\"a\"";."\\i a"', '0#`'),
+    (r'a:1;f:{a+x};b..d:"f 2";b;."\\i a"', '0#`'),
+    (r'a:1;f:{a+x};b..d:"f 2";b;a:2;."\\i"', ',`.k.b'),
+    (r'.k.n.a:1;.k.n.b..d:"a+1";."\\i .k.n.a"', ',`.k.n.b'),
+    (r'.k.n.a:1;.k.n.b..d:"a+1";."\\d .k.n";."\\i a"', ',`.k.n.b'),
+    (r'hits:0;b..d:"hits+:1;3";q:."\\i";hits', '0'),
+    (r'b..d:"missing+1";q:."\\i missing";`missing _in !. `.k', '0'),
+    (r'a:1;z..d:"a";b..d:"a";."\\i a"', '`.k.b `.k.z'),
+]
 for no_ir in (False, True):
     env = dict(os.environ)
     env.pop("KONA_NO_IR", None)
@@ -35,6 +61,9 @@ for no_ir in (False, True):
 
     for source, expected in cases:
         assert run(source) == expected, source
+    for source, expected in inspect_cases:
+        got = run(source)
+        assert got == expected, (source, got, expected)
     prefix = 'a:1;v..d:"a+1";v;'
     assert run(prefix + "{x+1}':!6", 3) == "1 2 3 4 5 6"
     assert "parallel reactive binding" in run(prefix + '@[.:;"{v+x}'+chr(39)+':!6";:]', 3)

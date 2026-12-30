@@ -9,6 +9,7 @@
 #include "vf.h"
 #include "kx.h"
 #include "kr.h"
+#include <stdint.h>
 
 KONA_TLS S lineA = 0;
 KONA_TLS S lineB = 0;
@@ -357,6 +358,74 @@ Z I syntaxChk(S s) {
 
 I mark(I*m,I k,I t){DO(k, m[i]=i?t:-t) R k;}
 #define marker(a,b) DO(n,i+=maX(0,-1+mark(m+i,a(s,n,i,m),b)))
+/* Inspect formula text without resolving names, creating bindings, or
+ * evaluating anything. Reuse the parser's token marks so quoted names,
+ * symbols, comments, numeric exponents and system names are not references.
+ * Inline braces have a separate parameter/local scope. */
+typedef struct DirectScope {K locals;struct DirectScope *parent;} DirectScope;
+Z I directAdd(K *names,S name){
+  DO((*names)->n,if(kS(*names)[i]==name)R 1)
+  R !!kap(names,&name);
+}
+Z I directLocal(DirectScope *scope,S name){
+  if(*name=='.')R 0;
+  for(;scope;scope=scope->parent)DO(scope->locals->n,
+    S local=kS(scope->locals)[i];size_t n=strlen(local);
+    if(!strncmp(name,local,n) && (!name[n] || name[n]=='.'))R 1)
+  R 0;
+}
+/* mode 0: global name references; 1: local declarations; 2: parameters. */
+Z I directScan(S s,I n,K *names,DirectScope *scope,I mode,I depth);
+Z I directBrace(S s,I n,K *names,DirectScope *parent,I depth){
+  DirectScope scope={newK(-4,0),parent};U(scope.locals)
+  I i=0,ok=1;while(i<n && isspace((UC)s[i]))i++;
+  if(i<n && s[i]=='['){
+    I j=i+1;while(j<n && s[j]!=']')j++;
+    if(j==n)goto done; /* malformed parameter list */
+    ok=directScan(s+i+1,j-i-1,&scope.locals,&scope,2,depth+1);
+    i=j+1;
+  }else DO(3,if(!directAdd(&scope.locals,IFP[i])){ok=0;break;})
+  if(ok)ok=directScan(s+i,n-i,&scope.locals,&scope,1,depth+1);
+  if(ok)ok=directScan(s+i,n-i,names,&scope,0,depth+1);
+done:
+  cd(scope.locals);R ok;
+}
+Z I directScan(S s,I n,K *names,DirectScope *scope,I mode,I depth){
+  if(!n || depth>100)R 1;
+  if((uI)n>SIZE_MAX/sizeof(I)-1 || (uI)n>UINT_MAX){ME;R 0;}
+  I *m=calloc(n+1,sizeof(I));if(!m){ME;R 0;}
+  PDA p=0;I e=complete(s,n,&p,m);if(p)pdafree(p);
+  if(e){free(m);if(e<0){ME;R 0;}R 1;}
+  marker(mark_end,MARK_END)
+  marker(mark_symbol,MARK_SYMBOL)
+  marker(mark_name,MARK_NAME)
+  marker(mark_number,MARK_NUMBER)
+  marker(mark_conditional,MARK_CONDITIONAL)
+  I ok=1;
+  for(I i=0;i<n && ok;){
+    I start=m[i],j=i+1;
+    if(start<0)while(j<n && m[j]==-start)j++;
+    if(start==-MARK_NAME && s[i]!='_'){
+      S name=spn(s+i,j-i);if(!name){ok=0;break;}
+      I k=j;while(k<n && (s[k]==' ' || s[k]=='\t'))k++;
+      if(mode==2 || (mode==1 && *name!='.' && k<n && s[k]==':' && (k+1==n || s[k+1]!=':'))){
+        ok=directAdd(names,name);
+      }else if(!mode && !directLocal(scope,name))ok=directAdd(names,name);
+    }else if((start==-MARK_PAREN || start==-MARK_BRACKET) && j-i>=2)
+      ok=directScan(s+i+1,j-i-2,names,scope,mode,depth+1);
+    else if(!mode && start==-MARK_BRACE && j-i>=2)
+      ok=directBrace(s+i+1,j-i-2,names,scope,depth+1);
+    i=j;
+  }
+  free(m);R ok;
+}
+K reactiveSourceNames(K source){
+  K names=newK(-4,0);U(names)
+  if(source && ABS(source->t)==3 && source->n==(I)strlen(kC(source)) &&
+     !directScan(kC(source),source->n,&names,0,0,0)){cd(names);R 0;}
+  R names;
+}
+
 //Some parse error cases missing...but it seems OK/preferable to ignore them e.g.  _t.a or 'a.....' (floor t.a or a. ...)
 //K3.2: whitespace between ANY_TOKEN and adverb fails
 //K3.2: if brackets [] not flush with token to left, parse error "0 1 2[0]" ok but "0 1 2 [1]" not ok

@@ -30,7 +30,7 @@ separately. No case is expected to fail.
 | 6–7, 141–158 | Assignment result vs full binding, repeat calls and retained input, projections, fixed-argument capture, niladic/explicit argument lists, snapshot of an enclosing local. |
 | 8–10, 159–175 | Dependency and trigger attributes; lazy conditionals, do/if/while, return and trapped diagnostics. GUI display attributes/debug prompt behavior not imported. |
 | 11, 177–195 | Text line roundtrip (including trailing blanks and empty line), native K data save, mapped/copy read, type tags and executable form. Existing native file layout and network suite remain authoritative; no historical proprietary binary format assumed. |
-| 12–13, 197–205 | `\i` compatibility gap noted below; `_n`, `_f` recursion and calendar epoch checked; no live timing, environment or remote host tests. |
+| 12–13, 197–205 | `\i` invalid/dependent variable inspection; `_n`, `_f` recursion and calendar epoch checked; no live timing, environment or remote host tests. |
 | 14, 207–227 | Binary interval search, delete indices/values, character code conversion, leap-day conversion, dot/matrix/least-squares calculations, membership, radices, wildcard and nonoverlapping search, word/substr replacement. |
 
 ## Confirmed differences and compatibility decisions
@@ -70,11 +70,11 @@ Kona now follows these rules (see `REACTIVE.md` and `testsReactive`):
  a:1;a..t:"a:3";a:2;a
 ```
 
-The `\i [name]` invalid/dependent variable command (page 200) is still
-`NYI` in `src/c.c`. This could become a useful diagnostic for the existing
-reactive graph. The `_d`, `_v`, `_i` callback context described on pages
-203–204 also merits a dedicated audit if full K2 reactive compatibility
-becomes a goal. No change to those semantics is made by this test patch.
+The `\i [name]` invalid/dependent variable command (page 200) is now
+implemented, including cold definitions, namespace qualification, direct
+source references and transitive invalidation state. See `REACTIVE.md`.
+The `_d`, `_v`, `_i` callback context described on pages 203–204 still merits
+a dedicated audit if full K2 reactive compatibility becomes a goal.
 
 ## Scope and next steps
 

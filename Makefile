@@ -86,7 +86,7 @@ test-parallel-pools: $(OBJS)
 	$(RM) k_pool_test k_pool_test.exe
 
 src/tests.t.o: tests/parallel-pools.h
-src/reactive.o src/reactive.t.o src/km.o src/km.t.o src/kx.o src/kx.t.o src/v.o src/v.t.o src/vd.o src/vd.t.o: src/reactive.h
+src/reactive.o src/reactive.t.o src/c.o src/c.t.o src/km.o src/km.t.o src/kx.o src/kx.t.o src/v.o src/v.t.o src/vd.o src/vd.t.o: src/reactive.h
 src/kr.o src/kr.t.o src/kc.o src/kc.t.o src/kx.o src/kx.t.o src/p.o src/p.t.o src/c.o src/c.t.o: src/kr.h
 
 test-network: k

@@ -50,6 +50,32 @@ last
   Replacing a strict ancestor of an active callback is rejected to preserve
   live slots. Callback nesting is bounded.
 
+## Inspecting dependencies
+
+`\i` returns the sorted symbol vector of invalid dependency names (absolute
+K-tree paths), including cold definitions that have never been evaluated.
+`\i name` gives the sorted direct dependents of that name; relative names
+are resolved in the current directory and absolute names work across the
+namespace. An unknown name returns an empty symbol vector unless explicitly
+mentioned by a definition. These commands do not execute formulas, create
+bindings, or warm caches. In expressions use `."\\i"` or `."\\i name"`.
+
+For example, after `a:1;b..d:"a+1";c..d:"b+1"`, `\i` lists both `.k.b`
+and `.k.c`, and `\i a` lists only `.k.b`. Reading `c` clears both invalid
+flags; changing `a` invalidates both again. Removing a dependency attribute
+removes its entry from these queries immediately.
+
+Named inspection looks at lexical references in live formula definitions
+using the existing parser token markers, including cold definitions, qualified
+names and nested expressions. It skips quoted strings, symbol literals,
+comments, system names, and inline-function parameter/local names. Called
+functions and dynamically evaluated strings/handles may add runtime graph
+edges (and invalidate formulas) without appearing in this *direct* source
+query. Invalid syntax remains a lazy evaluation error; the inspection itself
+never parses into executable words. Inline scope identification follows
+explicit parameter lists, implicit x/y/z and simple local declarations,
+not the evaluator's historical dynamic activation linkage.
+
 ## Runtime integration and limits
 
 The ordinary K entry remains a three-element list. No hidden K data,

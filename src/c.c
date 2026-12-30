@@ -7,6 +7,7 @@
 #include "kbuild.h"
 #include "ks.h"
 #include "kr.h"
+#include "reactive.h"
 
 I fLoad=0;
 
@@ -151,6 +152,7 @@ K backslash(S s, I n, K*dict)
       "\\b [s|t]  show/set break mode (stop|trace|none)\n"
       "\\d [d|^]  change k directory (^=previous)\n"
       "\\e [n]    show/set error flag (0=off,1=on,2=exit)\n"
+      "\\i [name] list invalid dependencies or direct dependents of name\n"
       "\\l f      load script f.kr or f.k\n"
       "\\kr f     compile f.k to f.kr without executing\n"
       "\\p [n]    show/set print precision (0=full)\n"
@@ -460,7 +462,7 @@ K backslash(S s, I n, K*dict)
       CS('c',R NYI)
       CS('d',R backslash_d(s,n,dict))
       CS('e',R backslash_e(s,n))
-      CS('i',R NYI)
+      CS('i',while(isspace((UC)*t))t++;S end=t+strlen(t);while(end>t && isspace((UC)end[-1]))end--;S name=spn(t,end-t);if(!name)R ME;R reactiveInspect(name,d_))
       CS('l',R load(t))
       CS('m',R NYI) //shows nonstandard system commands
       CS('p',if(*t){I p; P(!StoI(t,&p),TE); R precision(p);} else R precision_();)

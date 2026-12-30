@@ -178,6 +178,51 @@ Z I hasAttrs(K a,I depth){
   R 0;
 }
 I reactiveHasActive(void){R reactiveEnabled && hasAttrs(KTREE,0);}
+/* Walk current entry attributes, not the historical cache: unreferenced
+ * definitions are dirty, and removed/replaced definitions vanish at once.
+ * A named query uses explicit source references, not transitive or dynamic
+ * runtime inputs. No evaluation or lookup that can create a name occurs. */
+Z I inspectDirectory(K d,S prefix,S target,K *out,I depth){
+  if(!d || d->t!=5 || depth>128)R 1;
+  DO(d->n,K e=DI(d,i);S name=joinName(prefix,ES(e),1);if(!name)R 0;
+    K def=attr(e,"d");
+    if(expression(def)){
+      I hit=0;
+      if(!target){
+        Formula *f;for(f=formulas;f && f->entry!=e;f=f->next){}
+        hit=!f || f->dirty || f->busy;
+      }else if(name!=target){
+        K names=reactiveSourceNames(def);if(!names)R 0;
+        S dir=directory(name);
+        DO2(names->n,S ref=kS(names)[j];S full=*ref=='.'?ref:joinName(dir,ref,1);
+          if(!full){cd(names);R 0;}
+          if(full==target){hit=1;break;})
+        cd(names);
+      }
+      if(hit && !kap(out,&name))R 0;
+    }
+    if(!inspectDirectory(kK(e)[1],name,target,out,depth+1))R 0;)
+  R 1;
+}
+Z int compareNames(const void *a,const void *b){R strcmp(*(S const*)a,*(S const*)b);}
+K reactiveInspect(S name,S currentDirectory){
+  S target=0;
+  if(name && *name){
+    /* Accept a relative or absolute K variable name; do not resolve it. */
+    S p=name;if(*p=='.')p++;
+    while(*p){if(!isalpha((UC)*p))R DOE;
+      while(isalnum((UC)*p) || *p=='_')p++;
+      if(!*p)break;
+      if(*p++!='.' || !*p)R DOE;
+    }
+    if(!strcmp(name,"."))R DOE;
+    target=*name=='.'?sp(name):joinName(currentDirectory,name,1);if(!target)R 0;
+  }
+  K result=newK(-4,0);U(result)
+  if(!inspectDirectory(KTREE,sp(""),target,&result,0)){cd(result);R 0;}
+  if(result->n>1)qsort(kS(result),result->n,sizeof(S),compareNames);
+  R result;
+}
 void reactiveMaybeEnable(K value){if(!reactiveEnabled && hasAttrs(value,0))reactiveEnabled=1;}
 I reactiveBegin(ReactiveWrite *w,K *slot,I readOld,K rhs){
   memset(w,0,sizeof(*w));

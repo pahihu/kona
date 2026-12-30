@@ -4,6 +4,7 @@ extern I reactiveGlobalEnabled,reactiveRecordCount;
 extern KONA_TLS I reactiveWorkerEnabled;
 #define reactiveEnabled (*(workerContext?&reactiveWorkerEnabled:&reactiveGlobalEnabled))
 I reactiveHasActive(void);
+K reactiveInspect(S name,S currentDirectory);
 I reactiveRead(K *slot);
 void reactiveObserve(K *slot);
 void reactiveForget(K entry);

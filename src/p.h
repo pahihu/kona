@@ -35,6 +35,7 @@ K *denameD(K *d,S t,I create);
 K *denameDirectory(K *d,S t,I create);
 K wd_(S s,int n,K *dict,K func);
 K wd(S s,int n);
+K reactiveSourceNames(K source);
 K wdTop(S s,int n);
 I maX(I a,I b);
 I mark(I *m,I k,I t);
