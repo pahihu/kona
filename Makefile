@@ -76,7 +76,7 @@ OBJS_T= $(shell echo ${OBJS} | sed -e "s/\.o/.t.o/g")
 
 all: k k_test
 
-.PHONY: test-network test-compiled test-idioms test-parallel test-parallel-pools
+.PHONY: test-network test-compiled test-idioms test-k2-reference test-parallel test-parallel-pools
 test-parallel: k test-parallel-pools
 	python3 tests/parallel.py ./k
 
@@ -104,6 +104,9 @@ test-compiled: k
 
 test-idioms: k
 	python3 tests/idioms.py ./k
+
+test-k2-reference: k
+	python3 tests/k2-reference.py ./k
 
 lib: $(LIB)
 

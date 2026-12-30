@@ -22,3 +22,10 @@ Run `make test-idioms` with Python 3 to verify deterministic K3 idioms,
 Kona-specific adaptations, and repeated-call regressions in both engines.
 See [idioms.md](idioms.md) for dialect rules, tested rewrites and the
 historical screening archive.
+
+### K2 reference manual compatibility
+
+Run `make test-k2-reference` with Python 3 to verify examples derived from
+version 2.0 of the K reference manual in both execution modes. See
+[k2-reference.md](k2-reference.md) for coverage, explicit dialect adaptations,
+and unresolved semantic differences.
