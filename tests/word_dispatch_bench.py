@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare optimized binaries on repeated numeric word applications.
+"""Compare optimized binaries on repeated numeric word and warm brace applications.
 
 Usage: python3 tests/word_dispatch_bench.py OLD_K NEW_K [OTHER_K ...]
 The native array kernels receive whole vectors. Report child CPU time as
@@ -29,14 +29,20 @@ for desc, word, application, count, size, multiplier, offset in [
     ("composition", "2*3+", "p[x]", 300000, 1, 2, 6),
     ("mixed composition", "-:2*", "p[x]", 300000, 1, -2, 0),
     ("complete dyad", "-", "p[x;2]", 300000, 1, 1, -2),
+    ("projected brace", "{[a;b]a+b}[10;]", "p[x]", 300000, 1, 1, 10),
+    ("complete brace", "{[a;b]a+b}", "p[x;10]", 300000, 1, 1, 10),
     ("primitive projection", "+[10;]", "p[x]", 20000, 256, 1, 10),
     ("composition", "2*3+", "p[x]", 20000, 256, 2, 6),
     ("mixed composition", "-:2*", "p[x]", 20000, 256, -2, 0),
     ("complete dyad", "-", "p[x;2]", 20000, 256, 1, -2),
+    ("projected brace", "{[a;b]a+b}[10;]", "p[x]", 20000, 256, 1, 10),
+    ("complete brace", "{[a;b]a+b}", "p[x;10]", 20000, 256, 1, 10),
     ("primitive projection", "+[10;]", "p[x]", 8000, 1024, 1, 10),
     ("composition", "2*3+", "p[x]", 8000, 1024, 2, 6),
 ]:
-    start = f"p:{word};f:{{{application}}};"
+    # Warm the brace in its own plain native frame before the wrapper.
+    warm = "p[0];" if desc == "projected brace" else "p[0;10];" if desc == "complete brace" else ""
+    start = f"p:{word};{warm}f:{{{application}}};"
     if size == 1:
         expr = start + f"+/f'!{count}"
         n, total = count, count * (count - 1) // 2

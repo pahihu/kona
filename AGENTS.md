@@ -873,3 +873,31 @@ when their semantics and context are identical to the general application.
   general bridge. A kernel error is never retried. Preserve the existing
   native merge for partial brace applications; complete unprojected
   calls can bind entries directly.
+
+### Captured global bindings, controls and warm brace applications
+
+- Capture-template eligibility may recognize existing bare or qualified
+  namespace names and the bracketed if/while/do grammar tokens. It does
+  not classify actual operands or create namespace entries. Exact native
+  frame layout and parser-resolved global-name metadata still determine
+  actual local slots and global references.
+- Captured programs can read late-bound globals, invoke named global
+  callables/adverbs, and augment numeric global bindings. A global
+  MODIFY uses the separate global role vector, not captured slot
+  requirements. Mark captured global mutation call-bearing; an operand
+  type change may need the native amendment bridge. Re-resolve globals
+  after calls and retain only the selected entry for native amendment.
+  Existing explicit overlapping qualified-path checks still apply.
+  General captured global replacement/indexed writes and new inner local
+  declarations retain fallback.
+- Admit verified counted and conditional loops, backward branches and
+  statement-boundary returns for captured frames. The native control
+  behavior and stack unwinding are unchanged. Test private sibling
+  capture slots, zero/negative counts, nested loops, and early returns.
+- A complete positive-valence bracket call to a warm materialized brace
+  (including a projection) may skip the singleton target list in _ex0.
+  Run braceValueContext first, retain the native enclosing-function
+  selection and ownership rules, and enter vfKnown with the computed
+  valence. Do not bypass normal argument merge, frame validation,
+  error handling, recursion, or context checks. Cold targets, holes,
+  partial applications and special linkage remain on the native bridge.

@@ -51,5 +51,5 @@ K builtin_script(S s);
 
 extern I KONA_IR;
 #ifdef DEBUG
-extern __thread I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits;
+extern __thread I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irBraceDirectHits;
 #endif

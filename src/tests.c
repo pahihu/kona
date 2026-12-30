@@ -1173,6 +1173,7 @@ Z void testsIR(){
     {"f:{[a;c]{[b]a+b*c}[2]};f[3;4]","f[5;6]","11","17"},
     {"f:{[a]{[b]a+:b;a}[2]};f 3","f 5","5","7"},
     {"f:{[a;h]{[b]a+:h[b];a}[2]};f[3;{x*2}]","f[5;{x+1}]","7","8"},
+    {"g:10;f:{[a]{[b]g+a+b}[2]};f 3","g:20;f 5","15","27"},
   };
   DO(AE(rawCaptures),
     x=X(rawCaptures[i].cold);f=X("f");ir=f?kV(f)[CACHE_IR]:0;
@@ -1364,6 +1365,97 @@ Z void testsIR(){
        irCheck(calls[i].init,x&&expected&&matchI(x,expected)&&irNumericWordHits==hits+1&&
          program&&program->t==0&&kV(f)[CACHE_IR]==program&&!kV(f)[CACHE_WD]);
        cd(x);cd(expected);cd(f);)
+  }
+  // Captured globals are late-bound through the same metadata as
+  // ordinary bodies. Two siblings share code, not environments.
+  {
+    x=X("g:10;f:{[a]{[b]g+a+b}}");cd(x);
+    x=X("p:f 3");cd(x);x=X("q:f 5");cd(x);p=X("p");q=X("q");f=X("f");
+    x=X("p[2]");K memo=kV(p)[CACHE_IR],body=memo&&memo->t==0&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured global publishes one shared program",x&&x->t==1&&*kI(x)==15&&
+      body&&body->t==0&&kK(body)[2]->n==1&&kV(q)[CACHE_IR]==memo);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    x=X("g:20;p[2]");irCheck("captured global rebind without reparsing",x&&x->t==1&&*kI(x)==25&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);
+    x=X("q[2]");irCheck("captured global sibling uses private frame",x&&x->t==1&&*kI(x)==27&&
+      !kV(q)[CACHE_WD]&&kV(q)[CACHE_TREE]!=kV(p)[CACHE_TREE]);cd(x);cd(q);cd(p);cd(f);
+  }
+  {
+    x=X(".k.ns:.,(`g;10);f:{[a]{[b].k.ns.g+a+b}};p:f 3;p[2]");p=X("p");
+    K memo=kV(p)[CACHE_IR],body=memo&&memo->n==2?kK(memo)[1]:0;
+    irCheck("qualified captured global publishes code",x&&x->t==1&&*kI(x)==15&&body&&body->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X(".k.ns:.,(`g;20);p[2]");irCheck("captured global resolves replaced namespace",x&&x->t==1&&*kI(x)==25&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(p);
+  }
+  {
+    x=X("g:{x*2};f:{[a]{[b]a+g[b]}};p:f 3;p[2]");p=X("p");
+    K memo=kV(p)[CACHE_IR],body=memo&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured named global call compiles",x&&x->t==1&&*kI(x)==7&&body&&body->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("g:{x+10};p[2]");irCheck("captured global callable is late bound",x&&x->t==1&&*kI(x)==15&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(p);
+  }
+  {
+    // The legacy parsed-word evaluator cannot safely retain a borrowed
+    // qualified slot across replacement of the containing namespace.
+    x=X(".k.ns.g:10;h:{.k.ns::`g`other!100 0;x};f:{[a]{[b]a+.k.ns.g+h[b]}};p:f 3;p[2]");p=X("p");
+    K memo=kV(p)[CACHE_IR],body=memo&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured global re-resolves after call replaces namespace",x&&x->t==1&&*kI(x)==105&&
+      body&&body->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X(".k.ns.g:20;p[4]");irCheck("captured global replacement works on warm call",x&&x->t==1&&*kI(x)==107&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(p);
+  }
+  {
+    x=X("g:100;f:{[a]{[b]g+:b;a+g}}");cd(x);x=X("p:f 3");cd(x);x=X("q:f 5");cd(x);
+    p=X("p");q=X("q");x=X("p[2]");
+    K memo=kV(p)[CACHE_IR],body=memo&&memo->n==2?kK(memo)[1]:0;
+    irCheck("captured numeric global augmentation compiles",x&&x->t==1&&*kI(x)==105&&body&&body->t==0);cd(x);
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    x=X("q[4]");irCheck("captured sibling augments shared global via same memo",x&&x->t==1&&*kI(x)==111&&
+      !kV(q)[CACHE_WD]&&kV(q)[CACHE_IR]==memo);cd(x);
+    x=X("g:200;p[1]");irCheck("captured global augmentation re-resolves binding",x&&x->t==1&&*kI(x)==204&&
+      !kV(p)[CACHE_WD]&&kK(memo)[1]==body);cd(x);cd(q);cd(p);
+  }
+  {
+    struct {S init,warm,cv,wv;} controls[]={
+      {"f:{[a]{[b]do[b;a+:1];a}};p:f 3;p[2]","p[4]","5","9"},
+      {"f:{[a]{[b]while[a<b;a+:1];a}};p:f 3;p[5]","p[9]","5","9"},
+      {"f:{[a]{[b]if[b>0;a+:b];a}};p:f 3;p[2]","p[-2]","5","5"},
+      {"f:{[a]{[b]do[b;if[a>4;:a];a+:1];a}};p:f 3;p[5]","p[2]","5","5"},
+      {"g:2;f:{[a]{[b]do[b;a+:g];a}};p:f 3;p[2]","g:3;p[2]","7","13"},
+    };
+    DO(AE(controls),x=X(controls[i].init);p=X("p");K expected=X(controls[i].cv);
+       K memo=kV(p)[CACHE_IR];K body=memo&&memo->n==2?kK(memo)[1]:0;
+       irCheck(controls[i].init,x&&expected&&matchI(x,expected)&&body&&body->t==0);cd(x);cd(expected);
+       cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+       x=X(controls[i].warm);expected=X(controls[i].wv);
+       irCheck(controls[i].warm,x&&expected&&matchI(x,expected)&&!kV(p)[CACHE_WD]&&
+         memo&&kK(memo)[1]==body);cd(x);cd(expected);cd(p);)
+  }
+  {
+    x=X("g:{[a;b]a-b};p:g[10;]");cd(x);
+    x=X("p[2]");cd(x);x=X("f:{p[x]};f[2]");cd(x);p=X("p");f=X("f");
+    K body=kV(p)[CACHE_IR];K caller=kV(f)[CACHE_IR];
+    cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;
+    I hits=irBraceDirectHits;
+    x=X("f[1 2 3]");K expected=X("9 8 7");
+    irCheck("warm projected brace uses direct native activation",x&&expected&&matchI(x,expected)&&
+      irBraceDirectHits>hits&&body&&body->t==0&&kV(p)[CACHE_IR]==body&&caller&&caller->t==0&&
+      !kV(p)[CACHE_WD]&&!kV(f)[CACHE_WD]);cd(x);cd(expected);cd(p);cd(f);
+  }
+  {
+    x=X("g:{[a;b]a+b};p:g[1 2;]");cd(x);x=X("p[3 4]");cd(x);
+    x=X("f:{p[x]};f[3 4]");cd(x);f=X("f");p=X("p");
+    cd(kV(f)[CACHE_WD]);kV(f)[CACHE_WD]=0;cd(kV(p)[CACHE_WD]);kV(p)[CACHE_WD]=0;
+    I hits=irBraceDirectHits;
+    x=X("f[1 2 3]");irCheck("warm projected brace propagates error without replay",!x&&fer>0&&
+      irBraceDirectHits>hits&&!kV(f)[CACHE_WD]&&!kV(p)[CACHE_WD]);cd(x);
+    fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+    x=X("f[4 5]");K expected=X("5 7");
+    irCheck("warm projected brace recovers after error",x&&expected&&matchI(x,expected)&&
+      !kV(f)[CACHE_WD]&&!kV(p)[CACHE_WD]);cd(x);cd(expected);cd(p);cd(f);
   }
   // A second capture level must own its own snapshot and share only
   // the exact-layout memo. Evict parsed words at each level.

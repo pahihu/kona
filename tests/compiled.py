@@ -1136,6 +1136,32 @@ def test():
         'g:2*-:;f:{g[x]};g:{x+3};f[1 2 3]',
         'f:{[a]{[b]a[;0]+:b;a}};p:f[(1 2;3 4)];q:f[(5 6;7 8)];(p[2];q[3];p[4])',
     ])
+    # Captured globals/control flow and warm brace applications.
+    expressions.extend([
+        'g:10;f:{[a]{[b]g+a+b}};p:f 3;q:f 5;p[2];g:20;(p[2];q[2])',
+        '.k.ns:.,(`g;10);f:{[a]{[b].k.ns.g+a+b}};p:f 3;p[2];.k.ns:.,(`g;20);p[2]',
+        'g:{x*2};f:{[a]{[b]a+g[b]}};p:f 3;p[2];g:{x+10};p[2]',
+        'g:10;f:{[a]{[b]g+a+b}[2]};f 3;g:20;f 5',
+        'g:10;f:{[a]{[b]g+a+b} 2};f 3;g:20;f 5',
+        'g:10;f:{[a]{[b]{[c]g+a+b+c}}};p:f 3;q:p[2];q[4];g:20;q[4]',
+        'g:10;f:{[a]{[b]g+a+b}};p:f 3;p[2];g:"s";@[p;2;:];g:20;p[2]',
+        'g:100;f:{[a]{[b]g+:b;a+g}};p:f 3;p[2];p[4]',
+        'g:100;f:{[a]{[b]g+:b;a+g}};p:f 3;q:f 5;p[2];q[4];g:200;p[1]',
+        '.k.ns.g:100;f:{[a]{[b].k.ns.g+:b;a+.k.ns.g}};p:f 3;p[2];.k.ns:.,(`g;200);p[1]',
+        'f:{[a]{[b]do[b;a+:1];a}};p:f 3;q:f 5;(p[2];q[4];p[0];p[-2];p[4])',
+        'f:{[a]{[b]while[a<b;a+:1];a}};p:f 3;p[5];p[9]',
+        'f:{[a]{[b]if[b>0;a+:b];a}};p:f 3;p[2];p[-2]',
+        'f:{[a]{[b]do[b;if[a>4;:a];a+:1];a}};p:f 3;p[5];p[2]',
+        'g:2;f:{[a]{[b]do[b;a+:g];a}};p:f 3;p[2];g:3;p[2]',
+        'f:{[a]{[b]do[b;do[2;a+:1]];a}};p:f 3;p[2];p[4]',
+        'f:{[a]{[b]do[b;a+:1];a}};p:f 3;@[p;1 2;:];p[2]',
+        'g:{[a;b]a-b};p:g[10;];f:{p[x]};(f[2];f[1 2 3];f[4])',
+        'g:{[a;b]a-b};p:g[;10];f:{p[x]};(f[2];f[1 2 3];f[4])',
+        'g:{[a;b;c]a-b*c};p:g[10;;];f:{p[x;y]};(f[2;3];f[1 2;3 4];f[4;5])',
+        'g:{[a;b]a+b};p:g[1 2;];f:{p[x]};f[3 4];@[f;1 2 3;:];f[4 5]',
+        'g:{[a;b]a-b};p:g[10;];f:{p[x]};f[2];p:{x*2};f[3]',
+        "g:{[a;b]a-b};p:g[10;];f:{p[x]};+/f'!1000",
+    ])
     for expression in expressions:
         compare(expression)
     print(f"Compiled/interpreted differential tests: {len(expressions)} PASS")

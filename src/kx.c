@@ -21,6 +21,7 @@ extern volatile sig_atomic_t interrupted;
 Z K bv_ex(V *p,K k);
 K dv_ex(K a,V *p,K b);
 Z K _ex0(V *v,K k,I r,int _f);
+Z K vfKnown(V q,K g,I known);
 Z K ex0(V *v,K k,I r);
 Z K ex2(V *v,K k);
 Z V ex_(V a,I r);
@@ -806,18 +807,36 @@ Z I irCaptureSource(IRBuilder *b,S *source,const IRCaptureNames *parent,I depth,
       if(!irCaptureSource(b,&p,&names,depth+1,captured) || *p++!='}')R 0;
       continue;
     }
-    if(isalpha((UC)*p)){
-      S end=p+1;while(isalnum((UC)*end))end++;
-      S name=spn(p,end-p);I found=0;
-      for(const IRCaptureNames *scope=&names;scope && !found;scope=scope->parent)
-        DO(scope->n,if(scope->names[i]==name){found=1;break;})
-      if(!found){
-        if(name==IFP[0] || name==IFP[1] || name==IFP[2])R 0;
-        K entry=DE(b->tree,name);if(!entry)R 0;
-        I slot=irSlot(b,EVP(entry));
-        if(slot<0 || !b->initialized[slot])R 0;
-        *captured=1;
+    if(isalpha((UC)*p) || (*p=='.' && isalpha((UC)p[1]))){
+      S end=p;I qualified=*end=='.';
+      if(qualified)end++;
+      while(isalnum((UC)*end))end++;
+      while(*end=='.' && isalpha((UC)end[1])){
+        qualified=1;end++;
+        while(isalnum((UC)*end))end++;
       }
+      S name=spn(p,end-p);I found=0;
+      if(!qualified){
+        for(const IRCaptureNames *scope=&names;scope && !found;scope=scope->parent)
+          DO(scope->n,if(scope->names[i]==name){found=1;break;})
+        if(!found){
+          if(name==IFP[0] || name==IFP[1] || name==IFP[2])R 0;
+          K entry=DE(b->tree,name);
+          if(entry){
+            I slot=irSlot(b,EVP(entry));
+            if(slot<0 || !b->initialized[slot])R 0;
+            *captured=1;found=1;
+          }
+        }
+        // Control names are grammar tokens, never captured bindings.
+        S next=end;while(isspace((UC)*next))next++;
+        if(!found && *next=='[' &&
+           (name==sp("if") || name==sp("while") || name==sp("do")))found=1;
+      }
+      // This is only template eligibility, not classification of a
+      // parsed operand. The actual frame and parsed global-name metadata
+      // determine whether the body may publish a program.
+      if(!found && !irGlobalSlot(b->context,name))R 0;
       p=end;
     }else{
       if(!isdigit((UC)*p) && !isspace((UC)*p) && !stringHasChar("+-*%|&^!<>=~#,()[];:/'\\",*p))R 0;
@@ -1683,13 +1702,25 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
   if(b->scans!=scans || b->underscores!=underscores || !irVerify(b))R 0;
   // Captured layouts use the same verified path and native callable
   // bridges as plain frames. The activation pins each entry across
-  // calls, while the memo owns only exact ordered slot names. New
-  // declarations and globals still decline.
+  // calls, while the memo owns only exact ordered slot names. Global
+  // reads use the defining context and ordinary name/role metadata.
+  // Numeric global augmentation shares the ordinary binding resolver.
+  // Leave other global writes and new inner declarations conservative.
   if(captured){
-    if(b->ng)R 0;
+    if(b->globalStore){
+      for(I i=0;i<b->n;i++){
+        I op=b->code[2*i],slot=b->code[2*i+1];
+        if(op==IR_AMEND || op==IR_MODIFY)slot/=DT_SIZE;
+        else if(op!=IR_STORE)continue;
+        if(slot>=IR_MAX && op!=IR_MODIFY)R 0;
+      }
+      // A late type change could enter native amendment. Do not retain
+      // any borrowed namespace slots across that operation.
+      b->hasCalls|=IR_DYNAMIC_CALL;
+    }
     for(I i=0;i<b->n;i++){
       I op=b->code[2*i];
-      if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST ||
+      if(op>0 || op==IR_LOAD || op==IR_TARGET_LOAD || op==IR_CONST || op==IR_GLOBAL ||
          op==IR_NIL || op==IR_POP || op==IR_NEXT || op==IR_BEGIN_STORE || op==IR_STORE ||
          op==IR_MODIFY || op==IR_APPLY || op==IR_LIST || op==IR_HOLE ||
          op==IR_AMEND || op==IR_PATH || op==IR_EMPTY_PATH ||
@@ -1698,7 +1729,8 @@ Z I irBuild(K f,K fw,K tree,S source,I top,IRBuilder *b){
          op==IR_COMPOSE || op==IR_COMPOSE_LONG || op==IR_COMPOSE_WORD ||
          op==IR_CAPTURE || op==IR_CAPTURE_BREAK || op==IR_LITERAL_CALLABLE ||
          op==IR_PREP_INFIX || op==IR_FINISH_INFIX || op==IR_SEEDED_CHAIN ||
-         op==IR_JZ || op==IR_JUMP || op==IR_ERROR_ENTER || op==IR_ERROR_EXIT ||
+         op==IR_JZ || op==IR_JUMP || op==IR_DO_ENTER || op==IR_DO_NEXT || op==IR_RETURN ||
+         op==IR_ERROR_ENTER || op==IR_ERROR_EXIT || op==IR_CALL_ADV1 ||
          op==IR_ADVERB1 || op==IR_ADVERB2 || op==IR_EACH_CHAIN)continue;
       R 0;
     }
@@ -1752,7 +1784,12 @@ Z I irCaptureRoles(IRBuilder *b,I *roles,I n){
        CSR(IR_STORE,) CS(IR_MODIFY,role=IR_SLOT_WRITE)
        CSR(IR_EMPTY_PATH,) CS(IR_AMEND,role=IR_SLOT_PATH)
      }
-     if(role){if(slot<0 || slot>=n)R 0;roles[slot]|=role;})
+     if(role){
+       // Global augmentation uses the separate global-role vector.
+       if(op==IR_MODIFY && slot>=IR_MAX && slot<IR_MAX+b->ng)continue;
+       if(slot<0 || slot>=n)R 0;
+       roles[slot]|=role;
+     })
   R 1;
 }
 Z K irCompile(K f,K fw,K tree){
@@ -1996,7 +2033,7 @@ Z K irPendingCapture(K f){
   R pending && pending->t==7 && pending->n==3?pending:0;
 }
 #ifdef DEBUG
-__thread I irRawWarmHits=0,irWordDirectHits=0,irNumericWordHits=0;
+__thread I irRawWarmHits=0,irWordDirectHits=0,irNumericWordHits=0,irBraceDirectHits=0;
 #endif
 
 // Normal functions store the program directly; independent instances
@@ -2047,22 +2084,39 @@ Z K irInvoke(K f,K args,I self){
   // With complete argument positions, _ex0 merely wraps then unwraps
   // the target before invoking vf_ex. Leave holes, adverbs, overloaded
   // verbs and enclosing-function linkage on the full native bridge.
-  I direct=0;
-  if(!self && !active && KONA_IR && target->t==7 && target->n==1 &&
+  I direct=0,brace=0,arity=0;
+  if(!self && !active && KONA_IR && target->t==7 &&
      !encp && !encf && !cls && !fsf && !fer && !fer1 && !prj && !prj2 &&
      !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && args->t==0 && args->n){
     K code=kVC(target);
-    if(code && code->t==-4 && code->n>=2){
+    if(target->n==1 && code && code->t==-4 && code->n>=2){
       V last=kW(target)[code->n-2];
       if(irArrayVerb(last,1) || irArrayVerb(last,2)){
         direct=1;DO(args->n,if(!kK(args)[i])direct=0)
       }
+    }else if(target->n==3 && kV(target)[CACHE_TREE]){
+      // Warm, materialized brace values need the single-word context
+      // transition, but not the _ex0 singleton list and collapse.
+      K program=*irProgramSlot(target);
+      if(program && program->t==0 && program->n==4){
+        arity=valence(&target);
+        if(arity==args->n){
+          brace=1;DO(args->n,if(!kK(args)[i])brace=0)
+        }
+      }
     }
   }
   #ifdef DEBUG
+  if(brace)irBraceDirectHits++;
   if(direct)irWordDirectHits++;
   #endif
-  z=direct?vf_ex(&target,args):_ex0(w,args,1,0);
+  if(brace){
+    // Identical ownership and enclosing-function selection to _ex0's
+    // complete single-word brace branch, without the temporary list.
+    K value=braceValueContext(ci(target));
+    z=value?(encf?vf_ex(&encf,args):vfKnown(&value,args,arity)):0;
+    if(encp!=3)cd(value);
+  }else z=direct?vf_ex(&target,args):_ex0(w,args,1,0);
   irCalls--;
   stk=oldstk;stk1=oldstk1;
   cd(target);

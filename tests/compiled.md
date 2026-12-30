@@ -894,3 +894,24 @@ min/max projections, and complete raw primitive brackets. Differential
 and warm-hit tests cover argument order, scalars, arrays, empty vectors,
 errors, projections, and callable rebinding. All paths retain native
 array kernels.
+
+### Captured globals, controls and warm projected brace calls
+
+The capture recognizer admits existing bare/qualified global names and
+bracketed control grammar tokens without changing native linkage.
+Captured code uses the ordinary defining-context global resolver for
+read-only references and numeric augmentation. Tests check actual
+publication, sibling memo sharing with private capture entries, qualified
+namespace replacement before and during a call, raw template reuse,
+and named target rebinding. Replacement during a call has a compiled-only
+expected-value fixture because legacy parsed words may borrow obsolete
+namespace entry addresses.
+
+Verified captured loops and early returns share the ordinary stack
+control machinery; test warm mutation, zero trips, nested loops, and
+return from counted loops. The complete warm brace bracket tier bypasses
+only the temporary singleton target wrapper; native brace context,
+valence/argument merge and frame preflight remain authoritative. Warm
+projected-brace hit, error and recovery checks enforce actual dispatch.
+The dispatch benchmark includes warmed full/projected brace calls on
+scalar and array inputs.
