@@ -940,6 +940,9 @@ when their semantics and context are identical to the general application.
   remain serial. Debug tests count physical starts separately from jobs.
 - Worker-local allocator lanes refill from and return to the central pool
   in batches; release-build private allocation takes no central lock.
+  Persistent workers may retain bounded raw free blocks per lane, not K
+  objects; merge accounting on every leave and drain caches on retirement.
+  Standalone/nonpersistent threads must use the draining leave API.
   DEBUG retains its global tracking gate. Protect interning and complete
   symbol scratch-mark operations with the symbol lock (always acquire it
   before the allocator lock); immutable symbol names/hashes are safe.
@@ -971,10 +974,15 @@ when their semantics and context are identical to the general application.
   binding layout with live per-batch validation and refreshed payloads/slot
   addresses. Do not rely on a namespace pointer, mutation hook or hash
   alone for cache validity. Preserve the clone order, alias mapping, and
-  private-slot/IR/raw word rules in both bindingVisit and snapshotCopyRole.
-  The shared source-to-node map and reusable overlay resolve borrowed
-  words into the selected worker's fresh shells. Clear all temporary K and
-  source references before dispatch; reusable per-chunk records and word
+  private-slot/IR/raw word rules in bindingVisit. Common and per-chunk
+  recipes use indexed relocations; resolve outside-slot anchors only
+  after planning the chunk input, including callable input. Seal worker
+  recipes and clear parent private source/slot addresses before launch.
+  Large views instantiate in worker allocator lanes, small views on the
+  coordinator. Reserve shared common-edge ownership before launch; every
+  worker must either transfer its reservations to initialized slots or
+  return them on failure. The readiness rendezvous prevents evaluation
+  if any shell allocation failed. Reusable per-chunk records and word
   buffers must contain no live references after join. Never recycle K
   entries that can escape inside an ordinary result dictionary. Test
   shape changes, same-shape rebinds, namespace replacement, attributes,

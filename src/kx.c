@@ -32,6 +32,8 @@ Z K eachParallel(V *p,K b);
 I parallelTasks=0;
 #ifdef DEBUG
 I parallelJobs=0,parallelWorkerStarts=0,parallelTemplateBuilds=0,parallelTemplateHits=0;
+I parallelWorkerPrepared=0,parallelWorkerEvaluated=0;
+I parallelSnapshotFailWorker=-1,parallelSnapshotFailAt=0;
 #endif
 Z KONA_TLS I parallelDepth=0;
 Z KONA_TLS I parallelWorker=0;
@@ -2722,7 +2724,11 @@ typedef struct {
   K input, output;
   I start, end;
   C error[256];
-  ParallelSnapshot *snapshot;
+  struct BindingChunk *binding;
+  I prepare;
+#ifdef DEBUG
+  I prepared,evaluated;
+#endif
 #ifndef WIN32
   FILE *file;
   pid_t pid;
@@ -2744,6 +2750,21 @@ Z I parallelWorkerCount=0,parallelRemaining=0,parallelClosing=0;
 Z pthread_mutex_t parallelControl=PTHREAD_MUTEX_INITIALIZER;
 Z pthread_mutex_t parallelLock=PTHREAD_MUTEX_INITIALIZER;
 Z pthread_cond_t parallelDone=PTHREAD_COND_INITIALIZER;
+Z pthread_cond_t parallelPrepared=PTHREAD_COND_INITIALIZER;
+Z I parallelPreparing=0,parallelPrepFailed=0;
+
+// General jobs allocate/initialize their private views concurrently, but
+// none may evaluate K until every view is ready. Allocation failure cannot
+// cause a partially executed batch or a retry in the parent.
+Z I parallelReady(I ok){
+  pthread_mutex_lock(&parallelLock);
+  if(!ok)parallelPrepFailed=1;
+  if(!--parallelPreparing)pthread_cond_broadcast(&parallelPrepared);
+  else while(parallelPreparing)pthread_cond_wait(&parallelPrepared,&parallelLock);
+  I ready=!parallelPrepFailed;
+  pthread_mutex_unlock(&parallelLock);
+  R ready;
+}
 
 Z void *parallelWorkerLoop(void *arg){
   ParallelWorker *w=arg;
@@ -2760,6 +2781,7 @@ Z void *parallelWorkerLoop(void *arg){
     if(!--parallelRemaining)pthread_cond_signal(&parallelDone);
   }
   pthread_mutex_unlock(&parallelLock);
+  parallelPoolRetire();
   R 0;
 }
 
@@ -2813,14 +2835,14 @@ Z I parallelWorkersGrow(I n){
   }
   R 1;
 }
-Z I parallelWorkersRun(ParallelJob *jobs,I n,void *(*run)(void *)){
+Z I parallelWorkersRun(ParallelJob *jobs,I n,void *(*run)(void *),I general){
   pthread_mutex_lock(&parallelControl);
   if(parallelClosing || !parallelWorkersGrow(n)){
     pthread_mutex_unlock(&parallelControl);R 0;
   }
   parallelPoolBegin();
   pthread_mutex_lock(&parallelLock);
-  parallelRemaining=n;
+  parallelRemaining=n;parallelPreparing=general?n:0;parallelPrepFailed=0;
   DO(n,ParallelWorker *w=parallelWorkers[i];w->job=jobs+i;w->run=run;pthread_cond_signal(&w->wake);)
   while(parallelRemaining)pthread_cond_wait(&parallelDone,&parallelLock);
   pthread_mutex_unlock(&parallelLock);
@@ -2842,21 +2864,13 @@ Z void parallelResetExecution(I general){
   if(general){parallelResetParser();parallelResetHash();re_reset();}
 }
 
-// A worker binding view remaps borrowed K* slots embedded in parsed words.
-// The per-worker map owns new mutable objects until fixups complete.
-// Ordinary immutable payload graphs are classified/published once per
-// batch, and retained by reference rather than copied per worker.
-// Dictionaries/entries and callable activation state have private slots.
+// The coordinator alone classifies/publicizes parent data and performs
+// source-slot lookup. Workers read immutable recipes, allocate their own
+// shells in private pool lanes, and wire only their own slot addresses.
 typedef struct { V key,value;I owned,busy,offset; } SnapshotEntry;
-typedef struct { V *dest;V source; } SnapshotFix;
-typedef struct SnapshotMap {
+typedef struct {
   SnapshotEntry *table;size_t capacity,count;
-  SnapshotFix *fix;size_t fixes,limit;
-  KWorkerContext *context;
-  struct SnapshotMap *published; // common eligibility memo; parent-only
   I failed;
-  struct SnapshotMap *bindings; // namespace template's source-to-node map
-  K *nodes;                     // this worker's private node addresses
 } SnapshotMap;
 Z size_t snapshotHash(V key,size_t mask){
   uintptr_t a=(uintptr_t)key;a>>=3;
@@ -2864,7 +2878,7 @@ Z size_t snapshotHash(V key,size_t mask){
   R a&mask;
 }
 Z SnapshotEntry *snapshotFind(SnapshotMap *m,V key){
-  if(!m->capacity)R 0;
+  if(!m || !m->capacity)R 0;
   size_t i=snapshotHash(key,m->capacity-1);
   while(m->table[i].key && m->table[i].key!=key)i=(i+1)&(m->capacity-1);
   R m->table+i;
@@ -2883,171 +2897,78 @@ Z I snapshotPut(SnapshotMap *m,V key,V value,I owned,I busy){
   if(!e->key)m->count++;
   *e=(SnapshotEntry){key,value,owned,busy,-1};R 1;
 }
-// A common binding map stores node indices, never worker addresses.
-// The overlay contains transient input/activation objects and anchors.
-Z I snapshotLookup(SnapshotMap *m,V key,V *value,I *busy){
-  SnapshotEntry *e=snapshotFind(m,key);
-  if(e && e->key){*value=e->value;*busy=e->busy;R 1;}
-  if(m->bindings){
-    e=snapshotFind(m->bindings,key);
-    if(e && e->key){
-      K z=m->nodes[(uintptr_t)e->value-1];
-      *value=e->offset<0?(V)z:(V)(kV(z)+e->offset);
-      *busy=0;R 1;
-    }
-  }
-  R 0;
-}
-Z I snapshotFixWord(SnapshotMap *m,V *dest,V source){
-  if((UI)source<=DT_SIZE || source==&NIL){*dest=source;R 1;}
-  if(m->fixes==m->limit){
-    size_t n=m->limit?m->limit*2:64;
-    if(n<m->limit || n>SIZE_MAX/sizeof(SnapshotFix)){m->failed=1;R 0;}
-    SnapshotFix *fix=realloc(m->fix,n*sizeof(*fix));
-    if(!fix){m->failed=1;R 0;}
-    m->fix=fix;m->limit=n;
-  }
-  m->fix[m->fixes++]=(SnapshotFix){dest,source};R 1;
-}
-// The common memo is also a cycle guard. A dictionary's entries contain
-// addressable value/attribute slots and are never published as bindings.
-// Function-free lists and nonmapped atoms/vectors are read-only graphs;
-// a parent reference pins them throughout the batch. A shared child's
-// refcount can be one, so all in-place mutators must respect kReadOnly.
-Z I snapshotPublishable(SnapshotMap *m,K x,I depth){
-  if(!x || depth>128 || isMappedK(x) || xt<-4 || xt>6 || xt==5)R 0;
-  if(xt==6)R 1;
-  SnapshotMap *pub=m->published;
-  SnapshotEntry *e=snapshotFind(pub,x);
-  if(e && e->key)R !e->busy && e->value!=0;
-  if(!snapshotPut(pub,x,0,0,1)){m->failed=1;R 0;}
-  I plain=1;
-  if(xt==0)DO(xn,if(!snapshotPublishable(m,kK(x)[i],depth+1)){plain=0;break;})
-  e=snapshotFind(pub,x);
-  e->busy=0;e->value=plain?(V)1:0;
-  if(pub->failed)m->failed=1;
-  if(plain)shareK(x);
-  R plain;
-}
-// Mapped vectors keep their existing snapshot semantics: sample the
-// mapping into heap storage, but do it only once for the whole batch.
-// Do not publish the file-backed header or depend on external file writes.
-Z K snapshotMappedCopy(SnapshotMap *m,K x){
-  SnapshotMap *pub=m->published;
-  SnapshotEntry *e=snapshotFind(pub,x);
-  if(e && e->key)R ci((K)e->value);
-  K z=newK(xt,xn);
-  if(!z){m->failed=1;R 0;}
-  memcpy(z->k,x->k,xn*bp(xt));
-  shareK(z);
-  if(!snapshotPut(pub,x,z,1,0)){cd(z);m->failed=1;R 0;}
-  R ci(z);
-}
-Z K snapshotCopyRole(SnapshotMap *m,K x,I depth,I privateSlots){
-  if(!x || m->failed)R 0;
-  if(depth>128){m->failed=1;R 0;}
-  if(xt==6)R _n();
-  V found;I busy;
-  if(snapshotLookup(m,x,&found,&busy)){if(busy){m->failed=1;R 0;}R ci((K)found);}
-  // Do not install a parent object or any of its slot addresses in the
-  // worker fixup map. Dictionary entries always get real private slots.
-  if(!privateSlots && xt>=-4 && xt<0 && isMappedK(x))R snapshotMappedCopy(m,x);
-  if(!privateSlots && snapshotPublishable(m,x,depth))R ci(x);
-  if(m->failed)R 0;
-  I t=xt,n=xn;
-  if(t>7 || t<-5){m->failed=1;R 0;}
-  K z=newK(t,t==7?TYPE_SEVEN_SIZE:n);
-  if(!z){m->failed=1;R 0;}
-  z->n=n;
-  if(!snapshotPut(m,x,z,1,1)){cd(z);R 0;}
-  if(t==0 || t==5){
-    // Install slot addresses before traversing nested values.
-    DO(n,if(!snapshotPut(m,kK(x)+i,kK(z)+i,0,0))break;)
-    DO(n,if(m->failed)break;kK(z)[i]=snapshotCopyRole(m,kK(x)[i],depth+1,t==5))
-  }else if(t==7){
-    kV(z)[CONTeXT]=kV(x)[CONTeXT];kV(z)[DEPTH]=kV(x)[DEPTH];
-    for(I i=CODE;i<TYPE_SEVEN_SIZE;i++){
-      if(!snapshotPut(m,kK(x)+i,kK(z)+i,0,0))break;
-    }
-    K code=kV(x)[CODE],cache=kV(x)[CACHE_IR];
-    if(n==3 && code && code->t==-3 && !isMappedK(code)){
-      shareK(code);kV(z)[CODE]=ci(code);
-    }else if(code && code->t==-4 && n!=3){
-      K c=newK(-4,code->n);
-      if(!c)m->failed=1;
-      else{
-        kV(z)[CODE]=c;
-        if(n==2)memcpy(kV(c),kV(code),code->n*sizeof(V)); // inert FFI descriptor
-        else DO(code->n,if(!snapshotFixWord(m,kV(c)+i,kV(code)[i]))break;)
-      }
-    }else kV(z)[CODE]=snapshotCopyRole(m,code,depth+1,0);
-    for(I i=LOCALS;i<TYPE_SEVEN_SIZE && !m->failed;i++){
-      if(i==CACHE_WD)continue;
-      if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPublishable(m,cache,0)){
-        // Direct program is immutable, including its ordinary data
-        // constants. One/two-slot publication memos are copied instead.
-        kV(z)[i]=ci(cache);
-      }else {
-        // Even a completely populated memo contains writable publication
-        // slots, and argument containers are writable activation state.
-        // Never classify these containers as ordinary noun lists.
-        kV(z)[i]=snapshotCopyRole(m,kV(x)[i],depth+1,i==CACHE_IR || i==CONJ);
-      }
-    }
-  }else memcpy(kV(z),kV(x),n*bp(t));
-  snapshotFind(m,x)->busy=0;
-  R m->failed?0:ci(z);
-}
-Z K snapshotCopy(SnapshotMap *m,K x,I depth){R snapshotCopyRole(m,x,depth,0);}
-Z I snapshotResolve(SnapshotMap *m){
-  for(size_t i=0;i<m->fixes && !m->failed;i++){
-    SnapshotFix f=m->fix[i];
-    V found;I busy;
-    if(snapshotLookup(m,f.source,&found,&busy)){*f.dest=found;continue;}
-    // A word can borrow an activation/temporary slot outside the copied
-    // namespace. Anchor the copied value in the worker for the whole job.
-    K value=snapshotCopy(m,*(K*)f.source,0);
-    if(m->failed){cd(value);break;}
-    K entry=newE(LS,value);
-    if(!entry){cd(value);m->failed=1;break;}
-    if(!kap(&m->context->anchors,&entry) || !snapshotPut(m,f.source,EVP(entry),0,0))m->failed=1;
-    *f.dest=EVP(entry);cd(entry);
-  }
-  R !m->failed;
-}
 Z void snapshotMapClear(SnapshotMap *m){
   for(size_t i=0;i<m->capacity;i++)if(m->table[i].owned){K z=m->table[i].value;cd(z);}
   if(m->capacity)memset(m->table,0,m->capacity*sizeof(*m->table));
-  if(m->fixes)memset(m->fix,0,m->fixes*sizeof(*m->fix));
-  m->count=m->fixes=0;m->failed=0;
-  m->context=0;m->published=m->bindings=0;m->nodes=0;
+  m->count=0;m->failed=0;
 }
 Z void snapshotMapFree(SnapshotMap *m){
-  snapshotMapClear(m);free(m->table);free(m->fix);memset(m,0,sizeof(*m));
+  snapshotMapClear(m);free(m->table);memset(m,0,sizeof(*m));
 }
 
-// Keep bindingVisit and snapshotCopyRole in sync: same private-slot,
-// raw-word, immutable IR and mapped-vector rules. The evaluation gate
-// serializes template preparation/retirement; no worker reads this plan.
-// Namespace binding template. A single live traversal per batch constructs
-// (or validates) a pointer-free layout of private objects, edges and slots.
-// Payload addresses are refreshed on EVERY batch, including same-layout
-// rebindings, mapped data and mutable callable caches. No parent K reference
-// or borrowed address survives the batch. The layout version is diagnostic;
-// correctness never depends on a hash or mutation notification.
+// Classification is parent-only, including all transient input and
+// borrowed-slot graphs. Mark every shared descendant before dispatch.
+Z I snapshotPublishable(SnapshotMap *pub,K x,I depth){
+  if(!x || depth>128 || isMappedK(x) || xt<-4 || xt>6 || xt==5)R 0;
+  if(xt==6)R 1;
+  SnapshotEntry *e=snapshotFind(pub,x);
+  if(e && e->key)R !e->busy && e->value!=0;
+  if(!snapshotPut(pub,x,0,0,1))R 0;
+  I plain=1;
+  if(xt==0)DO(xn,if(!snapshotPublishable(pub,kK(x)[i],depth+1)){plain=0;break;})
+  e=snapshotFind(pub,x);e->busy=0;e->value=plain?(V)1:0;
+  if(plain)shareK(x);
+  R plain;
+}
+// The publication map owns the sampled vector until the last worker has
+// finished. The returned reference is borrowed, not an additional owner.
+Z K snapshotMappedCopy(SnapshotMap *pub,K x){
+  SnapshotEntry *e=snapshotFind(pub,x);
+  if(e && e->key)R (K)e->value;
+  K z=newK(xt,xn);
+  if(!z){pub->failed=1;R 0;}
+  memcpy(z->k,x->k,xn*bp(xt));shareK(z);
+  if(!snapshotPut(pub,x,z,1,0)){cd(z);R 0;}
+  R z;
+}
+
 typedef struct { I node;K value; } BindingRef; // node >= 0: private, else shared
-typedef struct { I t,n,kind;size_t first,count;K source; } BindingNode;
+typedef struct { I t,n,kind;size_t first,count;K source;size_t raw;V context,depth; } BindingNode;
 enum { BIND_NORMAL, BIND_WORDS, BIND_FOREIGN };
 enum { BROOT_TREE, BROOT_GSET, BROOT_IDX, BROOT_ARGS, BROOT_WHO,
        BROOT_PORT, BROOT_CLIENT, BROOT_PARENT, BROOT_GRANDPARENT,
        BROOT_CLOSURE, BROOT_ENCLOSING, BROOT_COUNT };
+// A graph's node indices are based at zero (common) or common.nodes
+// (chunk). Its edges can refer to either range. Only the common layout
+// is versioned across batches; each chunk reuses raw recipe capacity.
 typedef struct {
-  BindingNode *node;BindingRef *edge;K *copies;
-  size_t nodes,edges,nodeCap,edgeCap,copyCap,oldNodes,oldEdges;
-  I changed,valid;uI version;
+  BindingNode *node;BindingRef *edge;
+  C *raw;size_t rawBytes,rawCap;
+  size_t base,nodes,edges,nodeCap,edgeCap,oldNodes,oldEdges;
+  I changed,valid;
+  SnapshotMap *map,*common;
+} BindingGraph;
+enum { BWORD_PENDING=-1, BWORD_TREE=-2, BWORD_ANCHOR=-3 };
+// dest==-1 is the outer adverb word array; otherwise a private code node.
+// Raw dispatch indices and &NIL are copied directly, never relocated.
+typedef struct { I dest,offset,target,index;V source; } BindingFix;
+typedef struct BindingChunk {
+  BindingGraph graph;
+  BindingRef *input,*anchors;
+  size_t inputCap,anchorCap,inputs,anchorCount;
+  BindingFix *fix;size_t fixes,fixCap;
+  K *copies;size_t copyCap;
+  ParallelSnapshot snapshot;
+} BindingChunk;
+typedef struct {
+  BindingGraph graph;
   SnapshotMap map,overlay,published;
-  ParallelSnapshot *snapshots;size_t snapshotCap,snapshotSlots;
   BindingRef root[BROOT_COUNT];
+  BindingChunk *chunks;size_t chunkCap,chunkSlots;
+  BindingFix *fix;size_t fixes,fixCap;
+  K inputVector;V *outer,*outerWords;size_t outerCap;I words;
+  V treeSlot;
+  uI version;
 } BindingTemplate;
 Z BindingTemplate bindingTemplate;
 Z V bindingGrow(V buf,size_t *cap,size_t count,size_t size){
@@ -3057,107 +2978,135 @@ Z V bindingGrow(V buf,size_t *cap,size_t count,size_t size){
   V p=realloc(buf,n*size);if(!p)R 0;
   *cap=n;R p;
 }
-// storage is a local void* temporary, avoiding aliasing typed pointer
-// variables through a void**. All count arguments are side-effect-free.
 #define BIND_RESERVE(buf,cap,count) ((size_t)(count)<=(cap) || \
   ((storage=bindingGrow(buf,&(cap),count,sizeof(*(buf)))) && ((buf)=storage,1)))
-Z I bindingNode(BindingTemplate *b,K x,I kind,size_t count){
-  size_t i=b->nodes,first=b->edges;V storage;
-  if(i>=INTPTR_MAX || count>SIZE_MAX-first ||
-     !BIND_RESERVE(b->node,b->nodeCap,i+1) ||
-     !BIND_RESERVE(b->edge,b->edgeCap,first+count)){
-    b->map.failed=1;R -1;
+Z void bindingGraphBegin(BindingGraph *g,size_t base,SnapshotMap *map,SnapshotMap *common){
+  g->oldNodes=g->nodes;g->oldEdges=g->edges;g->nodes=g->edges=0;
+  g->base=base;g->map=map;g->common=common;g->changed=!g->valid;
+}
+Z I bindingNode(BindingGraph *g,K x,I kind,size_t count){
+  size_t i=g->nodes,first=g->edges;V storage;
+  if(i>=INTPTR_MAX-g->base || count>SIZE_MAX-first ||
+     !BIND_RESERVE(g->node,g->nodeCap,i+1) ||
+     !BIND_RESERVE(g->edge,g->edgeCap,first+count)){
+    g->map->failed=1;R -1;
   }
-  BindingNode node={xt,xn,kind,first,count,x};
-  if(b->changed || i>=b->oldNodes || b->node[i].t!=xt || b->node[i].n!=xn ||
-     b->node[i].kind!=kind || b->node[i].first!=first || b->node[i].count!=count){
-    b->changed=1;b->node[i]=node;
-  }else b->node[i].source=x;
-  b->nodes++;b->edges+=count;
-  R (I)i;
+  BindingNode node={xt,xn,kind,first,count,x,0,0,0};
+  if(g->changed || i>=g->oldNodes || g->node[i].t!=xt || g->node[i].n!=xn ||
+     g->node[i].kind!=kind || g->node[i].first!=first || g->node[i].count!=count){
+    g->changed=1;g->node[i]=node;
+  }else g->node[i].source=x;
+  g->nodes++;g->edges+=count;
+  R (I)(g->base+i);
 }
-Z void bindingEdge(BindingTemplate *b,size_t edge,BindingRef ref){
-  if(b->changed || edge>=b->oldEdges || b->edge[edge].node!=ref.node){
-    b->changed=1;b->edge[edge]=ref;
-  }else b->edge[edge].value=ref.value;
+Z void bindingEdge(BindingGraph *g,size_t edge,BindingRef ref){
+  if(g->changed || edge>=g->oldEdges || g->edge[edge].node!=ref.node){
+    g->changed=1;g->edge[edge]=ref;
+  }else g->edge[edge].value=ref.value;
 }
-Z I bindingMap(BindingTemplate *b,V key,I node,I offset,I busy){
-  if(!snapshotPut(&b->map,key,(V)(uintptr_t)(node+1),0,busy))R 0;
-  snapshotFind(&b->map,key)->offset=offset;R 1;
+Z SnapshotEntry *bindingFind(BindingGraph *g,V key){
+  SnapshotEntry *e=snapshotFind(g->map,key);
+  if(e && e->key)R e;
+  e=snapshotFind(g->common,key);R e && e->key?e:0;
 }
-Z BindingRef bindingVisit(BindingTemplate *b,SnapshotMap *m,K x,I depth,I privateSlots){
+Z I bindingMap(BindingGraph *g,V key,I node,I offset,I busy){
+  if(!snapshotPut(g->map,key,(V)(uintptr_t)(node+1),0,busy))R 0;
+  snapshotFind(g->map,key)->offset=offset;R 1;
+}
+Z BindingRef bindingVisit(BindingGraph *g,SnapshotMap *pub,K x,I depth,I privateSlots){
   BindingRef nil={-1,0};
-  if(!x || b->map.failed || m->failed)R nil;
-  if(depth>128){b->map.failed=1;R nil;}
+  if(!x || g->map->failed || pub->failed)R nil;
+  if(depth>128){g->map->failed=1;R nil;}
   if(xt==6)R (BindingRef){-1,x};
-  SnapshotEntry *e=snapshotFind(&b->map,x);
-  if(e && e->key){
-    if(e->busy){b->map.failed=1;R nil;}
+  SnapshotEntry *e=bindingFind(g,x);
+  if(e){
+    if(e->busy){g->map->failed=1;R nil;}
     R (BindingRef){(I)(uintptr_t)e->value-1,0};
   }
-  if(!privateSlots && xt>=-4 && xt<0 && isMappedK(x)){
-    K z=snapshotMappedCopy(m,x),held=z;cd(held); // published map retains the sampled object
-    R (BindingRef){-1,z};
-  }
-  if(!privateSlots && snapshotPublishable(m,x,depth))R (BindingRef){-1,x};
-  if(m->failed)R nil;
+  if(!privateSlots && xt>=-4 && xt<0 && isMappedK(x))R (BindingRef){-1,snapshotMappedCopy(pub,x)};
+  if(!privateSlots && snapshotPublishable(pub,x,depth))R (BindingRef){-1,x};
+  if(pub->failed)R nil;
   I t=xt,n=xn;
-  if(t>7 || t<-5){b->map.failed=1;R nil;}
+  if(t>7 || t<-5){g->map->failed=1;R nil;}
   I count=t==7?TYPE_SEVEN_SIZE:(t==0 || t==5?n:0);
-  I node=bindingNode(b,x,BIND_NORMAL,count);
-  if(node<0 || !bindingMap(b,x,node,-1,1))R nil;
-  size_t first=b->node[node].first;
+  I node=bindingNode(g,x,BIND_NORMAL,count);
+  if(node<0 || !bindingMap(g,x,node,-1,1))R nil;
+  size_t first=g->node[node-g->base].first;
   if(t==0 || t==5){
-    DO(n,if(!bindingMap(b,kV(x)+i,node,i,0))break;)
-    DO(n,if(b->map.failed || m->failed)break;
-      BindingRef ref=bindingVisit(b,m,kK(x)[i],depth+1,t==5);bindingEdge(b,first+i,ref);)
+    DO(n,if(!bindingMap(g,kV(x)+i,node,i,0))break;)
+    DO(n,if(g->map->failed || pub->failed)break;
+      BindingRef ref=bindingVisit(g,pub,kK(x)[i],depth+1,t==5);bindingEdge(g,first+i,ref);)
   }else if(t==7){
-    for(I i=CODE;i<TYPE_SEVEN_SIZE;i++)if(!bindingMap(b,kV(x)+i,node,i,0))break;
-    // Unused/raw fields are not K references.
-    DO(CODE,bindingEdge(b,first+i,nil))
+    for(I i=CODE;i<TYPE_SEVEN_SIZE;i++)if(!bindingMap(g,kV(x)+i,node,i,0))break;
+    DO(CODE,bindingEdge(g,first+i,nil))
     K code=kV(x)[CODE],cache=kV(x)[CACHE_IR];BindingRef ref=nil;
     if(n==3 && code && code->t==-3 && !isMappedK(code)){
       shareK(code);ref.value=code;
     }else if(code && code->t==-4 && n!=3){
-      ref.node=bindingNode(b,code,n==2?BIND_FOREIGN:BIND_WORDS,0);
-    }else ref=bindingVisit(b,m,code,depth+1,0);
-    bindingEdge(b,first+CODE,ref);
+      ref.node=bindingNode(g,code,n==2?BIND_FOREIGN:BIND_WORDS,0);
+    }else ref=bindingVisit(g,pub,code,depth+1,0);
+    bindingEdge(g,first+CODE,ref);
     for(I i=LOCALS;i<TYPE_SEVEN_SIZE;i++){
       ref=nil;
-      if(b->map.failed || m->failed)break;
+      if(g->map->failed || pub->failed)break;
       if(i!=CACHE_WD){
-        if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPublishable(m,cache,0))
+        if(i==CACHE_IR && n==3 && cache && cache->t==0 && cache->n==4 && snapshotPublishable(pub,cache,0))
           ref.value=cache;
-        else ref=bindingVisit(b,m,kV(x)[i],depth+1,i==CACHE_IR || i==CONJ);
+        else ref=bindingVisit(g,pub,kV(x)[i],depth+1,i==CACHE_IR || i==CONJ);
       }
-      bindingEdge(b,first+i,ref);
+      bindingEdge(g,first+i,ref);
     }
   }
-  snapshotFind(&b->map,x)->busy=0;
+  snapshotFind(g->map,x)->busy=0;
   R (BindingRef){node,0};
 }
-Z I bindingPrepare(BindingTemplate *b,I workers){
+Z I bindingAddFix(BindingFix **fix,size_t *count,size_t *capacity,BindingFix f){
   V storage;
-  if(!BIND_RESERVE(b->snapshots,b->snapshotCap,workers))R 0;
-  if((size_t)workers>b->snapshotSlots){
-    memset(b->snapshots+b->snapshotSlots,0,((size_t)workers-b->snapshotSlots)*sizeof(*b->snapshots));
-    b->snapshotSlots=workers;
+  if(!BIND_RESERVE(*fix,*capacity,*count+1))R 0;
+  (*fix)[(*count)++]=f;R 1;
+}
+// Resolve common slots only once. An input may introduce a private slot
+// for a previously unbound word, so defer missing entries until its
+// chunk's graph has been visited.
+Z I bindingResolveSlot(BindingGraph *g,V treeSlot,BindingFix *f){
+  if(f->source==treeSlot){f->target=BWORD_TREE;f->index=0;}
+  else{
+    SnapshotEntry *e=bindingFind(g,f->source);
+    if(!e)R 0;
+    f->target=e->offset==-2?BWORD_ANCHOR:(I)(uintptr_t)e->value-1;
+    f->index=e->offset==-2?(I)(uintptr_t)e->value-1:e->offset;
   }
-  SnapshotMap m={0};m.published=&b->published;
-  b->oldNodes=b->nodes;b->oldEdges=b->edges;
-  b->nodes=b->edges=0;b->changed=!b->valid;
+  f->source=0;R 1;
+}
+Z I bindingCollect(BindingGraph *g,size_t start,BindingFix **fix,size_t *count,size_t *capacity,V treeSlot,I resolve){
+  for(size_t i=start;i<g->nodes;i++){
+    BindingNode *a=g->node+i;
+    if(a->kind!=BIND_WORDS)continue;
+    DO(a->n,V word=kV(a->source)[i];
+      if((UI)word<=DT_SIZE || word==&NIL)continue;
+      BindingFix f=((BindingFix){(I)(g->base+(a-g->node)),i,BWORD_PENDING,0,word});
+      if(resolve)bindingResolveSlot(g,treeSlot,&f);
+      if(!bindingAddFix(fix,count,capacity,f))R 0;)
+  }
+  R 1;
+}
+Z I bindingPrepare(BindingTemplate *b,I workers,V *p,K input){
+  V storage;
+  if(!BIND_RESERVE(b->chunks,b->chunkCap,workers))R 0;
+  if((size_t)workers>b->chunkSlots){
+    memset(b->chunks+b->chunkSlots,0,((size_t)workers-b->chunkSlots)*sizeof(*b->chunks));
+    b->chunkSlots=workers;
+  }
+  BindingGraph *g=&b->graph;
+  bindingGraphBegin(g,0,&b->map,0);
   K roots[BROOT_COUNT]={KTREE,KONA_GSET,KONA_IDX,KONA_ARGS,KONA_WHO,
     KONA_PORT,KONA_CLIENT,prnt,grnt,cls,encf};
-  DO(BROOT_COUNT,BindingRef ref=bindingVisit(b,&m,roots[i],0,0);
-    if(b->changed || b->root[i].node!=ref.node){b->changed=1;b->root[i]=ref;}
+  DO(BROOT_COUNT,BindingRef ref=bindingVisit(g,&b->published,roots[i],0,0);
+    if(g->changed || b->root[i].node!=ref.node){g->changed=1;b->root[i]=ref;}
     else b->root[i].value=ref.value;)
-
-  if(m.failed || b->map.failed ||
-     !BIND_RESERVE(b->copies,b->copyCap,b->nodes)){
-    b->valid=0;R 0;
-  }
-  if(b->nodes!=b->oldNodes || b->edges!=b->oldEdges)b->changed=1;
-  if(b->changed){b->version++;
+  if(b->published.failed || b->map.failed){g->valid=0;R 0;}
+  if(g->nodes!=g->oldNodes || g->edges!=g->oldEdges)g->changed=1;
+  if(g->changed){b->version++;
 #ifdef DEBUG
     parallelTemplateBuilds++;
 #endif
@@ -3166,100 +3115,252 @@ Z I bindingPrepare(BindingTemplate *b,I workers){
     parallelTemplateHits++;
 #endif
   }
-  if(b->nodes)memset(b->copies,0,b->nodes*sizeof(K));
-  b->valid=1;R 1;
-}
-Z K bindingValue(BindingTemplate *b,BindingRef ref){
-  R ci(ref.node<0?ref.value:b->copies[ref.node]);
-}
-Z I bindingInstantiate(BindingTemplate *b,SnapshotMap *m){
-  // Allocate shells before wiring references. The temporary owning array
-  // pins them until all transient roots and borrowed words are resolved.
-  if(b->nodes)memset(b->copies,0,b->nodes*sizeof(K));
-  m->bindings=&b->map;m->nodes=b->copies;
-  for(size_t i=0;i<b->nodes;i++){
-    BindingNode *a=b->node+i;K z=newK(a->t,a->t==7?TYPE_SEVEN_SIZE:a->n);
-    if(!z){m->failed=1;R 0;}
-    z->n=a->n;b->copies[i]=z;
+  g->valid=1;
+  b->treeSlot=&KTREE;
+  b->outer=p-1;while(adverbClass(*b->outer))b->outer--;
+  b->words=p-b->outer+1;
+  if(input->t<0){
+    b->inputVector=isMappedK(input)?snapshotMappedCopy(&b->published,input):input;
+    if(!b->inputVector)R 0;
+    shareK(b->inputVector);
   }
-  for(size_t i=0;i<b->nodes && !m->failed;i++){
-    BindingNode *a=b->node+i;K z=b->copies[i],x=a->source;
-    if(a->kind==BIND_WORDS){
-      DO(a->n,if(!snapshotFixWord(m,kV(z)+i,kV(x)[i]))break;)
-    }else if(a->t==7){
-      kV(z)[CONTeXT]=kV(x)[CONTeXT];kV(z)[DEPTH]=kV(x)[DEPTH];
-      for(I j=CODE;j<TYPE_SEVEN_SIZE;j++)kK(z)[j]=bindingValue(b,b->edge[a->first+j]);
+  R bindingCollect(g,0,&b->fix,&b->fixes,&b->fixCap,b->treeSlot,1);
+}
+Z I bindingChunkPrepare(BindingTemplate *b,BindingChunk *c,K input,I begin,I end,uI seed){
+  BindingGraph *g=&c->graph;V storage;
+  bindingGraphBegin(g,b->graph.nodes,&b->overlay,&b->map);
+  if(input->t==0){
+    if(!BIND_RESERVE(c->input,c->inputCap,end-begin))goto fail;
+    for(I i=begin;i<end;i++){
+      BindingRef ref=bindingVisit(g,&b->published,kK(input)[i],0,0);
+      c->input[c->inputs++]=ref;
+      if(g->map->failed || b->published.failed)goto fail;
+    }
+  }
+  // Preserve the old fixup order: common code, input graph code,
+  // outer words, then code discovered while resolving external slots.
+  for(size_t i=0;i<b->fixes;i++)if(b->fix[i].target==BWORD_PENDING &&
+      !bindingAddFix(&c->fix,&c->fixes,&c->fixCap,b->fix[i]))goto fail;
+  if(!bindingCollect(g,0,&c->fix,&c->fixes,&c->fixCap,b->treeSlot,0))goto fail;
+  DO(b->words,V word=b->outer[i];
+    if((UI)word<=DT_SIZE || word==&NIL)continue;
+    BindingFix f=((BindingFix){-1,i,BWORD_PENDING,0,word});
+    if(!bindingAddFix(&c->fix,&c->fixes,&c->fixCap,f))goto fail;)
+  for(size_t i=0;i<c->fixes;i++){
+    BindingFix f=c->fix[i];
+    if(!bindingResolveSlot(g,b->treeSlot,&f)){
+      // Anchor an external borrowed slot for the lifetime of this chunk.
+      // Other words borrowing the same slot must resolve to this entry.
+      size_t first=g->nodes;
+      BindingRef ref=bindingVisit(g,&b->published,*(K*)f.source,0,0);
+      if(g->map->failed || b->published.failed ||
+         !BIND_RESERVE(c->anchors,c->anchorCap,c->anchorCount+1) ||
+         !bindingMap(g,f.source,c->anchorCount,-2,0))goto fail;
+      f.target=BWORD_ANCHOR;f.index=c->anchorCount;f.source=0;
+      c->anchors[c->anchorCount++]=ref;
+      if(!bindingCollect(g,first,&c->fix,&c->fixes,&c->fixCap,b->treeSlot,0))goto fail;
+    }
+    c->fix[i]=f;
+  }
+  snapshotMapClear(&b->overlay);
+  ParallelSnapshot *s=&c->snapshot;
+  s->seed=seed;s->context.directory=d_;
+  s->enclosingParam=encp;s->subfunction=fsf;s->projection=prj;s->projection2=prj2;s->overMonad=fom;
+  R 1;
+fail:
+  snapshotMapClear(&b->overlay);R 0;
+}
+
+// Seal all parent-dependent metadata before dispatch. Workers never
+// dereference a parent private object/slot, including raw code: copy only
+// immutable payload bytes and leave borrowed word positions for relocation.
+Z I bindingGraphSeal(BindingGraph *g){
+  V storage;
+  for(size_t i=0;i<g->nodes;i++){
+    BindingNode *a=g->node+i;K x=a->source;
+    if(a->t==7){
+      a->context=kV(x)[CONTeXT];a->depth=kV(x)[DEPTH];
+    }else if(a->t!=0 && a->t!=5){
+      size_t width=bp(a->t);
+      if(a->n<0 || (uI)a->n>(SIZE_MAX-g->rawBytes)/width)R 0;
+      size_t bytes=a->n*width;a->raw=g->rawBytes;
+      if(!BIND_RESERVE(g->raw,g->rawCap,g->rawBytes+bytes))R 0;
+      if(a->kind==BIND_WORDS){
+        DO(a->n,V word=kV(x)[i];
+          if((UI)word>DT_SIZE && word!=&NIL)word=0;
+          memcpy(g->raw+a->raw+i*sizeof(V),&word,sizeof(V));)
+      }else if(bytes)memcpy(g->raw+a->raw,kV(x),bytes);
+      g->rawBytes+=bytes;
+    }
+    a->source=0;
+  }
+  R 1;
+}
+Z I bindingSeal(BindingTemplate *b,I workers){
+  V storage;
+  if(!bindingGraphSeal(&b->graph) ||
+     !BIND_RESERVE(b->outerWords,b->outerCap,b->words))R 0;
+  DO(b->words,V word=b->outer[i];
+    b->outerWords[i]=(UI)word<=DT_SIZE || word==&NIL?word:0;)
+  DO(workers,if(!bindingGraphSeal(&b->chunks[i].graph))R 0;)
+  DO(b->fixes,b->fix[i].source=0;)
+  b->outer=0;b->treeSlot=0;
+  snapshotMapClear(&b->map);snapshotMapClear(&b->overlay);
+  R 1;
+}
+
+Z K bindingValue(K *copies,BindingRef ref){
+  R ci(ref.node<0?ref.value:copies[ref.node]);
+}
+Z I bindingShells(BindingGraph *g,K *copies,I failAt){
+  for(size_t i=0;i<g->nodes;i++){
+    if(failAt>=0 && (size_t)failAt==g->base+i)R 0;
+    BindingNode *a=g->node+i;K z=newK(a->t,a->t==7?TYPE_SEVEN_SIZE:a->n);
+    if(!z)R 0;
+    z->n=a->n;copies[g->base+i]=z;
+  }
+  R 1;
+}
+// The common recipe is wired identically in every worker. Reserve its
+// shared edge references in bulk while the parent is still exclusive;
+// workers transfer those references into their own slots without atomic
+// increments. A worker failing before wiring returns its whole share.
+Z void bindingReturnShares(BindingGraph *g,size_t edges,I workers){
+  for(size_t i=0;i<edges;i++){
+    BindingRef r=g->edge[i];
+    if(r.node<0 && r.value)DO(workers,K x=r.value;cd(x);)
+  }
+}
+Z I bindingReserveShares(BindingGraph *g,I workers){
+  for(size_t i=0;i<g->edges;i++){
+    BindingRef r=g->edge[i];
+    if(r.node<0 && !shareKRetain(r.value,workers)){
+      bindingReturnShares(g,i,workers);R 0;
+    }
+  }
+  R 1;
+}
+Z K bindingEdgeValue(K *copies,BindingRef ref,I reserved){
+  R reserved && ref.node<0?ref.value:bindingValue(copies,ref);
+}
+Z void bindingWire(BindingGraph *g,K *copies,I reserved,I sealed){
+  for(size_t i=0;i<g->nodes;i++){
+    BindingNode *a=g->node+i;K z=copies[g->base+i];
+    if(a->t==7){
+      kV(z)[CONTeXT]=sealed?a->context:kV(a->source)[CONTeXT];
+      kV(z)[DEPTH]=sealed?a->depth:kV(a->source)[DEPTH];
+      for(I j=CODE;j<TYPE_SEVEN_SIZE;j++)kK(z)[j]=bindingEdgeValue(copies,g->edge[a->first+j],reserved);
     }else if(a->t==0 || a->t==5){
-      DO(a->n,kK(z)[i]=bindingValue(b,b->edge[a->first+i]))
-    }else memcpy(kV(z),kV(x),a->n*bp(a->t));
+      DO(a->n,kK(z)[i]=bindingEdgeValue(copies,g->edge[a->first+i],reserved))
+    }else if(a->n)memcpy(kV(z),sealed?(V)(g->raw+a->raw):(V)kV(a->source),a->n*bp(a->t)); // payload only
   }
-  R !m->failed;
 }
-Z void bindingReleaseCopies(BindingTemplate *b){
-  if(b->copies)DO(b->nodes,cd(b->copies[i]);b->copies[i]=0;)
+Z void bindingPatch(BindingChunk *c,BindingFix f){
+  ParallelSnapshot *s=&c->snapshot;
+  V *dest=f.dest<0?s->words:kV(c->copies[f.dest]);
+  V slot=f.target==BWORD_TREE?(V)&s->context.tree:
+    f.target==BWORD_ANCHOR?(V)EVP(DI(s->context.anchors,f.index)):
+    f.index<0?(V)c->copies[f.target]:(V)(kV(c->copies[f.target])+f.index);
+  dest[f.offset]=slot;
 }
-Z void bindingFinish(BindingTemplate *b){
-  // retain only layout and allocation capacity; no idle K references,
-  // parent addresses, worker addresses or mapped copies.
-  DO(b->nodes,b->node[i].source=0;)
-  DO(b->edges,b->edge[i].value=0;)
-  DO(BROOT_COUNT,b->root[i].value=0;)
-  snapshotMapClear(&b->map);snapshotMapClear(&b->published);
-}
-Z void snapshotStorageTrim(I n){
-  BindingTemplate *b=&bindingTemplate;
-  for(size_t i=n;i<b->snapshotSlots;i++){
-    free(b->snapshots[i].words);memset(b->snapshots+i,0,sizeof(*b->snapshots));
-  }
-  if((size_t)n<b->snapshotSlots)b->snapshotSlots=n;
-}
-Z void snapshotStorageFree(void){
-  BindingTemplate *b=&bindingTemplate;
-  snapshotStorageTrim(0);free(b->snapshots);
-  snapshotMapFree(&b->map);snapshotMapFree(&b->overlay);snapshotMapFree(&b->published);
-  free(b->node);free(b->edge);free(b->copies);memset(b,0,sizeof(*b));
-}
-Z void snapshotFree(ParallelSnapshot *s){
-  if(!s)R;
-  cd(s->input);cd(s->parent);cd(s->grandparent);cd(s->closure);cd(s->enclosing);
-  cd(s->context.tree);cd(s->context.gset);cd(s->context.idx);cd(s->context.anchors);
-  cd(s->context.args);cd(s->context.who);cd(s->context.port);cd(s->context.client);
-  DO(AE(s->context.builtins),cd(s->context.builtins[i]))
-  // Only raw capacity is retained; returned dictionaries/nouns may still
-  // own any of the job's K objects, so never overwrite or recycle K slots.
+Z void snapshotReset(ParallelSnapshot *s){
   V *words=s->words;size_t capacity=s->wordCapacity;
   if(s->wordCount && words)memset(words,0,s->wordCount*sizeof(V));
   memset(s,0,sizeof(*s));s->words=words;s->wordCapacity=capacity;
 }
-Z ParallelSnapshot *snapshotCreate(V *p,K input,I begin,I end,uI seed,BindingTemplate *b,I worker){
-  ParallelSnapshot *s=b->snapshots+worker;
-  SnapshotMap *m=&b->overlay;m->context=&s->context;m->published=&b->published;
-  s->seed=seed;s->context.directory=d_;
-  s->context.anchors=Kd();
-  if(!s->context.anchors || !snapshotPut(m,&KTREE,&s->context.tree,0,0))goto fail;
-  if(!bindingInstantiate(b,m))goto fail;
-  s->context.tree=bindingValue(b,b->root[BROOT_TREE]);
-  s->context.gset=bindingValue(b,b->root[BROOT_GSET]);s->context.idx=bindingValue(b,b->root[BROOT_IDX]);
-  s->context.args=bindingValue(b,b->root[BROOT_ARGS]);
-  s->context.who=bindingValue(b,b->root[BROOT_WHO]);s->context.port=bindingValue(b,b->root[BROOT_PORT]);
-  s->context.client=bindingValue(b,b->root[BROOT_CLIENT]);
-  s->parent=bindingValue(b,b->root[BROOT_PARENT]);s->grandparent=bindingValue(b,b->root[BROOT_GRANDPARENT]);
-  s->closure=bindingValue(b,b->root[BROOT_CLOSURE]);s->enclosing=bindingValue(b,b->root[BROOT_ENCLOSING]);
-  s->enclosingParam=encp;s->subfunction=fsf;s->projection=prj;s->projection2=prj2;s->overMonad=fom;
-  s->input=newK(0,end-begin);if(!s->input)goto fail;
-  for(I i=begin;i<end && !m->failed;i++){
-    if(input->t==0)kK(s->input)[i-begin]=snapshotCopy(m,kK(input)[i],0);
-    else if(!(kK(s->input)[i-begin]=itemAtIndex(input,i)))m->failed=1;
+Z void snapshotFree(ParallelSnapshot *s){
+  cd(s->input);cd(s->parent);cd(s->grandparent);cd(s->closure);cd(s->enclosing);
+  cd(s->context.tree);cd(s->context.gset);cd(s->context.idx);cd(s->context.anchors);
+  cd(s->context.args);cd(s->context.who);cd(s->context.port);cd(s->context.client);
+  DO(AE(s->context.builtins),if(s->context.builtins[i])cd(s->context.builtins[i]))
+  snapshotReset(s);
+}
+Z I bindingInstantiate(BindingTemplate *b,BindingChunk *c,I begin,I end,I failAt,I reserved){
+  ParallelSnapshot *s=&c->snapshot;V storage;
+  size_t count=b->graph.nodes+c->graph.nodes;
+  if(!BIND_RESERVE(c->copies,c->copyCap,count)){
+    if(reserved)bindingReturnShares(&b->graph,b->graph.edges,1);
+    R 0;
   }
-  V *base=p-1;while(adverbClass(*base))base--;
-  I count=p-base+1;V storage;
-  if(!BIND_RESERVE(s->words,s->wordCapacity,count))goto fail;
-  s->wordCount=count;memset(s->words,0,count*sizeof(V));
-  DO(s->wordCount,if(!snapshotFixWord(m,s->words+i,base[i]))break;)
-  if(!snapshotResolve(m))goto fail;
-  snapshotMapClear(m);bindingReleaseCopies(b);R s;
-fail:
-  snapshotMapClear(m);bindingReleaseCopies(b);snapshotFree(s);if(fer!=2)kerr("parallel snapshot");R 0;
+  if(count)memset(c->copies,0,count*sizeof(K));
+  K *copies=c->copies;I ok=0,sealed=reserved;
+  if(!bindingShells(&b->graph,copies,failAt) || !bindingShells(&c->graph,copies,failAt))goto done;
+  bindingWire(&b->graph,copies,reserved,sealed);reserved=0;
+  bindingWire(&c->graph,copies,0,sealed);
+#ifdef DEBUG
+  if(failAt==-2)goto done;
+#endif
+  s->context.tree=bindingValue(copies,b->root[BROOT_TREE]);
+  s->context.gset=bindingValue(copies,b->root[BROOT_GSET]);s->context.idx=bindingValue(copies,b->root[BROOT_IDX]);
+  s->context.args=bindingValue(copies,b->root[BROOT_ARGS]);
+  s->context.who=bindingValue(copies,b->root[BROOT_WHO]);s->context.port=bindingValue(copies,b->root[BROOT_PORT]);
+  s->context.client=bindingValue(copies,b->root[BROOT_CLIENT]);
+  s->parent=bindingValue(copies,b->root[BROOT_PARENT]);s->grandparent=bindingValue(copies,b->root[BROOT_GRANDPARENT]);
+  s->closure=bindingValue(copies,b->root[BROOT_CLOSURE]);s->enclosing=bindingValue(copies,b->root[BROOT_ENCLOSING]);
+  if(c->anchorCount){s->context.anchors=newK(5,c->anchorCount);if(!s->context.anchors)goto done;}
+  DO(c->anchorCount,K e=newK(0,3);if(!e)goto done;
+    kK(s->context.anchors)[i]=e;
+    kK(e)[0]=Ks(LS);if(!kK(e)[0])goto done;
+    kK(e)[1]=bindingValue(copies,c->anchors[i]);kK(e)[2]=_n();)
+  s->input=newK(0,end-begin);if(!s->input)goto done;
+  for(I i=begin;i<end;i++){
+    if(b->inputVector){if(!(kK(s->input)[i-begin]=itemAtIndex(b->inputVector,i)))goto done;}
+    else kK(s->input)[i-begin]=bindingValue(copies,c->input[i-begin]);
+  }
+  if(!BIND_RESERVE(s->words,s->wordCapacity,b->words))goto done;
+  s->wordCount=b->words;memcpy(s->words,sealed?b->outerWords:b->outer,b->words*sizeof(V));
+  for(size_t i=0;i<b->fixes;i++)if(b->fix[i].target!=BWORD_PENDING)bindingPatch(c,b->fix[i]);
+  for(size_t i=0;i<c->fixes;i++)bindingPatch(c,c->fix[i]);
+  ok=1;
+done:
+  // All shells are pinned by the temporary array until references and
+  // relocations are installed. Even partial allocation is unwound here.
+  DO(count,cd(copies[i]);copies[i]=0;)
+  if(reserved)bindingReturnShares(&b->graph,b->graph.edges,1);
+  R ok;
+}
+Z void bindingGraphClear(BindingGraph *g){
+  DO(g->nodes,g->node[i].source=0;g->node[i].context=g->node[i].depth=0;)
+  DO(g->edges,g->edge[i].value=0;)
+  if(g->rawBytes)memset(g->raw,0,g->rawBytes);
+  g->rawBytes=0;g->map=g->common=0;
+}
+Z void bindingGraphFree(BindingGraph *g){
+  free(g->node);free(g->edge);free(g->raw);memset(g,0,sizeof(*g));
+}
+Z void bindingFinish(BindingTemplate *b,I keepSnapshots){
+  bindingGraphClear(&b->graph);
+  DO(BROOT_COUNT,b->root[i].value=0;)
+  if(b->fixes)memset(b->fix,0,b->fixes*sizeof(*b->fix));
+  if(b->outerWords && b->words<=b->outerCap)memset(b->outerWords,0,b->words*sizeof(V));
+  b->fixes=0;b->outer=0;b->inputVector=0;b->treeSlot=0;b->words=0;
+  for(size_t i=0;i<b->chunkSlots;i++){
+    BindingChunk *c=b->chunks+i;
+    bindingGraphClear(&c->graph);
+    if(c->inputs)memset(c->input,0,c->inputs*sizeof(*c->input));
+    if(c->anchorCount)memset(c->anchors,0,c->anchorCount*sizeof(*c->anchors));
+    if(c->fixes)memset(c->fix,0,c->fixes*sizeof(*c->fix));
+    c->inputs=c->anchorCount=c->fixes=0;
+    // Completed jobs already cleared their owning references. This also
+    // resets scalar context metadata for unlaunched/preparation failures.
+    if(!keepSnapshots)snapshotReset(&c->snapshot);
+  }
+  snapshotMapClear(&b->map);snapshotMapClear(&b->overlay);snapshotMapClear(&b->published);
+}
+Z void snapshotStorageTrim(I n){
+  BindingTemplate *b=&bindingTemplate;
+  for(size_t i=n;i<b->chunkSlots;i++){
+    BindingChunk *c=b->chunks+i;
+    bindingGraphFree(&c->graph);free(c->input);free(c->anchors);free(c->fix);
+    free(c->copies);free(c->snapshot.words);memset(c,0,sizeof(*c));
+  }
+  if((size_t)n<b->chunkSlots)b->chunkSlots=n;
+}
+Z void snapshotStorageFree(void){
+  BindingTemplate *b=&bindingTemplate;
+  snapshotStorageTrim(0);free(b->chunks);
+  snapshotMapFree(&b->map);snapshotMapFree(&b->overlay);snapshotMapFree(&b->published);
+  bindingGraphFree(&b->graph);free(b->fix);free(b->outerWords);memset(b,0,sizeof(*b));
 }
 
 // A result crossing back into the parent must not retain a borrowed slot
@@ -3270,11 +3371,27 @@ Z I parallelData(K x,I depth){
   R 1;
 }
 Z void *parallelGeneralThread(void *arg){
-  ParallelJob *j=arg;ParallelSnapshot *s=j->snapshot;
+  ParallelJob *j=arg;BindingChunk *c=j->binding;ParallelSnapshot *s=&c->snapshot;
   parallelPoolEnter();workerContext=&s->context;parallelDepth=1;
-  init_genrand64(s->seed);
-  for(I i=j->start;i<j->end;i++){
+  I ready=1;
+  if(j->prepare){
+    I failAt=-1;
+#ifdef DEBUG
+    if(c-bindingTemplate.chunks==parallelSnapshotFailWorker)failAt=parallelSnapshotFailAt;
+#endif
+    I prepared=bindingInstantiate(&bindingTemplate,c,j->start,j->end,failAt,1);
+#ifdef DEBUG
+    j->prepared=prepared;
+#endif
+    if(!prepared && fer!=2)kerr("parallel snapshot");
+    ready=parallelReady(prepared);
+  }
+  if(ready)init_genrand64(s->seed);
+  for(I i=j->start;ready && i<j->end;i++){
     if(interrupted){BE;break;}
+#ifdef DEBUG
+    if(j->prepare)j->evaluated=1;
+#endif
     KSET(prnt,ci(s->parent));KSET(grnt,ci(s->grandparent));
     KSET(cls,ci(s->closure));KSET(encf,ci(s->enclosing));
     encp=s->enclosingParam;fsf=s->subfunction;prj=s->projection;prj2=s->projection2;fom=s->overMonad;
@@ -3289,8 +3406,9 @@ Z void *parallelGeneralThread(void *arg){
   KSET(prnt,0);KSET(grnt,0);KSET(cls,0);KSET(encf,0);
   // Release private caches and snapshots before returning the allocator lanes.
   parallelResetExecution(1);
-  workerContext=0;snapshotFree(s);j->snapshot=0;parallelDepth=0;
-  parallelPoolLeave();R 0;
+  workerContext=0;snapshotFree(s);parallelDepth=0;
+  if(j->prepare)parallelPoolLeaveCached();else parallelPoolLeave();
+  R 0;
 }
 
 Z I parallelNumeric(K x){R x && ABS(xt)>=1 && ABS(xt)<=2;}
@@ -3440,7 +3558,7 @@ done:
   if(plan->program){DO(kK(plan->program)[1]->n,cd(constants[i])) DO(q.ng,cd(globals[i]))}
   cd(bound);
   if(fer==2)snprintf(j->error,sizeof(j->error),"%s",errmsg);
-  parallelResetExecution(0);parallelWorker=0;parallelPoolLeave();R 0;
+  parallelResetExecution(0);parallelWorker=0;parallelPoolLeaveCached();R 0;
 }
 
 #ifndef WIN32
@@ -3525,27 +3643,65 @@ Z K eachParallel(V *p,K b){
     j->plan=&plan;j->p=p;j->input=b;j->output=z;j->start=begin;
     begin+=b->n/n+(i<b->n%n);j->end=begin)
   if(parallelTasks>0){
+    I workerPrepare=0;
     if(general){
       uI seed=genrand64_int64();BindingTemplate *bindings=&bindingTemplate;
-      if(!bindingPrepare(bindings,n)){
-        bindingFinish(bindings);cd(z);cd(plan.program);free(jobs);
+      if(!bindingPrepare(bindings,n,p,b)){
+        bindingFinish(bindings,0);cd(z);cd(plan.program);free(jobs);
         if(fer!=2)kerr("parallel snapshot");
         R 0;
       }
       for(I i=0;i<n;i++){
         ParallelJob *j=jobs+i;
-        j->snapshot=snapshotCreate(p,b,j->start,j->end,seed+0x9e3779b97f4a7c15ULL*i,bindings,i);
-        if(!j->snapshot){
-          DO(n,snapshotFree(jobs[i].snapshot))
-          bindingFinish(bindings);
-          cd(z);cd(plan.program);free(jobs);R 0;
+        j->binding=bindings->chunks+i;
+        if(!bindingChunkPrepare(bindings,j->binding,b,j->start,j->end,seed+0x9e3779b97f4a7c15ULL*i)){
+          bindingFinish(bindings,0);
+          cd(z);cd(plan.program);free(jobs);
+          if(fer!=2)kerr("parallel snapshot");
+          R 0;
         }
       }
-      bindingFinish(bindings);
+      // A readiness rendezvous and parallel refcount traffic are not
+      // worthwhile for tiny snapshots. Keep the same indexed recipe but
+      // instantiate small views on the coordinator before dispatch.
+      size_t largest=bindings->graph.nodes;
+      DO(n,size_t size=bindings->graph.nodes+jobs[i].binding->graph.nodes;
+        size+=jobs[i].end-jobs[i].start;largest=MAX(largest,size);)
+      workerPrepare=n>1 && largest>=512;
+#ifdef DEBUG
+      if(parallelSnapshotFailWorker>=0)workerPrepare=1;
+#endif
+      DO(n,jobs[i].prepare=workerPrepare;)
+      if(workerPrepare){
+        if(!bindingSeal(bindings,n) || !bindingReserveShares(&bindings->graph,n)){
+          bindingFinish(bindings,0);cd(z);cd(plan.program);free(jobs);
+          R kerr("parallel snapshot");
+        }
+      }else{
+        for(I i=0;i<n;i++){
+          ParallelJob *j=jobs+i;
+          if(!bindingInstantiate(bindings,j->binding,j->start,j->end,-1,0)){
+            DO(n,snapshotFree(&jobs[i].binding->snapshot))
+            bindingFinish(bindings,0);cd(z);cd(plan.program);free(jobs);
+            if(fer!=2)kerr("parallel snapshot");
+            R 0;
+          }
+        }
+        // The small-tier snapshots are complete; the shared recipe and
+        // sampled-vector owner are no longer needed by their evaluators.
+        bindingFinish(bindings,1);
+      }
     }
-    started=parallelWorkersRun(jobs,n,general?parallelGeneralThread:parallelThread);
-    if(started!=n)strcpy(error,"thread");
-    if(general)DO(n,snapshotFree(jobs[i].snapshot))
+    started=parallelWorkersRun(jobs,n,general?parallelGeneralThread:parallelThread,workerPrepare);
+    if(started!=n){
+      strcpy(error,"thread");
+      if(workerPrepare)bindingReturnShares(&bindingTemplate.graph,bindingTemplate.graph.edges,n);
+      else if(general)DO(n,snapshotFree(&jobs[i].binding->snapshot))
+    }
+    if(workerPrepare)bindingFinish(&bindingTemplate,0);
+#ifdef DEBUG
+    DO(started,parallelWorkerPrepared+=jobs[i].prepared;parallelWorkerEvaluated+=jobs[i].evaluated;)
+#endif
     DO(started,if(!error[0] && jobs[i].error[0])strcpy(error,jobs[i].error))
   }
 #ifndef WIN32

@@ -81,9 +81,14 @@ boundary, so idle threads hold no owning interpreter references and do
 not carry state into another batch.
 
 Workers use private free lists with bounded refills from the central pool.
-At batch completion their unused blocks and allocation accounting are
-merged; returned objects can be freed by the parent without copying. The ordinary release
-allocator takes no per-object mutex. Symbol interning and complete grade,
+Persistent numeric and worker-preparation jobs keep up to 256 KiB of raw
+free blocks per eligible size class (at most 3.5 MiB per worker); excess
+blocks and allocation accounting are merged at batch completion. Small
+coordinator-prepared jobs drain the worker lanes. All cached blocks are
+returned to the central pool when the worker retires. No live K object
+is retained merely to warm the allocator. Returned objects can be freed
+by the parent without copying. The ordinary release allocator takes no
+per-object mutex. Symbol interning and complete grade,
 group and distinct mark operations are serialized by a separate mutex.
 DEBUG builds still serialize allocator tracking. Memory statistics after
 join have exact live/reserved/mapped totals and a conservative high-water
@@ -99,12 +104,25 @@ the recipe; unchanged layouts reuse its metadata. This deliberately does
 not rely on mutation hooks, retained parent pointers, or a cached value
 from a previous batch.
 
-Each worker allocates fresh K shells from the common recipe and wires
-private references directly by node index. A common source-slot map
-remaps borrowed words into these shells; transient input and external
-activation slots use a reusable preparation overlay. The per-chunk
-context record and word buffer are also reused, but are cleared of every
-K reference and borrowed address at job completion. Raw layout/scratch
+The coordinator prepares both the common recipe and per-chunk recipes
+for transient input and external activation graphs. Common and chunk
+indices preserve aliasing; borrowed code slots are resolved into indexed
+relocations before dispatch, anchoring any slots outside the copied
+graphs. A large snapshot (at least 512 planned nodes/items in a chunk,
+with multiple workers) is sealed into immutable payload bytes and
+relocation metadata, with parent private addresses removed before the
+worker threads allocate and wire their fresh K shells in parallel.
+The coordinator reserves one owning reference per worker to each shared
+common edge in bulk, avoiding atomic increments during wiring. Failed
+shell preparation returns unconsumed reservations; after wiring, the
+normal owning slots release them. All workers rendezvous after private
+shell preparation; no chunk evaluates K if any snapshot failed. Small
+snapshots use the same recipe on the coordinator, avoiding the extra
+rendezvous and sealing cost.
+
+The per-chunk shell-address array, graph buffers, context record and word
+buffer are reused, but cleared of every K reference and borrowed address
+at job completion. Raw layout/scratch
 capacity is released when the thread mode is retired. K objects/entries
 are always newly owned: a returned dictionary may retain a worker's
 old entries after join, so recycling live K binding objects would violate

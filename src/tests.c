@@ -1977,6 +1977,47 @@ Z void testsBindingTemplates(void){
   C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
 }
 
+// Grow a namespace enough to select worker-side shell preparation, then
+// use transient callable/dictionary input graphs and a failed allocation.
+Z void testsWorkerPreparation(void){
+  I saved=parallelTasks;
+  parallelSet("0");parallelSet("3");
+  kreci=0;KTREE=Kd();
+  C source[8192];size_t at=0;
+  DO(180,at+=snprintf(source+at,sizeof(source)-at,"p%lld:{x+%lld};",i,i);)
+  snprintf(source+at,sizeof(source)-at,"f:{x[2]};g:{[a]{x+a}};0");
+  K z=X(source);cd(z);
+  I prepared=parallelWorkerPrepared,evaluated=parallelWorkerEvaluated;
+  z=X("f':(g[5];g[10];g[20])");
+  symbolCheck("worker-side shells and transient captured input",z && z->t==-1 && z->n==3 &&
+    kI(z)[0]==7 && kI(z)[1]==12 && kI(z)[2]==22 &&
+    parallelWorkerPrepared==prepared+3 && parallelWorkerEvaluated==evaluated+3);
+  cd(z);
+  prepared=parallelWorkerPrepared;evaluated=parallelWorkerEvaluated;
+  parallelSnapshotFailWorker=1;parallelSnapshotFailAt=7;
+  z=X("f':({x+1};{x*3};{x-1})");
+  symbolCheck("failed shell allocation prevents all chunk evaluation",!z && fer==2 &&
+    parallelWorkerPrepared==prepared+2 && parallelWorkerEvaluated==evaluated);
+  cd(z);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  parallelSnapshotFailAt=-2;
+  z=X("f':({x+1};{x*3};{x-1})");
+  symbolCheck("failed wired snapshot releases reserved references without evaluation",!z && fer==2 &&
+    parallelWorkerPrepared==prepared+4 && parallelWorkerEvaluated==evaluated);
+  cd(z);parallelSnapshotFailWorker=-1;fer=fer1=fom=fbr=0;
+  if(cls){cd(cls);cls=0;}
+  z=X("f':({x+1};{x*3};{x-1})");
+  symbolCheck("worker pool recovers after preparation failure",z && z->t==-1 && z->n==3 &&
+    kI(z)[0]==3 && kI(z)[1]==6 && kI(z)[2]==1 &&
+    parallelWorkerPrepared==prepared+7 && parallelWorkerEvaluated==evaluated+3);
+  cd(z);
+  z=X("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)");
+  symbolCheck("worker-side private dictionary aliases survive join",z && z->t==1 && *kI(z)==1);
+  cd(z);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
+  I clean=1;DO(kreci,if(krec[i])clean=0)
+  symbolCheck("worker-side preparation releases all tracked K objects",clean);
+  C count[32];snprintf(count,sizeof(count),"%lld",saved);parallelSet(count);
+}
+
 I test()
 { testtime=clock();
 
@@ -1990,6 +2031,7 @@ I test()
   testsParallelBindings();
   testsPersistentWorkers();
   testsBindingTemplates();
+  testsWorkerPreparation();
   symbolCheck("parallel allocation transfer, symbol marks and join accounting",testsParallelPools());
   KTREE = Kd();
   K x; x=_(567);if(!tp(x && *kI(x)==567))fprintf(stderr,"\n\nK string execution broken\n\n"); cd(x);
@@ -2044,6 +2086,12 @@ Z I testsIO()
       !isMappedK(kK(returned)[0]) && matchI(a,kK(returned)[0]);
     if(shared)DO(3,if(kK(returned)[i]!=kK(returned)[0])shared=0;)
     ioCheck("mapped binding sampled once per thread batch",shared);
+    cd(returned);
+    I prepared=parallelWorkerPrepared;
+    returned=X("g:{x+1};f:{g[x]};f':mappedsource");
+    ioCheck("mapped vector input sampled before worker-side preparation",returned &&
+      returned->t==-1 && returned->n==a->n && kI(returned)[0]==kI(a)[0]+1 &&
+      kI(returned)[a->n-1]==kI(a)[a->n-1]+1 && parallelWorkerPrepared==prepared+3);
     cd(returned);cd(KTREE);fer=fer1=fom=fbr=0;if(cls){cd(cls);cls=0;}
     parallelTasks=saved;
     K alias=ci(a);

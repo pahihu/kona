@@ -139,6 +139,23 @@ for no_ir in [False, True]:
             assert actual == "1", (workers, no_ir, source, actual)
 print("Versioned namespace template refresh and isolation: %d PASS" % (6 * len(template_cases)))
 
+# Large namespace selects the worker-side shell path. Include transient
+# callable and dictionary graphs, external word anchors and warm batches.
+large_namespace = ";".join("pad%d:{x+%d}" % (i, i) for i in range(180))
+worker_recipe_cases = [
+    ("f:{x[2]};f':({x+1};{x*3};{x-1})", "3 6 1"),
+    ("g:{[a]{x+a}};f:{x[2]};f':(g[5];g[10];g[20])", "7 12 22"),
+    ("f:{x[`a],x[`b]};f':(`a`b!1 2;`a`b!3 4;`a`b!5 6)", "(1 2\n 3 4\n 5 6)"),
+    ("outer:{[a]c:{x+a};c':1 2 3 4};outer[10]", "11 12 13 14"),
+    ("g:0;f:{.k.g+:x;.k.g};do[20;r:f':1 2 3 4 5 6];(r;g)~(1 3 3 7 5 11;0)", "1"),
+    ("d:`a`b!1 2;h:{x[`a]+:10;x};a:h':(d;d;d);a[0;`a]:99;(a;d)~((`a`b!99 2;`a`b!11 2;`a`b!11 2);`a`b!1 2)", "1"),
+]
+for no_ir in [False, True]:
+    for source, expected in worker_recipe_cases:
+        actual = run(3, large_namespace + ";" + source, no_ir)
+        assert actual == expected, (no_ir, source, actual)
+print("Worker-side shell, transient graph and retained result: %d PASS" % (2 * len(worker_recipe_cases)))
+
 for args in [["-s"], ["-s", "junk"], ["-s", "2147483648"], ["-s", "-2147483648"]]:
     result = subprocess.run([K, *args], capture_output=True, timeout=5)
     assert result.returncode != 0, args
