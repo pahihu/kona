@@ -296,7 +296,7 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just execut
     I o = 1;
   #endif
 
-  if(record){K source=kK(record)[0];c=source->n;s=malloc(c+1);if(!s)R -1;memcpy(s,kC(source),c);s[c]=0;}
+  if(record){K source=kK(record)[0];c=source->n;*a=malloc(c+1);if(!*a)R -1;memcpy(*a,kC(source),c);(*a)[c]=0;*n=c;}
   else c=getline_(&s,&m,f);
   // Do not block timer callbacks while waiting for input, but keep the
   // parser, evaluation, result display and release inside one gate.
@@ -323,7 +323,7 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record) {  //just starting or just execut
   trim(*a); //remove leading blanks
   S newA=recur(*a); if(newA){ free(*a); *a=newA; }  //check & fix 'Named Recursion' (issue #288)
   *n=strlen(*a); //strlen might have been changed in 'trim' or in 'recur'
-  }else{if(appender(a,n,s,c)){c=-1;goto cleanup;}fCmplt=0;}
+  }else fCmplt=0;
   if((*a)[0]=='\\')fbs=1; else fbs=0;
 
   RTIME(d,k=record?krExecuteEntry(record,*a):exTop(*a,*n))

@@ -505,6 +505,46 @@ Z void testsIR(){
   irCheck("persistent brace first call has no parsed words",result && result->t==1 &&
       *kI(result)==42 && saved && saved->t==7 && kV(saved)[CACHE_IR] && !kV(saved)[CACHE_WD]);
   cd(result);cd(saved);
+  // Exercise the real V2 wire path, including sharing of owning data
+  // constants and repeated immutable records, but not brace templates.
+  C sourcepath[128],binpath[128];int fd=-1,bd=-1;
+  DO(100,snprintf(sourcepath,sizeof(sourcepath),"kona-kr-%ld-%lld.k",(long)getpid(),i);
+    snprintf(binpath,sizeof(binpath),"kona-kr-%ld-%lld.kr",(long)getpid(),i);
+    fd=open(sourcepath,O_WRONLY|O_CREAT|O_EXCL,0600);if(fd<0)continue;
+    bd=open(binpath,O_WRONLY|O_CREAT|O_EXCL,0600);if(bd>=0)break;
+    close(fd);unlink(sourcepath);fd=-1;)
+  K decoded=0;
+  if(fd>=0 && bd>=0){
+    close(bd);
+    FILE *file=fdopen(fd,"w");I ok=0;
+    if(file){ok=fputs("krz:10 20 30\nkrw:10 20 30\nkrz:10 20 30\nkrf:{x+2}\nkrf:{x+2}\n",file)>=0;
+      if(fclose(file))ok=0;}
+    else close(fd);
+    if(ok){K compiled=krCompileFile(sourcepath,binpath);if(compiled)decoded=krReadFile(binpath);cd(compiled);}
+    unlink(sourcepath);unlink(binpath);
+  }
+  I wireReady=decoded && decoded->t==0 && decoded->n==5;
+  irCheck("persistent V2 file decoded",wireReady);
+  if(wireReady){
+    K *entries=kK(decoded);
+    K pool0=kK(kK(entries[0])[4])[1],pool1=kK(kK(entries[1])[4])[1];
+    irCheck("persistent V2 actual owning constant sharing",entries[0]==entries[2] &&
+      entries[0]!=entries[1] && pool0->n==1 && pool1->n==1 && kK(pool0)[0]==kK(pool1)[0]);
+    K f0=kK(kK(kK(entries[3])[4])[1])[0],f1=kK(kK(kK(entries[4])[4])[1])[0];
+    irCheck("persistent V2 fresh brace template",entries[3]!=entries[4] && f0!=f1 &&
+      f0->t==7 && f1->t==7 && kV(f0)[CACHE_IR]!=kV(f1)[CACHE_IR]);
+    before=irTopHits;
+    DO(decoded->n,K z=krExecuteEntry(entries[i],"invalid fallback source");cd(z))
+    irCheck("persistent V2 decoded records actually dispatch",irTopHits==before+decoded->n);
+    cd(decoded);decoded=0; // the variables and compiled function survive the artifact
+    result=X("krz[0]:99;krw");irCheck("persistent V2 retained constant COW",
+      result && result->t==-1 && result->n==3 && kI(result)[0]==10);cd(result);
+    result=X("krf[40]");saved=X("krf");
+    irCheck("persistent V2 retained brace cold call",result && result->t==1 && *kI(result)==42 &&
+      saved && saved->t==7 && kV(saved)[CACHE_IR] && !kV(saved)[CACHE_WD]);
+    cd(result);cd(saved);
+  }
+  cd(decoded);
   cd(KTREE);KTREE=Kd();
   }
   K x=X("f:{x-y*z};f[10;2;3]"),f=X("f");

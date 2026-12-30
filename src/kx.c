@@ -524,7 +524,7 @@ K dv_ex(K a, V *p, K b)
 enum {IR_LOAD=-1, IR_CONST=-2, IR_JZ=-3, IR_JUMP=-4, IR_NIL=-5,
       IR_POP=-6, IR_BEGIN_STORE=-7, IR_STORE=-8, IR_MODIFY=-9, IR_GLOBAL=-10, IR_SELF=-11,
       IR_DO_ENTER=-12, IR_DO_NEXT=-13, IR_RETURN=-14, IR_ERROR_ENTER=-15, IR_ERROR_EXIT=-16, IR_AMEND=-17,
-      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_COMPOSE_LONG=-45, IR_COMPOSE_WORD=-46, IR_NATIVE_STAGED=-47, IR_SEEDED_CHAIN=-48, IR_MAX=128, IR_CHAIN_MAX=6};
+      IR_ADVERB1=-18, IR_ADVERB2=-19, IR_EACH_CHAIN=-20, IR_CALL_ADV1=-21, IR_APPLY=-23, IR_HOLE=-24, IR_LIST=-25, IR_PRIMITIVE=-26, IR_PATH=-27, IR_VERB=-28, IR_DERIVED=-29, IR_PREFIX=-30, IR_DERIVE=-31, IR_EMPTY_PATH=-32, IR_NATIVE=-33, IR_LITERAL_CALLABLE=-35, IR_PREP_INFIX=-36, IR_FINISH_INFIX=-37, IR_CAPTURE=-38, IR_TARGET_LOAD=-39, IR_CAPTURE_BREAK=-40, IR_NEXT=-41, IR_TOP_WORD=-42, IR_TOP_LITERAL=-43, IR_COMPOSE=-44, IR_COMPOSE_LONG=-45, IR_COMPOSE_WORD=-46, IR_NATIVE_STAGED=-47, IR_SEEDED_CHAIN=-48, IR_MAX=KR_IR_MAX, IR_CHAIN_MAX=6};
 enum {IR_SELF_CALL=1,IR_DYNAMIC_CALL=2,IR_CALL_MASK=3,IR_LIST_ARGS=4,IR_WORD_CAPTURE=8,IR_GENERAL=16,IR_TOP_DATA=32,IR_LIVE_WRITES=64};
 I KONA_IR=1;
 typedef struct {
@@ -4454,7 +4454,7 @@ Z I krSlotOK(I slot,I top,I slots,I ng){
 /* The ordinary compiler verifier assumes trusted operands. File IR has
  * an explicit narrower whitelist, plus bounds on every operand even in
  * unreachable code. In particular no holes or long inline composition payloads are admitted in schema v1. */
-Z I krVerify(IRBuilder *b,I slots){
+Z I krVerify(IRBuilder *b,I slots,I decodedData){
   if(b->n<1 || b->n>IR_MAX || b->nc>IR_MAX || b->ng>IR_MAX ||
      (b->flags&~(IR_CALL_MASK|IR_LIST_ARGS|IR_WORD_CAPTURE|IR_GENERAL|IR_TOP_DATA|IR_LIVE_WRITES)))R 0;
   if(b->top){if(!(b->flags&IR_TOP_DATA) || !(b->flags&IR_DYNAMIC_CALL))R 0;}
@@ -4464,7 +4464,7 @@ Z I krVerify(IRBuilder *b,I slots){
     if(op>0){if(a || op>=DT_SIZE || (!irArrayVerb((V)(L)op,1) && !irArrayVerb((V)(L)op,2)))R 0;continue;}
     if(a<0)R 0;
     SW(op){
-      CS(IR_CONST,if(a>=b->nc || !krData(b->constants[a],0))R 0)
+      CS(IR_CONST,if(a>=b->nc || (decodedData?b->constants[a]->t==7:!krData(b->constants[a],0)))R 0)
       CS(IR_TOP_LITERAL,if(!b->top || a>=b->nc || b->constants[a]->t!=7 || b->constants[a]->n!=3)R 0)
       CS(IR_GLOBAL,if(!b->top || a>=b->ng)R 0)
       CSR(IR_LOAD,) CSR(IR_TARGET_LOAD,) CS(IR_STORE,if(!krSlotOK(a,b->top,slots,b->ng) ||
@@ -4524,7 +4524,7 @@ Z K krPackFunction(K f){
   R result;
 }
 Z K krPackBuilder(IRBuilder *b,I slots){
-  if(!krVerify(b,slots))R 0;
+  if(!krVerify(b,slots,0))R 0;
   K ir=newK(0,4);U(ir)
   K ops=kK(ir)[0]=newK(-1,2*b->n),constants=kK(ir)[1]=newK(0,b->nc);
   K globals=kK(ir)[2]=newK(-4,b->ng),roles=kK(ir)[3]=newK(-1,b->ng+1);
@@ -4593,29 +4593,56 @@ K krCompileEntry(S source){
   }else{cd(names);cd(creates);}
   R record;
 }
-Z K krUnpackProgram(K packed,I top,I slots,I arity);
-Z K krUnpackFunction(K packed){
-  if(packed->t || packed->n!=5 || !krText(kK(packed)[1]))R 0;
-  K params=kK(packed)[2],locals=kK(packed)[3];
-  if(!krNamesValid(params,IR_MAX) || !krNamesValid(locals,IR_MAX) ||
+/* Both file readers validate the same native program representation.
+ * V2 constructs it directly; V1 unwraps its tagged constant lists first. */
+Z I krVerifyProgram(K ir,I top,I slots,I arity){
+  if(!ir || ir->t || ir->n!=4 || slots<0 || slots>IR_MAX || arity<0 || arity>slots)R 0;
+  K ops=kK(ir)[0],pool=kK(ir)[1],names=kK(ir)[2],roles=kK(ir)[3];
+  if(!ops || !pool || !roles || ops->t!=-1 || !ops->n || ops->n%2 || ops->n>2*IR_MAX ||
+     pool->t || pool->n>IR_MAX || !krNamesValid(names,IR_MAX) || !krUnique(names) ||
+     roles->t!=-1 || roles->n!=names->n+1)R 0;
+  // The decoder has already checked each typed data tree at its unique
+  // definition. In V2 a deeply nested constant may be referenced by many
+  // programs, so do not walk the shared tree per instruction or reference.
+  DO(pool->n,K x=kK(pool)[i];if(!x || (x->t==7?(!top || x->n!=3):
+     (x->t < -4 || x->t>6 || x->t==5)))R 0)
+  IRBuilder b={0};b.top=top;b.arity=arity;b.n=ops->n/2;b.nc=pool->n;b.ng=names->n;b.flags=kI(roles)[b.ng];
+  memcpy(b.code,kI(ops),ops->n*sizeof(I));memcpy(b.constants,kK(pool),pool->n*sizeof(K));
+  memcpy(b.roles,kI(roles),b.ng*sizeof(I));
+  R krVerify(&b,slots,1);
+}
+Z I krFunctionNames(K body,K params,K locals){
+  if(!krText(body) || !krNamesValid(params,IR_MAX) || !krNamesValid(locals,IR_MAX) ||
      !krUnique(params) || !krUnique(locals) || params->n+locals->n>IR_MAX)R 0;
   DO(params->n,DO2(locals->n,if(kS(params)[i]==kS(locals)[j])R 0))
-  K ir=krUnpackProgram(kK(packed)[4],0,params->n+locals->n,params->n);U(ir)
-  K f=Kv();M(f,ir)
-  f->n=3;kV(f)[CODE]=ci(kK(packed)[1]);
+  R 1;
+}
+/* All arguments borrowed. A fresh template owns its own declaration
+ * dictionaries and memo; only immutable data constants can be pooled. */
+K krMakeFunction(K body,K params,K locals,K ir){
+  if(!krFunctionNames(body,params,locals) ||
+     !krVerifyProgram(ir,0,params->n+locals->n,params->n))R 0;
+  K f=Kv();U(f)
+  f->n=3;kV(f)[CODE]=ci(body);
   DO(2,K names=i?locals:params;K *dict=(K*)kV(f)+(i?LOCALS:PARAMS);
-    DO2(names->n,K e=newEntry(kS(names)[j]);if(!e || !kap(dict,&e)){cd(e);cd(f);cd(ir);R 0;}cd(e)))
-  if(!irIndependentLiteral(f)){cd(f);cd(ir);R 0;}
-  K memo=newK(0,1);M(memo,f,ir)
-  kK(memo)[0]=ir;kV(f)[CACHE_IR]=memo;
+    DO2(names->n,K e=newEntry(kS(names)[j]);if(!e || !kap(dict,&e)){cd(e);cd(f);R 0;}cd(e)))
+  if(!irIndependentLiteral(f)){cd(f);R 0;}
+  K memo=newK(0,1);M(memo,f)
+  kK(memo)[0]=ci(ir);kV(f)[CACHE_IR]=memo;
   R f;
+}
+Z K krUnpackProgram(K packed,I top,I slots,I arity);
+Z K krUnpackFunction(K packed){
+  if(packed->t || packed->n!=5)R 0;
+  K body=kK(packed)[1],params=kK(packed)[2],locals=kK(packed)[3];
+  if(!krFunctionNames(body,params,locals))R 0;
+  K ir=krUnpackProgram(kK(packed)[4],0,params->n+locals->n,params->n);U(ir)
+  K f=krMakeFunction(body,params,locals,ir);cd(ir);R f;
 }
 Z K krUnpackProgram(K packed,I top,I slots,I arity){
   if(!packed || packed->t || packed->n!=4)R 0;
   K ops=kK(packed)[0],constants=kK(packed)[1],names=kK(packed)[2],roles=kK(packed)[3];
-  if(ops->t!=-1 || !ops->n || ops->n%2 || ops->n>2*IR_MAX ||
-     constants->t || constants->n>IR_MAX || !krNamesValid(names,IR_MAX) || !krUnique(names) ||
-     roles->t!=-1 || roles->n!=names->n+1)R 0;
+  if(constants->t || constants->n>IR_MAX)R 0;
   K native=newK(0,4);U(native)
   kK(native)[0]=ci(ops);kK(native)[2]=ci(names);kK(native)[3]=ci(roles);
   K pool=kK(native)[1]=newK(0,constants->n);M(pool,native)
@@ -4625,25 +4652,38 @@ Z K krUnpackProgram(K packed,I top,I slots,I arity){
     if(tag==0 && c->n==2 && krData(kK(c)[1],0))x=ci(kK(c)[1]);
     else if(tag==1 && top)x=krUnpackFunction(c);
     if(!x){cd(native);R 0;}kK(pool)[i]=x)
-  IRBuilder b={0};b.top=top;b.arity=arity;b.n=ops->n/2;b.nc=pool->n;b.ng=names->n;b.flags=kI(roles)[b.ng];
-  memcpy(b.code,kI(ops),ops->n*sizeof(I));memcpy(b.constants,kK(pool),pool->n*sizeof(K));
-  memcpy(b.roles,kI(roles),b.ng*sizeof(I));
-  if(!krVerify(&b,slots)){cd(native);R 0;}
+  if(!krVerifyProgram(native,top,slots,arity)){cd(native);R 0;}
   R native;
 }
-I krValidateEntry(K record){
+Z I krEntryFields(K record){
   if(!record || record->t || record->n!=5 || !krText(kK(record)[0]))R 0;
   K names=kK(record)[1],creates=kK(record)[2],silent=kK(record)[3],program=kK(record)[4];
+  if(!names || !creates || !silent || !program)R 0;
   if(program->t==6)R names->t==6 && creates->t==6 && silent->t==6;
   if(!krNamesValid(names,1024) || creates->t!=-1 || creates->n!=names->n ||
      !krAtom(silent,1) || *kI(silent)<0 || *kI(silent)>1)R 0;
   DO(creates->n,if(kI(creates)[i]<0 || kI(creates)[i]>1)R 0)
-  K native=krUnpackProgram(program,1,0,0);if(!native)R 0;
-  K globals=kK(native)[2];
-  DO(globals->n,I found=0;DO2(names->n,if(kS(globals)[i]==kS(names)[j]){found=1;break;})
-    if(!found){cd(native);R 0;})
-  KSET(kK(record)[4],native);
   R 1;
+}
+Z I krEntryGlobals(K record){
+  K names=kK(record)[1],ir=kK(record)[4];
+  K globals=kK(ir)[2];
+  DO(globals->n,I found=0;DO2(names->n,if(kS(globals)[i]==kS(names)[j]){found=1;break;})
+    if(!found)R 0;)
+  R 1;
+}
+I krValidateNativeEntry(K record){
+  if(!krEntryFields(record))R 0;
+  K ir=kK(record)[4];
+  R ir->t==6 || (krVerifyProgram(ir,1,0,0) && krEntryGlobals(record));
+}
+I krValidateEntry(K record){
+  if(!krEntryFields(record))R 0;
+  K program=kK(record)[4];
+  if(program->t==6)R 1;
+  K native=krUnpackProgram(program,1,0,0);if(!native)R 0;
+  KSET(kK(record)[4],native);
+  R krEntryGlobals(record);
 }
 K krExecuteEntry(K record,S source){
   K ir=kK(record)[4];
