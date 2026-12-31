@@ -123,6 +123,28 @@ Z K entry(const char *name,int read){
   }
   R 0;
 }
+/* Anonymous displays own an ordinary K-tree binding, not a GUI copy.
+ * Avoid overwriting even a nil-valued existing entry. Return the absolute
+ * handle so that it remains usable after a directory change. */
+GuiValue gui_show_value(GuiValue value){
+  Z unsigned long long serial=0;
+  if(!value)R 0;
+  const char *path;C name[32];
+  do{
+    if(serial==~0ULL)R kerr("display names");
+    snprintf(name,sizeof name,"s%llu",serial++);
+    path=gui_path(name);if(!path)R 0;
+  }while(entry(path,0));
+  K handle=Ks(sp((S)path));if(!handle)R 0;
+  K *slot=denameS(d_,(S)path,1);
+  if(!slot){cd(handle);R 0;}
+  ReactiveWrite write;
+  if(!reactiveBegin(&write,slot,0,value)){cd(handle);R 0;}
+  K old=*slot;*slot=ci(value);cd(old);
+  if(!reactiveEnd(&write,1)){cd(handle);R 0;}
+  gui_request(path);
+  R handle;
+}
 GuiValue gui_read(const char *path){
   reset();K e=entry(path,1);
   if(!e){if(fer!=2)kerr("value");R 0;}
@@ -219,11 +241,15 @@ Z K textValue(K old,const char *text){
 /* A native dot path and matching _i are built from the same indices.
  * A two-dimensional general-list cell is never written through its
  * borrowed child pointer. */
-Z K indexArg(I outer,I index){
-  if(outer<0)R index<0?newK(0,0):Ki(index);
-  if(index<0)R Ki(outer);
-  K b=newK(-1,2);if(b){kI(b)[0]=outer;kI(b)[1]=index;}R b;
+Z K indexArgAt(I outer,I middle,I index){
+  if(middle<0 && outer<0)R index<0?newK(0,0):Ki(index);
+  if(middle<0 && index<0)R Ki(outer);
+  I n=middle<0||index<0?2:3;
+  K b=newK(-1,n);
+  if(b){kI(b)[0]=outer;kI(b)[1]=middle<0?index:middle;if(n==3)kI(b)[2]=index;}
+  R b;
 }
+Z K indexArg(I outer,I index){R indexArgAt(outer,-1,index);}
 Z K cellAt(K column,I index){
   if(!column)R 0;
   if(index<0)R ci(column);
@@ -244,39 +270,46 @@ Z K callback(K fn,K arg,K a,K b,int niladic){
 }
 /* Integer atoms can apply to the entire object; indexed lists can
  * optionally hold per-column scalar attributes for a nested table. */
-Z K indexedAttr(K ed,I outer,I index){
+Z K indexedAttrAt(K ed,I outer,I middle,I index){
   K a=ci(ed);
-  I at[]={outer,index};
-  DO(2,if(!a)break;if(at[i]>=0 && a->t<=0){
+  I at[]={outer,middle,index};
+  DO(3,if(!a)break;if(at[i]>=0 && a->t<=0){
     K next=at[i]<a->n?itemAtIndex(a,at[i]):0;cd(a);a=next;})
   R a;
 }
-Z K styleValue(const char *path,I outer,I index,K column,const char *name){
+Z K indexedAttr(K ed,I outer,I index){R indexedAttrAt(ed,outer,-1,index);}
+Z K styleValue(const char *path,I outer,I middle,I index,K column,const char *name){
   K f=gui_attr(path,name);
   if(!f || f->t==6){cd(f);R 0;}
   K result=0;
   if(f->t==7){
-    K a=Ks(sp((S)path)),b=indexArg(outer,index),item=cellAt(column,index);
+    K a=Ks(sp((S)path)),b=indexArgAt(outer,middle,index),item=cellAt(column,index);
     if(a && b && item)result=callback(f,item,a,b,1);
     cd(a);cd(b);cd(item);
-  }else result=indexedAttr(f,outer,index);
+  }else result=indexedAttrAt(f,outer,middle,index);
   cd(f);R result;
 }
-int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t cap){
+int gui_format_at(const char *path,long long outer,long long middle,long long index,GuiValue column,char *out,size_t cap){
   reset();
   K f=gui_attr(path,"f");int custom=f && f->t!=6;cd(f);
   if(!custom)R gui_text(column,index,out,cap);
-  K r=styleValue(path,outer,index,column,"f");int ok=0;
+  K r=styleValue(path,outer,middle,index,column,"f");int ok=0;
   if(r && ABS(r->t)==3 && fer!=2)ok=copyText(kC(r),r->n,out,cap);
   else {if(fer!=2)kerr("format type");copyText("[format error]",14,out,cap);}
   cd(r);R ok;
 }
-int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb){
-  reset();K r=styleValue(path,outer,index,column,name);
+int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t cap){
+  R gui_format_at(path,outer,-1,index,column,out,cap);
+}
+int gui_color_at(const char *path,long long outer,long long middle,long long index,GuiValue column,const char *name,unsigned *rgb){
+  reset();K r=styleValue(path,outer,middle,index,column,name);
   if(!r || r->t!=1 || fer==2){cd(r);R 0;}
   I c=*kI(r)%1000000;cd(r);if(c<0)c+=1000000;
   *rgb=(unsigned)((c/10000*255/99)<<16)| (unsigned)((c/100%100*255/99)<<8) | (unsigned)(c%100*255/99);
   R 1;
+}
+int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb){
+  R gui_color_at(path,outer,-1,index,column,name,rgb);
 }
 Z int editable(const char *path,I outer,I index,K column,K a,K b){
   K f=gui_attr(path,"e");
@@ -390,11 +423,11 @@ done:
 }
 
 int gui_edit(const char *path,long long index,const char *text){R gui_edit_cell(path,-1,index,text);}
-int gui_click(const char *path,long long outer,long long index,const char *event){
+int gui_click_at(const char *path,long long outer,long long middle,long long index,const char *event){
   reset();K source=gui_attr(path,event);
   if(!source || source->t==6){cd(source);R 1;}
   if(source->t!=-3){cd(source);kerr("event type");R 0;}
-  K a=Ks(sp((S)path)),b=indexArg(outer,index),r=0;
+  K a=Ks(sp((S)path)),b=indexArgAt(outer,middle,index),r=0;
   S dir=strdup(path);
   if(a && b && dir){
     S p=strrchr(dir,'.');*p=0;
@@ -404,6 +437,10 @@ int gui_click(const char *path,long long outer,long long index,const char *event
     cd(KONA_GSET);cd(KONA_IDX);KONA_GSET=oa;KONA_IDX=ob;
   }
   free(dir);int ok=r && fer!=2;cd(source);cd(a);cd(b);cd(r);R ok;
+}
+
+int gui_click(const char *path,long long outer,long long index,const char *event){
+  R gui_click_at(path,outer,-1,index,event);
 }
 
 int gui_action(const char *path){

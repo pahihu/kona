@@ -117,6 +117,26 @@ int main(int argc,char **argv){
   require(requests==1&&!strcmp(requested,".k.x"),"show path");
   run("`hide$`x");require(hides==1&&!strcmp(requested,".k.x"),"hide path");
   check(".k.show",-1,"42");check(".k.hide",-1,"17");
+  run("s0:_n");run("anon:1 2 3");
+  {
+    GuiValue r=gui_eval("`show$anon");char handle[128],expr[192];
+    require(gui_type(r)==4&&gui_text(r,-1,handle,sizeof handle),"anonymous handle");
+    require(!strcmp(handle,".k.s1")&&!strcmp(requested,handle),"anonymous skips nil binding");
+    gui_release(r);check(handle,1,"2");
+    require(gui_edit(handle,1,"42"),"anonymous edit");check(handle,1,"42");check(".k.anon",1,"2");
+    snprintf(expr,sizeof expr,"`hide$`%s",handle);run(expr);
+    require(!strcmp(requested,handle),"anonymous hide");check(handle,1,"42");
+    require(!gui_eval("`hide$42"),"hide requires symbol handle");
+  }
+  run("anondata.a:7");run("anondata.a..l:\"label\"");
+  {
+    GuiValue r=gui_eval("`show$anondata");char handle[128],child[160],label[32];
+    require(gui_type(r)==4&&gui_text(r,-1,handle,sizeof handle),"anonymous dictionary");
+    gui_release(r);snprintf(child,sizeof child,"%s.a",handle);check(child,-1,"7");
+    GuiValue attr=gui_attr(child,"l");
+    require(gui_text(attr,-1,label,sizeof label)&&!strcmp(label,"label"),"anonymous child attributes");
+    gui_release(attr);
+  }
   require(gui_edit(".k.x",-1,"-25"),"scalar edit");check(".k.x",-1,"-25");
   run("v:1 2 3");run("alias:v");
   GuiValue snapshot=gui_read(".k.v");
@@ -158,6 +178,15 @@ int main(int argc,char **argv){
   unsigned rgb=0;
   require(gui_color(".k.matrix",1,1,col,"fg",&rgb)&&rgb==0xff0000,"niladic color");
   gui_release(col);
+  run("xy:((0 2 4;10 20 30);(1 3;40 50))");
+  run("xy..f:{5$x}");
+  run("xy..fg:{:[(_i~1 1 1)&x=50;990000;99]}");
+  {
+    GuiValue xy=gui_read(".k.xy"),pair=gui_item(xy,1),y=gui_item(pair,1);
+    require(gui_format_at(".k.xy",1,1,1,y,b,sizeof b)&&!strcmp(b,"   50"),"three-dimensional format");
+    require(gui_color_at(".k.xy",1,1,1,y,"fg",&rgb)&&rgb==0xff0000,"three-dimensional color context");
+    gui_release(y);gui_release(pair);gui_release(xy);
+  }
   run("matrix..e:{x<30}");
   require(!gui_edit_cell(".k.matrix",1,1,"5"),"monadic editable false");
   require(gui_edit_cell(".k.matrix",1,0,"8"),"monadic editable true");

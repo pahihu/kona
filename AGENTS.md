@@ -1179,3 +1179,13 @@ when their semantics and context are identical to the general application.
   existing files on a failed write, and confirm unsaved changes. Pause
   IPC, timers and deferred refresh while modal dialogs are active.
   Run make test-gui-notebook along with GUI and IPC regressions.
+
+- Anonymous displays created by the symbol `show` applied to a
+  nonsymbol value use a fresh ordinary K-tree binding in the caller's
+  directory and return an absolute symbol handle. Never overwrite an
+  existing binding; hiding preserves the data.
+- Keep graph styling proportional to the viewport: evaluate colors only
+  for distinct first/last/min/max representatives of each pixel bucket.
+  Paint must not read K or run callbacks. For independent unnamed XY
+  pairs, callbacks use the root path with (pair;coordinate;row) indices;
+  preserve existing named and shared-X indices.

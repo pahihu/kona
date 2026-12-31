@@ -116,7 +116,19 @@ cancels its editor and releases view snapshots without deleting K data.
 These symbols do not require or reserve K-tree variables. Relative names
 are resolved in the caller's directory. Multiple windows for different
 paths may be open simultaneously; showing an existing path raises its
-window. The desktop supports ordinary K startup scripts and IPC.
+window. A non-symbol value supplied to `show` creates an ordinary,
+fresh binding in the current K directory and returns its absolute symbol
+(e.g. `.k.s1`):
+
+    h:`show$1 2 3
+    `hide$h
+
+Names `s0`, `s1`, etc. are allocated without overwriting existing
+bindings, including nil-valued bindings. Assign attributes or amend the
+generated binding by its returned name. Hiding leaves the binding intact;
+normal K lifetime and deletion rules apply. Symbols and symbol vectors
+continue to name existing bindings, not anonymous symbol-valued data.
+The desktop supports ordinary K startup scripts and IPC.
 
 ## IPC
 
@@ -199,7 +211,10 @@ can occur after its own amendment was applied.
   supplies independent named (X;Y) pairs, each with its own X coordinate vector.
   For example, ``p.a:(0 1 2;10 20 30);p.b:(0 2;3 4);p..c:`plot``
   plots two series; its Y callback addresses are `p.a` and `p.b`
-  with `_i=(1;row)`. For ordinary shared-X columns the previous
+  with `_i=(1;row)`. An unnamed list of pairs, e.g.
+  `((0 2 4;10 20 30);(1 3;40 50))`, also supplies independent
+  X/Y series; its callback path is the root binding and
+  `_i=(pair;1;row)`. For ordinary shared-X columns the previous
   representation and callback indices are unchanged.
   Mixed general lists of numeric atoms are accepted as series;
   nonnumeric, null and infinite items are skipped. Ragged X/Y pairs
@@ -213,14 +228,23 @@ can occur after its own amendment was applied.
   does not promise the exact nearest hidden point. Click callbacks use
   the Y series binding and actual source index. Static series-level
   `..fg` overrides the palette. A graph-level integer `..bg` sets
-  the plot background. The optional Kona extension `..style` accepts
+  the plot background. Indexed or function-valued foreground colors
+  and point backgrounds are evaluated only for distinct visible cached
+  representatives (at most four per pixel bucket per series); a child
+  series' scalar background also styles its markers. Unstyled series
+  allocate no point-style cache. Lines use the series color, and styled
+  representatives are marked individually; stem segments use their
+  point color. The selected point's `..f` formats its Y value in
+  notebook feedback, not every point or the axis labels. The optional Kona extension `..style` accepts
   the symbols `line`, `points` and `stem` (vertical lines to zero).
   A graph-level setting supplies the default for its series, and a
   series binding can override it. The default is line for indexed
   series and scatter for XY series; unordered or nonfinite X values
   fall back to scatter if line is requested. Stem style includes zero
   in the Y range. Dictionary `..l` labels name table columns and plot
-  series. The range is reset on a change to the X bounds. Dense samples
+  series; an explicit empty character vector suppresses the label instead
+  of falling back to its name. The range is reset on a change to the X
+  bounds. Dense samples
   retain per-pixel extrema; ordered lines do not connect across
   missing indices between pixel buckets. Ordinary repaint uses only
   the prepared cache, even while K is suspended and the owning data
@@ -295,9 +319,18 @@ metrics.
 Monadic format/color/editability functions receive the actual cell
 value. Callback context uses `_v` (absolute binding symbol) and
 `_i` (empty list for whole-object, scalar index for one dimension,
-two integers for matrix cells). Presentation functions should be
+two integers for matrix cells or named XY pairs, and three for unnamed
+independent XY pairs). Explicit empty `..l` labels suppress headings and control/column
+labels where applicable; missing labels retain their name fallback.
+Integer `..bg` and `..fg` style form backgrounds and headings.
+Native check, radio and button controls also accept colors, including
+indexed check colors and monadic or niladic color functions. Dictionary
+button children can override their group's scalar colors.
+
+Presentation functions should be
 read-only and inexpensive: the frontend evaluates them only while
-preparing visible cells, outside the FLTK paint routine. This tier does
+preparing visible cells or plotted representatives (or reporting a picked
+point), outside the FLTK paint routine. This tier does
 not enforce callback purity; mutations from a formatter may only appear
 on a subsequent refresh. Format failure is indicated in the cell;
 invalid colors fall back to defaults. A statically read-only grid cell
@@ -361,7 +394,9 @@ and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
 identity, matrix copy/paste, quoted TSV, dictionary buttons, display
 request order, coordinate sample cache/picking, independent series,
-graph styles, sorted zoom and gaps, and notebook line/selection execution and output bounds
+graph styles, empty labels, native control colors, bounded point styles,
+anonymous bindings, sorted zoom and gaps, and notebook line/selection
+execution and output bounds
 without showing windows. Bridge tests also cover paste preflight,
 trigger-induced conflicts, native callbacks and partial completion, plus scripted
 console output, input, nested suspension, resume, stepping and abort. Actual interaction and
@@ -374,8 +409,8 @@ independent series, styles, missing samples and click labels.
 Next priorities: native interactive and packaging qualification on target
 platforms, and further K2 compatibility where a demonstrated application
 needs it.
-Dynamic per-point graph formatting/colors, arbitrary connected
-unordered XY paths and exact historical click-label presentation are
-not implemented.
+Arbitrary connected unordered XY paths, distinct styling of every
+hidden point in dense plots, custom axis formatting and exact historical
+click-label presentation are not implemented.
 
 Compatibility references: [K user manual, display classes](https://nsl.com/k/k2/k295/kusrlite.pdf#page=46) and [K graphical-display attribute overview](https://habr.com/en/articles/205844/).

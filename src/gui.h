@@ -28,12 +28,17 @@ GuiValue gui_eval(const char *source);
 int gui_eval_notebook(const char *source);
 const char *gui_error(void);
 const char *gui_path(const char *name);
+GuiValue gui_show_value(GuiValue value);
 GuiValue gui_read(const char *path);
 GuiValue gui_attr(const char *path, const char *name);
 const char *gui_class(const char *path);
 /* outer >= 0 addresses a column in a general list; index >= 0
  * addresses its item. -1 denotes the whole value at that depth. */
 GuiValue gui_column(const char *path,long long outer);
+/* Plot representatives can address an unnamed (series;coordinate;row). */
+int gui_format_at(const char *path,long long outer,long long middle,long long index,GuiValue column,char *out,size_t size);
+int gui_color_at(const char *path,long long outer,long long middle,long long index,GuiValue column,const char *name,unsigned *rgb);
+int gui_click_at(const char *path,long long outer,long long middle,long long index,const char *event);
 int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t size);
 int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb);
 typedef struct {const char *path;long long outer,index;const char *text;} GuiEdit;

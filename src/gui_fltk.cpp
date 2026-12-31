@@ -60,6 +60,14 @@ static string text(GuiValue v,long long i=-1) {
 static string attribute(const string& path,const char *name) {
     Value a(gui_attr(path.c_str(),name));return text(a.v);
 }
+// Empty text is a real label, not a missing attribute.
+static string label_for(const string& path,const string& fallback){
+    Value a(gui_attr(path.c_str(),"l"));
+    long long t=gui_type(a.v);
+    if(t==3||t==-3)return text(a.v);
+    if(t==4){string v=text(a.v);if(!v.empty())return v;}
+    return fallback;
+}
 struct Request {string path;bool show;};
 static vector<Request> pending;
 class Display;
@@ -75,7 +83,11 @@ static void release_all();
 static void report(const string& s);
 static void edit(const string&,long long,long long,const string&);
 static void action(const string&);
-struct Click {string path,event;long long outer,index;};
+struct Click {
+    string path,event;long long outer,index,middle;
+    Click(string p,string e,long long o,long long i,long long m=-1):
+        path(std::move(p)),event(std::move(e)),outer(o),index(i),middle(m){}
+};
 static vector<Click> clicks;
 static bool has_attribute(const string& path,const char *name){
     Value a(gui_attr(path.c_str(),name));return a.v && gui_type(a.v)!=6;
@@ -91,9 +103,9 @@ static string click_label(const string& path,const char *event){
 struct Column {
     string path,label;
     Value value;
-    long long outer;
+    long long outer,middle;
     bool formatted,fg,bg;
-    Column(string p,string l,GuiValue v,long long o=-1):path(p),label(l),value(v),outer(o),
+    Column(string p,string l,GuiValue v,long long o=-1,long long m=-1):path(p),label(l),value(v),outer(o),middle(m),
         formatted(has_attribute(p,"f")),fg(has_attribute(p,"fg")),bg(has_attribute(p,"bg")){}
     long long length() const {
         if(!value.v)return 0;
@@ -422,7 +434,7 @@ class Plot : public Fl_Widget {
     enum class Style {line,points,stem};
     struct Series {
         size_t y,x;string label;Fl_Color color;Style style;
-        bool sorted;
+        bool sorted,point_fg,point_bg;
     };
     struct Bucket {
         double lo=0,hi=0,first=0,last=0;
@@ -434,16 +446,22 @@ class Plot : public Fl_Widget {
             last=z;end=i;
         }
     };
+    struct PointColor {Fl_Color fg=FL_BLACK,bg=FL_WHITE;bool has_bg=false;};
+    struct BucketColors {PointColor point[4];};
     vector<Column> columns;
     vector<Series> series;
     vector<vector<Bucket>> samples;
+    // Allocate style storage only for series with point attributes.
+    // Four representatives per pixel: first, last, min and max.
+    vector<vector<BucketColors>> point_colors;
+    unsigned long long styled_points=0;
     bool chart,valid=false,drag=false,values_available=false,layout_pending=false;
     Fl_Color background=FL_WHITE;
     unsigned long long scanned=0;
     double selected_x=0,selected_y=0;
     int drag_y=0;
     size_t selected=size_t(-1);long long selected_index=-1;
-    string selected_path;long long selected_outer=-1;
+    string selected_path;long long selected_outer=-1,selected_middle=-1;
     double xmin=0,xmax=1,ymin=0,ymax=1,left=0,right=1,drag_left=0,drag_right=1;
     int sample_width=0,drag_x=0;
     static constexpr size_t no_x=size_t(-1);
@@ -481,7 +499,7 @@ class Plot : public Fl_Widget {
         if(!values_available || !valid)return;
         width=std::max(1,std::min(4096,width));
         if(sample_width==width)return;
-        sample_width=width;samples.clear();scanned=0;
+        sample_width=width;samples.clear();point_colors.clear();scanned=styled_points=0;
         // Keep the cache proportional to the screen rather than the data.
         for(auto& s:series){
             samples.emplace_back(width);
@@ -494,6 +512,27 @@ class Plot : public Fl_Widget {
                 if(f<left || f>right)continue;
                 int px=std::min(width-1,std::max(0,(int)((f-left)/(right-left)*width)));
                 cache[px].add(b,i);
+            }
+            point_colors.emplace_back();
+            if(!s.point_fg&&!s.point_bg)continue;
+            auto& colors=point_colors.back();colors.resize(width);
+            auto& col=columns[s.y];
+            // Run callbacks only for retained, visible points after
+            // reduction. Duplicate representatives share one result.
+            for(int px=0;px<width;px++){
+                const auto& b=cache[px];if(b.start<0)continue;
+                long long indices[]={b.start,b.end,b.lo_index,b.hi_index};
+                for(int j=0;j<4;j++){
+                    auto& style=colors[px].point[j];
+                    int duplicate=0;while(duplicate<j&&indices[duplicate]!=indices[j])++duplicate;
+                    if(duplicate<j){style=colors[px].point[duplicate];continue;}
+                    ++styled_points;style.fg=s.color;unsigned rgb;
+                    if(s.point_fg&&gui_color_at(col.path.c_str(),col.outer,col.middle,indices[j],col.value.v,"fg",&rgb))
+                        style.fg=color_rgb(rgb);
+                    if(s.point_bg&&gui_color_at(col.path.c_str(),col.outer,col.middle,indices[j],col.value.v,"bg",&rgb)){
+                        style.bg=color_rgb(rgb);style.has_bg=true;
+                    }
+                }
             }
         }
     }
@@ -526,31 +565,43 @@ class Plot : public Fl_Widget {
         }
         if(chosen==size_t(-1)){selected=size_t(-1);selected_index=-1;selected_path.clear();redraw();return false;}
         selected=chosen;selected_index=index;
-        const auto& col=columns[series[chosen].y];selected_path=col.path;selected_outer=col.outer;
+        const auto& col=columns[series[chosen].y];selected_path=col.path;selected_outer=col.outer;selected_middle=col.middle;
         point(series[chosen],index,selected_x,selected_y);
         char b[160];snprintf(b,sizeof b,"[%lld] x=%.8g y=%.8g",index,selected_x,selected_y);
         if(notify){
             string label=event?click_label(col.path,event):"";
-            report((label.empty()?series[chosen].label:label)+" "+b);
+            string detail=b;
+            if(col.formatted){
+                char formatted[4096];
+                gui_format_at(col.path.c_str(),col.outer,col.middle,index,col.value.v,formatted,sizeof formatted);
+                detail+=" "+string(formatted);
+            }
+            report((label.empty()?series[chosen].label:label)+" "+detail);
         }
         redraw();
         if(notify && event && has_attribute(col.path,event)){
-            clicks.push_back({col.path,event,col.outer,col.index(index)});refresh_later();return true;
+            clicks.push_back({col.path,event,col.outer,col.index(index),col.middle});refresh_later();return true;
         }
         return false;
     }
-    void add_series(size_t y,size_t x,const string& default_style){
+    void add_series(size_t y,size_t x,const string& default_style,const string& graph_path){
         const Fl_Color colors[]={FL_BLUE,FL_RED,FL_DARK_GREEN,FL_MAGENTA,FL_DARK_CYAN};
         auto& c=columns[y];Fl_Color color=colors[series.size()%5];
         Value fg(gui_attr(c.path.c_str(),"fg"));unsigned rgb;
-        if(fg.v && gui_type(fg.v)!=7 && gui_color(c.path.c_str(),c.outer,-1,c.value.v,"fg",&rgb))color=color_rgb(rgb);
+        bool constant=fg.v && gui_type(fg.v)!=7 && gui_color_at(c.path.c_str(),c.outer,c.middle,-1,c.value.v,"fg",&rgb);
+        if(constant)color=color_rgb(rgb);
+        Value bg(gui_attr(c.path.c_str(),"bg"));
+        bool point_fg=c.fg&&!constant;
+        // A scalar graph background remains the canvas; child and
+        // indexed/function backgrounds describe visible point markers.
+        bool point_bg=c.bg&&(c.path!=graph_path||gui_type(bg.v)!=1);
         string configured=attribute(c.path,"style");
         if(configured.empty())configured=default_style;
         Style mode=x==no_x?Style::line:Style::points;
         if(configured=="line")mode=Style::line;
         else if(configured=="points")mode=Style::points;
         else if(configured=="stem")mode=Style::stem;
-        series.push_back({y,x,c.label,color,mode,true});
+        series.push_back({y,x,c.label,color,mode,true,point_fg,point_bg});
     }
     void viewport(double l,double r){
         double span=std::max(1.e-9,std::min(1.,r-l));
@@ -573,18 +624,18 @@ public:
     }
     void bind(vector<Column> c,const string& path,bool independent){
         double old_min=xmin,old_max=xmax;bool old_valid=valid;
-        columns=std::move(c);series.clear();samples.clear();valid=false;sample_width=0;
+        columns=std::move(c);series.clear();samples.clear();point_colors.clear();valid=false;sample_width=0;
         values_available=true;layout_pending=true;
         background=FL_WHITE;unsigned rgb;
         Value bg(gui_attr(path.c_str(),"bg"));
         if(gui_type(bg.v)==1 && gui_color(path.c_str(),-1,-1,nullptr,"bg",&rgb))background=color_rgb(rgb);
         string style=attribute(path,"style");
         if(independent){
-            for(size_t i=0;i+1<columns.size() && series.size()<32;i+=2)add_series(i+1,i,style);
+            for(size_t i=0;i+1<columns.size() && series.size()<32;i+=2)add_series(i+1,i,style,path);
         }else if(!chart && columns.size()>=2){
             // (x;y) or (x;y1;y2;...) and dictionary columns in the same order.
-            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)add_series(i,0,style);
-        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)add_series(i,no_x,style);
+            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)add_series(i,0,style,path);
+        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)add_series(i,no_x,style,path);
         bool stem=false;
         for(auto& s:series){
             double previous=0;bool have_x=false;
@@ -607,7 +658,7 @@ public:
         selected=size_t(-1);
         for(size_t i=0;i<series.size();i++){
             auto& col=columns[series[i].y];
-            if(col.path==selected_path && col.outer==selected_outer &&
+            if(col.path==selected_path && col.outer==selected_outer && col.middle==selected_middle &&
                point(series[i],selected_index,selected_x,selected_y)){selected=i;break;}
         }
         if(selected==size_t(-1)){selected_path.clear();selected_index=-1;}
@@ -643,6 +694,28 @@ public:
         if(!pixel(series[0],1,a,X,Y))return false;
         if(!pick(X,Y,"k")||selected_path!=".k.named.a"||selected_outer!=1||selected_index!=1)return false;
         return true;
+    }
+    bool check_unnamed(){
+        if(!valid||series.size()!=2||series[0].x!=0||series[0].y!=1||
+           series[1].x!=2||series[1].y!=3||columns[series[1].y].outer!=1||
+           columns[series[1].y].middle!=1||xmin!=0||xmax!=4||ymin!=10||ymax!=50)return false;
+        Area a=area();int X,Y;
+        if(!pixel(series[1],1,a,X,Y)||!pick(X,Y,"k")||
+           selected_outer!=1||selected_middle!=1||selected_index!=1)return false;
+        return true;
+    }
+    bool check_point_colors(){
+        if(!valid||series.size()!=1||!series[0].point_fg||!series[0].point_bg)return false;
+        // Force many source rows into a one-pixel bucket. Only its
+        // distinct representatives may run the presentation callbacks.
+        reduce(1);
+        if(scanned!=10000||styled_points!=2||point_colors.size()!=1||point_colors[0].size()!=1)return false;
+        auto& b=point_colors[0][0];
+        if(b.point[0].fg!=color_rgb(0xff0000)||b.point[1].fg!=color_rgb(0x0000ff)||
+           !b.point[0].has_bg||b.point[0].bg!=color_rgb(0xffffff))return false;
+        auto *cache=point_colors[0].data();auto count=styled_points;
+        clear_values();resize(x(),y(),w()+40,h());
+        return point_colors[0].data()==cache&&styled_points==count;
     }
     bool check_zoom(){
         if(!valid || series.size()!=2 || !series[0].sorted || series[1].sorted ||
@@ -741,6 +814,19 @@ public:
                 // Connect only adjacent original indices of ordered series.
                 // Arbitrarily ordered real X values are rendered as scatter.
                 if(series[c].style==Style::line && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
+                if(c<point_colors.size()&&!point_colors[c].empty()){
+                    double ys[]={b.first,b.last,b.lo,b.hi};
+                    long long ids[]={b.start,b.end,b.lo_index,b.hi_index};
+                    for(int j=0;j<4;j++){
+                        int duplicate=0;while(duplicate<j&&ids[duplicate]!=ids[j])++duplicate;
+                        if(duplicate<j)continue;
+                        const auto& style=point_colors[c][px].point[j];int z=py(ys[j]);
+                        if(series[c].style==Style::stem){fl_color(style.fg);fl_line(X,py(0),X,z);}
+                        if(style.has_bg){fl_color(style.bg);fl_rectf(X-3,z-3,7,7);}
+                        fl_color(style.fg);fl_rectf(X-1,z-1,3,3);
+                    }
+                    fl_color(series[c].color);
+                }
                 last=b.contiguous?b.end:-2;lastx=X;lasty=Y;
             }
         }
@@ -846,8 +932,8 @@ class Pane : public Fl_Group {
             for(long long i=0;i<std::min(4096LL,gui_count(root));i++){
                 const char *k=gui_key(root,i);if(!k)continue;
                 string p=path+"."+k;
-                string label=attribute(p,"l");
-                result.emplace_back(p,label.empty()?k:label,gui_read(p.c_str()));
+                string label=label_for(p,k);
+                result.emplace_back(p,label,gui_read(p.c_str()));
             }
         }else if(gui_type(root)==0){
             bool matrix=false;
@@ -857,24 +943,30 @@ class Pane : public Fl_Group {
             }
             if(matrix)for(long long i=0;i<std::min(4096LL,gui_count(root));i++)
                 result.emplace_back(path,std::to_string(i),gui_item(root,i),i);
-            else result.emplace_back(path,path,gui_read(path.c_str()));
-        }else result.emplace_back(path,path,gui_read(path.c_str()));
+            else result.emplace_back(path,label_for(path,path),gui_read(path.c_str()));
+        }else result.emplace_back(path,label_for(path,path),gui_read(path.c_str()));
         return result;
     }
-    // A dictionary of named (x;y) pairs is unambiguous: each child
-    // owns its Y column and its callback indices remain (1;row).
+    // Named pairs and unnamed lists of pairs have distinct source
+    // paths: (1;row) for a child or (pair;1;row) for an unnamed trace.
+    // Flat (x;y1;y2;...) remains the shared-X representation.
     bool independent_columns(GuiValue root,vector<Column>& result){
-        if(gui_type(root)!=5 || !gui_count(root))return false;
+        long long t=gui_type(root);
+        if((t!=5&&t!=0)||!gui_count(root))return false;
+        // A flat matrix cannot be mistaken for a pair of coordinate vectors.
         for(long long i=0;i<std::min(32LL,gui_count(root));i++){
-            const char *key=gui_key(root,i);if(!key)return false;
-            string p=path+"."+key,label=attribute(p,"l");
-            Value pair(gui_read(p.c_str()));
-            if(gui_type(pair.v)!=0 || gui_count(pair.v)!=2)return false;
+            string p=path,label=std::to_string(i);
+            Value pair;
+            if(t==5){
+                const char *key=gui_key(root,i);if(!key){result.clear();return false;}
+                p+="."+string(key);label=label_for(p,key);pair=Value(gui_read(p.c_str()));
+            }else pair=Value(gui_item(root,i));
+            if(gui_type(pair.v)!=0 || gui_count(pair.v)!=2){result.clear();return false;}
             Value xv(gui_item(pair.v,0)),yv(gui_item(pair.v,1));
             auto sequence=[](GuiValue v){long long t=gui_type(v);return t==0||t==-1||t==-2;};
-            if(!sequence(xv.v)||!sequence(yv.v))return false;
-            result.emplace_back(p,label.empty()?key:label,xv.v,0);xv.v=nullptr;
-            result.emplace_back(p,label.empty()?key:label,yv.v,1);yv.v=nullptr;
+            if(!sequence(xv.v)||!sequence(yv.v)){result.clear();return false;}
+            result.emplace_back(p,label,xv.v,t==5?0:i,t==5?-1:0);xv.v=nullptr;
+            result.emplace_back(p,label,yv.v,t==5?1:i,t==5?-1:1);yv.v=nullptr;
         }
         return true;
     }
@@ -889,7 +981,7 @@ class Pane : public Fl_Group {
     }
     void layout_widgets(){
         int X=x()+gap,Y=y()+gap,W=std::max(1,w()-2*gap),H=std::max(1,h()-2*gap);
-        if(heading){heading->resize(X,Y,W,22);Y+=24;H=std::max(1,H-24);}
+        if(heading&&heading->visible()){heading->resize(X,Y,W,22);Y+=24;H=std::max(1,H-24);}
         if(grid){grid->resize(X,Y,std::max(1,W-20),H);scroll->resize(X+W-20,Y,20,H);}
         if(plot)plot->resize(X,Y,W,H);
         if(message)message->resize(X,Y,W,H);
@@ -908,6 +1000,13 @@ public:
     void cancel_edits(){if(grid)grid->cancel();for(auto& p:children_by_name)p.second->cancel_edits();}
     void prepare(){if(grid)grid->prepare();if(plot)plot->prepare();for(auto& p:children_by_name)p.second->prepare();}
     bool check_buttons(){return controls.size()==2 && button_paths.size()==2 && button_paths[0]==path+".up" && button_paths[1]==path+".down";}
+    bool check_color_label(bool colored){
+        if(!heading||heading->visible()||strcmp(heading->label(),""))return false;
+        if(kind=="form")return color()==(colored?color_rgb(0x333333):FL_BACKGROUND_COLOR);
+        if(controls.size()!=1||strcmp(controls[0]->label(),""))return false;
+        return controls[0]->color()==(colored?color_rgb(0x333333):FL_BACKGROUND_COLOR)&&
+               controls[0]->labelcolor()==(colored?color_rgb(0xff0000):FL_FOREGROUND_COLOR);
+    }
     Pane* child(const string& name){auto it=children_by_name.find(name);return it==children_by_name.end()?nullptr:it->second;}
     void update(){
         Value root(gui_read(path.c_str()));
@@ -915,9 +1014,25 @@ public:
         if(k=="form" && (depth>=24 || gui_type(root.v)!=5))k="unsupported";
         if(k!=kind){reset_widgets();kind=k;}
         auto *old=Fl_Group::current();Fl_Group::current(this);
-        string label=attribute(path,"l");if(label.empty())label=path.substr(path.rfind('.')+1);
+        string label=label_for(path,path.substr(path.rfind('.')+1));
         if(!heading){heading=new Fl_Box(0,0,1,1);heading->align(FL_ALIGN_LEFT|FL_ALIGN_INSIDE);heading->labelfont(FL_BOLD);}
-        heading->copy_label(label.c_str());copy_tooltip(attribute(path,"h").c_str());
+        heading->copy_label(label.c_str());
+        if(label.empty())heading->hide();else heading->show();
+        copy_tooltip(attribute(path,"h").c_str());
+        // Container and native control styling is prepared before paint.
+        // Grid and plot numeric attributes retain their cell/series meaning.
+        unsigned rgb;Fl_Color pane_bg=FL_BACKGROUND_COLOR,pane_fg=FL_FOREGROUND_COLOR;
+        bool whole=kind=="form"||kind=="button"||kind=="check"||kind=="radio";
+        // A check vector's attributes are indexed per control; only a
+        // scalar background also applies to the surrounding pane.
+        auto panel_color=[&](const char *name,Fl_Color fallback){
+            Value a(gui_attr(path.c_str(),name));
+            if(!whole||gui_type(a.v)!=1)return fallback;
+            return gui_color(path.c_str(),-1,-1,root.v,name,&rgb)?color_rgb(rgb):fallback;
+        };
+        pane_bg=panel_color("bg",pane_bg);pane_fg=panel_color("fg",pane_fg);
+        color(pane_bg);box(whole&&pane_bg!=FL_BACKGROUND_COLOR?FL_FLAT_BOX:FL_NO_BOX);
+        heading->labelcolor(pane_fg);
         pref_w=180;pref_h=76;
         if(kind=="data"){
             if(!grid){grid=new Grid(0,0,180,100);scroll=new Fl_Scrollbar(180,0,20,100);scroll->type(FL_VERTICAL);grid->attach(scroll);}
@@ -959,8 +1074,8 @@ public:
                 if(gui_type(root.v)==5){
                     for(long long i=0;i<std::min(512LL,gui_count(root.v));i++){
                         const char *key=gui_key(root.v,i);if(!key)continue;
-                        string p=path+"."+key,l=attribute(p,"l");
-                        next.push_back(l.empty()?key:l);paths.push_back(p);
+                        string p=path+"."+key,l=label_for(p,key);
+                        next.push_back(l);paths.push_back(p);
                     }
                 }else{next.push_back(label);paths.push_back(path);}
             }
@@ -985,6 +1100,15 @@ public:
                 double n=0;
                 if(kind=="check")controls[i]->value(gui_number(root.v,shape<0?0:i,&n)&&n!=0);
                 if(kind=="radio")controls[i]->value(options[i]==text(root.v));
+                string target=kind=="button"?button_paths[i]:path;
+                Value child(target!=path?gui_read(target.c_str()):nullptr);
+                GuiValue value=target!=path?child.v:root.v;
+                long long row=kind=="check"&&shape>=0?(long long)i:-1;
+                Fl_Color bg=target!=path?pane_bg:FL_BACKGROUND_COLOR,fg=target!=path?pane_fg:FL_FOREGROUND_COLOR;
+                if(gui_color(target.c_str(),-1,row,value,"bg",&rgb))bg=color_rgb(rgb);
+                if(gui_color(target.c_str(),-1,row,value,"fg",&rgb))fg=color_rgb(rgb);
+                controls[i]->color(bg);controls[i]->labelcolor(fg);
+                if(kind!="button")controls[i]->selection_color(fg);
             }
             pref_h=std::max(76,36+(int)controls.size()*26);
         }else{
@@ -1030,8 +1154,8 @@ public:
     void clear_values(){pane->clear_values();}
     void hide(){pane->cancel_edits();clear_values();window->hide();}
     void update(){
-        pane->update();string label=attribute(path,"l");
-        window->copy_label(label.empty()?path.c_str():label.c_str());
+        pane->update();string label=label_for(path,path);
+        window->copy_label(label.c_str());
         surface->fit();pane->prepare();window->redraw();
     }
 };
@@ -1039,7 +1163,7 @@ static void release_all(){for(auto *d:views)d->clear_values();}
 static void refresh(){
     if(modal_io)return;
     vector<Click> events;events.swap(clicks);
-    for(auto& e:events){release_all();if(!gui_click(e.path.c_str(),e.outer,e.index,e.event.c_str()))report(gui_error());}
+    for(auto& e:events){release_all();if(!gui_click_at(e.path.c_str(),e.outer,e.middle,e.index,e.event.c_str()))report(gui_error());}
     release_all();
     // Formula reads may enqueue additional shows. Process each batch
     // outside evaluation and deduplicate by canonical path.
@@ -1440,7 +1564,11 @@ static int layout_test(){
         "named.a..k:\".k.clicked:_i\"","named.a..kl:\"Selected\"","named.a..klr:\"Inspect\"",
         "zoom.a:(!100000;!100000)","zoom.b:(3 1 2;7 8 9)","zoom..c:`plot","zoom..style:`line",
         "duplicates:(0 1 1 2;0 10 20 30)","duplicates..c:`plot",
-        "gaps:(1;_n;2.5;_n;4)","gaps..c:`chart"};
+        "gaps:(1;_n;2.5;_n;4)","gaps..c:`chart",
+        "colored:1","colored..c:`check","colored..l:\"\"","colored..bg:202020","colored..fg:990000",
+        "blankform.a:1","blankform..c:`form","blankform..l:\"\"","blankform..bg:202020",
+        "unnamed:((0 2 4;10 20 30);(1 3;40 50))","unnamed..c:`plot","unnamed..k:\".k.clicked:_i\"",
+        "styled:!10000","styled..c:`chart","styled..fg:{:[x=0;990000;99]}","styled..bg:{[]-1}"};
     for(auto *s:statements){Value v(gui_eval(s));if(!v.v){fprintf(stderr,"%s: %s\n",s,gui_error());return 1;}}
     Display data(".k.d");data.update();
     if(!data.pane->grid || data.pane->grid->cols()!=3 || !data.pane->grid->check_viewport(10000000)){
@@ -1488,6 +1616,26 @@ static int layout_test(){
     auto click=clicks.back();clicks.clear();
     if(!gui_click(click.path.c_str(),click.outer,click.index,click.event.c_str()))return 1;
     {Value v(gui_read(".k.clicked"));if(text(v.v,0)!="1"||text(v.v,1)!="1")return 1;}
+    Display colored(".k.colored");colored.update();
+    Display blankform(".k.blankform");blankform.update();
+    if(!colored.pane->check_color_label(true)||!blankform.pane->check_color_label(true)){
+        fprintf(stderr,"GUI empty label/control color test failed\n");return 1;
+    }
+    {Value r(gui_eval("colored..fg:_n;colored..bg:_n;blankform..bg:_n"));if(!r.v)return 1;}
+    colored.update();blankform.update();
+    if(!colored.pane->check_color_label(false)||!blankform.pane->check_color_label(false))return 1;
+    Display unnamed(".k.unnamed");unnamed.update();
+    if(!unnamed.pane->plot||!unnamed.pane->plot->check_unnamed()||clicks.size()!=1||
+       clicks[0].path!=".k.unnamed"||clicks[0].middle!=1||clicks[0].outer!=1||clicks[0].index!=1){
+        fprintf(stderr,"GUI unnamed pair/index test failed\n");return 1;
+    }
+    click=clicks.back();clicks.clear();
+    if(!gui_click_at(click.path.c_str(),click.outer,click.middle,click.index,click.event.c_str()))return 1;
+    {Value v(gui_read(".k.clicked"));if(gui_count(v.v)!=3||text(v.v,0)!="1"||text(v.v,1)!="1"||text(v.v,2)!="1")return 1;}
+    Display styled(".k.styled");styled.update();
+    if(!styled.pane->plot||!styled.pane->plot->check_point_colors()){
+        fprintf(stderr,"GUI bounded point style test failed\n");return 1;
+    }
     Display zoom(".k.zoom");zoom.update();
     if(!zoom.pane->plot || !zoom.pane->plot->check_zoom()){
         fprintf(stderr,"GUI sorted plot zoom test failed\n");return 1;
@@ -1502,7 +1650,7 @@ static int layout_test(){
     string large(300*1024,'x');console_output(large.data(),large.size());
     if(output_pending.size()!=256*1024||!output_truncated)return 1;
     flush_output();if(!output_pending.empty()||output_truncated)return 1;
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, sorted zoom, notebook execution/output bounds and bounded 10M-row viewport OK");return 0;
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, empty labels/control colors, unnamed XY indices, bounded point styles, sorted zoom, notebook execution/output bounds and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){
