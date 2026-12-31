@@ -13,6 +13,14 @@ const char *gui_error(void);
 const char *gui_path(const char *name);
 GuiValue gui_read(const char *path);
 GuiValue gui_attr(const char *path, const char *name);
+const char *gui_class(const char *path);
+/* outer >= 0 addresses a column in a general list; index >= 0
+ * addresses its item. -1 denotes the whole value at that depth. */
+GuiValue gui_column(const char *path,long long outer);
+int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t size);
+int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb);
+int gui_edit_cell(const char *path,long long outer,long long index,const char *text);
+int gui_click(const char *path,long long outer,long long index,const char *event);
 void gui_release(GuiValue value);
 long long gui_type(GuiValue value);
 long long gui_count(GuiValue value);

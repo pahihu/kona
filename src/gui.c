@@ -56,10 +56,33 @@ GuiValue gui_read(const char *path){
   if(!e){if(fer!=2)kerr("value");R 0;}
   R ci(EV(e));
 }
-GuiValue gui_attr(const char *path,const char *name){
-  K e=entry(path,0);if(!e)R 0;
+Z K attribute(K e,S name){
+  if(!e)R 0;
   K a=*EAP(e);if(!a || a->t!=5)R 0;
-  K x=DE(a,sp((S)name));R x?ci(EV(x)):0;
+  K x=DE(a,name);R x?EV(x):0;
+}
+GuiValue gui_attr(const char *path,const char *name){K a=attribute(entry(path,0),sp((S)name));R a?ci(a):0;}
+Z const char *classOf(K e,I depth){
+  if(!e || depth>=128)R "data";
+  K c=attribute(e,sp("c"));
+  if(c && c->t==4 && **kS(c))R *kS(c);
+  K v=EV(e);
+  if(v && v->t==5){
+    DO(v->n,K child=DI(v,i);K a=attribute(child,sp("c"));
+      if((a && a->t==4 && **kS(a)) || !strcmp(classOf(child,depth+1),"form"))R "form";)
+  }
+  R "data";
+}
+const char *gui_class(const char *path){R classOf(entry(path,0),0);}
+Z K columnAt(K v,I outer){
+  if(!v)R 0;
+  if(outer<0)R v;
+  R v->t==0 && outer<v->n?kK(v)[outer]:0;
+}
+GuiValue gui_column(const char *path,long long outer){
+  K v=gui_read(path),c=columnAt(v,outer);
+  if(c)ci(c);else if(v)kerr("index");
+  cd(v);R c;
 }
 void gui_release(GuiValue v){cd(v);}
 long long gui_type(GuiValue v){R v?v->t:99;}
@@ -118,44 +141,104 @@ Z K textValue(K old,const char *text){
   }
   R kerr("type");
 }
-int gui_edit(const char *path,long long index,const char *text){
+/* A native dot path and matching _i are built from the same indices.
+ * A two-dimensional general-list cell is never written through its
+ * borrowed child pointer. */
+Z K indexArg(I outer,I index){
+  if(outer<0)R index<0?newK(0,0):Ki(index);
+  if(index<0)R Ki(outer);
+  K b=newK(-1,2);if(b){kI(b)[0]=outer;kI(b)[1]=index;}R b;
+}
+Z K cellAt(K column,I index){
+  if(!column)R 0;
+  if(index<0)R ci(column);
+  if(column->t>0 || index>=column->n)R 0;
+  R itemAtIndex(column,index);
+}
+Z K callback(K fn,K arg,K a,K b,int niladic){
+  if(!fn || fn->t!=7)R kerr("callback type");
+  I n=valence(&fn);
+  if(n!=1 && !(niladic && n==0))R kerr("callback valence");
+  K args=newK(0,n);if(!args)R 0;
+  if(n)kK(args)[0]=ci(arg);
+  K oa=KONA_GSET,ob=KONA_IDX;
+  KONA_GSET=ci(a);KONA_IDX=ci(b);
+  K r=dot(fn,args);cd(args);
+  cd(KONA_GSET);cd(KONA_IDX);KONA_GSET=oa;KONA_IDX=ob;
+  R r;
+}
+/* Integer atoms can apply to the entire object; indexed lists can
+ * optionally hold per-column scalar attributes for a nested table. */
+Z K indexedAttr(K ed,I outer,I index){
+  K a=ci(ed);
+  I at[]={outer,index};
+  DO(2,if(!a)break;if(at[i]>=0 && a->t<=0){
+    K next=at[i]<a->n?itemAtIndex(a,at[i]):0;cd(a);a=next;})
+  R a;
+}
+Z K styleValue(const char *path,I outer,I index,K column,const char *name){
+  K f=gui_attr(path,name);
+  if(!f || f->t==6){cd(f);R 0;}
+  K result=0;
+  if(f->t==7){
+    K a=Ks(sp((S)path)),b=indexArg(outer,index),item=cellAt(column,index);
+    if(a && b && item)result=callback(f,item,a,b,1);
+    cd(a);cd(b);cd(item);
+  }else result=indexedAttr(f,outer,index);
+  cd(f);R result;
+}
+int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t cap){
+  reset();
+  K f=gui_attr(path,"f");int custom=f && f->t!=6;cd(f);
+  if(!custom)R gui_text(column,index,out,cap);
+  K r=styleValue(path,outer,index,column,"f");int ok=0;
+  if(r && ABS(r->t)==3 && fer!=2)ok=copyText(kC(r),r->n,out,cap);
+  else {if(fer!=2)kerr("format type");copyText("[format error]",14,out,cap);}
+  cd(r);R ok;
+}
+int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb){
+  reset();K r=styleValue(path,outer,index,column,name);
+  if(!r || r->t!=1 || fer==2){cd(r);R 0;}
+  I c=*kI(r)%1000000;cd(r);if(c<0)c+=1000000;
+  *rgb=(unsigned)((c/10000*255/99)<<16)| (unsigned)((c/100%100*255/99)<<8) | (unsigned)(c%100*255/99);
+  R 1;
+}
+Z int editable(const char *path,I outer,I index,K column,K a,K b){
+  K f=gui_attr(path,"e");
+  if(!f || f->t==6){cd(f);R 1;}
+  K item=0,r=0;
+  if(f->t==7){
+    item=cellAt(column,index);if(item)r=callback(f,item,a,b,1);
+  }else r=indexedAttr(f,outer,index);
+  int ok=r && r->t==1 && *kI(r) && fer!=2;
+  cd(f);cd(item);cd(r);
+  if(!ok && fer!=2)kerr("readonly");
+  R ok;
+}
+int gui_edit_cell(const char *path,long long outer,long long index,const char *text){
   reset();
   K e=entry(path,1);if(!e){if(fer!=2)kerr("value");R 0;}
-  K v=EV(e);
-  K ed=gui_attr(path,"e");
-  if(ed && ((ed->t==1 && !*kI(ed)) || (ed->t==-1 && index>=0 && index<ed->n && !kI(ed)[index]))){cd(ed);kerr("readonly");R 0;}
-  if(ed && ed->t!=1 && ed->t!=-1 && ed->t!=6){cd(ed);kerr("unsupported editable attribute");R 0;}
-  if(ed && ed->t==-1 && (index<0 || index>=ed->n)){cd(ed);kerr("readonly");R 0;}
-  cd(ed);
-  if(index>=0 && (v->t>0 || index>=v->n)){kerr("index");R 0;}
-  K a=Ks(sp((S)path)),b=index<0?newK(0,0):Ki(index),y=0,c=0,r=0;
-  K g=gui_attr(path,"g"),u=0;
-  if(!a || !b)goto done;
+  K v=columnAt(EV(e),outer),old=cellAt(v,index);
+  if(!old){kerr("index");R 0;}cd(old);
+  K a=Ks(sp((S)path)),b=indexArg(outer,index),y=0,c=0,r=0,g=0,u=0;
+  if(!a || !b || !editable(path,outer,index,v,a,b))goto done;
+  /* Editability and validation may run K code. Re-resolve the binding
+   * after either callback, never use a borrowed value across it. */
+  e=entry(path,1);
+  if(!e){if(fer!=2)kerr("value");goto done;}
+  v=columnAt(EV(e),outer);old=cellAt(v,index);
+  if(!old){kerr("index");goto done;}
+  g=gui_attr(path,"g");
   if(g && g->t!=6){
-    if(g->t!=7){kerr("validation type");goto done;}
-    /* Establish the same event context as the native amendment bridge.
-     * The validator receives literal text, never generated K source. */
-    K oa=KONA_GSET,ob=KONA_IDX;
-    KONA_GSET=ci(a);KONA_IDX=ci(b);
-    K args=newK(0,1),str=newK(-3,strlen(text));
-    if(args && str){
-      memcpy(kC(str),text,str->n);kK(args)[0]=str;str=0;
-      y=dot(g,args);
-    }
-    cd(str);cd(args);
-    cd(KONA_GSET);cd(KONA_IDX);KONA_GSET=oa;KONA_IDX=ob;
+    K str=newK(-3,strlen(text));
+    if(str){memcpy(kC(str),text,str->n);y=callback(g,str,a,b,0);}
+    cd(str);cd(old);
     if(!y || fer==2)goto done;
-    /* User code may replace a namespace or resize the target. No stale
-     * slot is carried through a callback, and missing paths stay missing. */
     e=entry(path,1);
     if(!e){if(fer!=2)kerr("value");goto done;}
-    v=EV(e);
-    if(index>=0 && (v->t>0 || index>=v->n)){kerr("index");goto done;}
-  }else{
-    K old=index<0?ci(v):itemAtIndex(v,index);
-    if(!old)goto done;
-    y=textValue(old,text);cd(old);if(!y)goto done;
-  }
+    v=columnAt(EV(e),outer);old=cellAt(v,index);
+    if(!old){kerr("index");goto done;}cd(old);
+  }else{y=textValue(old,text);cd(old);if(!y)goto done;}
   u=gui_attr(path,"u");
   if(u && u->t!=6){
     if(u->t!=7){kerr("update type");goto done;}
@@ -165,6 +248,22 @@ int gui_edit(const char *path,long long index,const char *text){
 done:;
   int ok=r && fer!=2;cd(r);cd(a);cd(b);cd(c);cd(y);cd(g);cd(u);
   R ok;
+}
+int gui_edit(const char *path,long long index,const char *text){R gui_edit_cell(path,-1,index,text);}
+int gui_click(const char *path,long long outer,long long index,const char *event){
+  reset();K source=gui_attr(path,event);
+  if(!source || source->t==6){cd(source);R 1;}
+  if(source->t!=-3){cd(source);kerr("event type");R 0;}
+  K a=Ks(sp((S)path)),b=indexArg(outer,index),r=0;
+  S dir=strdup(path);
+  if(a && b && dir){
+    S p=strrchr(dir,'.');*p=0;
+    K oa=KONA_GSET,ob=KONA_IDX;
+    KONA_GSET=ci(a);KONA_IDX=ci(b);
+    r=reactiveEval(source,sp(dir));
+    cd(KONA_GSET);cd(KONA_IDX);KONA_GSET=oa;KONA_IDX=ob;
+  }
+  free(dir);int ok=r && fer!=2;cd(source);cd(a);cd(b);cd(r);R ok;
 }
 
 int gui_action(const char *path){
