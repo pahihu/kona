@@ -298,11 +298,15 @@ I debugStepWait(void){
 }
 /* The suspended C activation remains live while prompt expressions run
  * in a separate evaluator context.  No nested lineImpl resets its state. */
-Z K debugMonitor(K stop,S label){
+// Keep monitor depth separate from the old parser-error check() counter.
+// Each level owns its input buffer and returns only to its own evaluator.
+Z KONA_TLS I debugMonitorDepth=0,debugMonitorBase=0;
+#define DEBUG_MONITOR_MAX 16
+Z K debugMonitorBody(K stop,S label){
   S s=0;I n=0,c;
   if(!stop){oerr();debugLocation(label);}
   for(;;){
-    prompt(1);
+    prompt(debugMonitorBase+debugMonitorDepth);
     c=getline_(&s,&n,stdin);
     if(c<0){free(s);R debugCancel(stop?"stop abort":"abort");}
     while(c>0 && (s[c-1]=='\n'||s[c-1]=='\r'))s[--c]=0;
@@ -332,6 +336,16 @@ Z K debugMonitor(K stop,S label){
     }
     if(*t){K z=debugEval(t,1);cd(z);}
   }
+}
+Z K debugMonitor(K stop,S label){
+  // A bounded number of genuine C continuations, rather than an unbounded
+  // recursion through interactive inspection on the console stack.
+  if(debugMonitorDepth>=DEBUG_MONITOR_MAX)R debugCancel("debug suspension limit");
+  if(!debugMonitorDepth)debugMonitorBase=fCheck;
+  debugMonitorDepth++;
+  K z=debugMonitorBody(stop,label);
+  debugMonitorDepth--;
+  R z;
 }
 K debugStopWait(K value){R debugMonitor(value,0);}
 K debugErrorWait(S label){R debugMonitor(0,label);}

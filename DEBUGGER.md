@@ -73,16 +73,44 @@ Enter a bare apostrophe or apostrophe followed by a message to abandon
 the current function and signal the caller; the next prompt can inspect
 that caller's own locals and replace the failed call. Repeat to propagate
 through multiple callers. Explicit function signals first suspend at
-the calling application. A backslash aborts without another suspension.
+the calling application. A backslash aborts only the current suspension.
 Errors caught by @ or . error traps do not suspend.
 
 The interactive error mode intentionally uses word evaluation so native
 IR fast paths cannot unwind a live continuation. `\e 0` restores ordinary
 native bytecode eligibility; noninteractive and worker execution is unchanged.
 The source/body and operation label are displayed rather than an exact
-source-token caret. Parse-time failures still use the old monitor because
-there is no executed primitive to resume. Failures during prompt evaluation
-report an error and return to the same suspended frame. Replacement values
+source-token caret. Parse-time failures at the top-level console still use the old monitor
+because there is no executed primitive to resume.
+
+Errors in a live prompt command under `\e 1` create a nested suspension:
+
+    4#3+"a"
+    type error
+    4#3+"a"
+    at +
+    >  "abc"[3]
+    index error
+    "abc"[3]
+    at application
+    >>  \
+    abort
+    >  :100
+    100 100 100 100
+
+Each extra `>` denotes an independently suspended prompt command.
+One backslash cancels that command and returns to the preceding live
+monitor. A replacement resumes the innermost failed operation; if the
+child command was itself a replacement, its completed result resumes the
+parent. For parse errors within a prompt command, a replacement stands for
+the entire command result, not a primitive; no text is replayed.
+Apostrophe propagates only within the child command's caller chain.
+Each command has its own evaluator snapshot, and a child command cannot
+modify the suspended parent bindings. The live-monitor depth is limited
+to 16; a further failure cancels only the attempted command. Error mode
+zero does not introduce nested error suspensions during stop inspection.
+
+Replacement values
 must be ordinary data (not functions); snapshot cloning of callable
 descriptors follows existing Kona clone semantics, so captured-function
 evaluation in inspection is not guaranteed. Prompt changes to locals and

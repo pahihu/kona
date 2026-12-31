@@ -18,7 +18,7 @@ input and debugger recovery. All data and files are synthetic and local.
 
 | Manual pages | Review |
 | --- | --- |
-| 5–10 | List expression results, type and index errors; multiline list/string/braces, trailing line in brace, abort incomplete input; see nested debug suspension difference below. |
+| 5–10 | List expression results, type and index errors; multiline list/string/braces, trailing line in brace, abort incomplete input; see nested debug suspension below. |
 | 12–27 | Atom/vector distinctions, mixed and nil list entries, scalar extension, boolean/min/max, floor, joins, nested indexing, duplicate index replacement, heterogeneous amendments, Where and right-to-left arithmetic. |
 | 30–43 | Reduced three-column sample table, native binary write/read in private temporary directory, actual directory commands and load restoration, symbolic and cross-sectional index, dictionary copy and replacement. |
 | 44–51 | Attribute dictionaries, nested attributes, copying attributes separately from value assignments, chained metadata assignments; no GUI display implementation. |
@@ -53,24 +53,18 @@ intermediate vector, p. 62's displayed padding widths, p. 75's missing
 Each). Oracles follow the stated arithmetic/width semantics, not an
 inconsistent typeset display.
 
-## Debugger compatibility regression / deliberate limitation
+## Debugger compatibility: nested suspension restored
 
 The historical executable implements the p. 8 nested-error prompt:
 an error entered while suspended opens a second suspension (`>>`).
 Entering one backslash clears only the inner suspension.
 
-The current live-continuation debugger reports the second error in the
-same monitor. A backslash abandons the original continuation rather than
-popping an inner frame. This is a genuine change from the historical
-console behavior, already qualified in DEBUGGER.md (failures during prompt
-evaluation return to the same suspended frame). The new test verifies a
-useful guarantee instead: a failed inspection must not destroy the live
-outer continuation, so supplying a replacement value still completes the
-original expression. Exact token carets are also replaced by operation
-labels, as documented there.
+The live-continuation debugger now matches this behavior while retaining
+the original suspended evaluator activation. The regression test opens
+an inner index error, pops it with one backslash, and supplies a replacement
+to the outer failed primitive; the original pending reshape then completes.
+Additional tests in `tests/debugger.py` cover nested resume, Signal,
+snapshot isolation, parse errors and deeper nesting. Exact token carets
+are still replaced by operation labels as documented in DEBUGGER.md.
 
-No runtime changes are made by this review. Nested interactive error
-suspensions could be restored as a separate debugger enhancement, but
-would require careful snapshot/context ownership and abort/resume
-semantics. Do not revert live continuation behavior to regain nested
-prompts. The new suite is selective, not proof of complete K2 conformance.
+The suite is selective, not proof of complete K2 conformance.

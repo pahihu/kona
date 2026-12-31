@@ -200,11 +200,10 @@ def console_checks(exe):
         ordered(out,'`name `number `balance', '.server\n', '("amy"\n 17\n 1.0)')
         out=console(['(1 2 3',bs,'2+3'],legacy)
         ordered(out,'>  ','5\n')
-        # Inspection errors are intentionally reported inside the same live
-        # monitor rather than opening K2's stacked suspension. The failed
-        # outer primitive must still resume correctly after inspection.
-        out=console([chr(92)+'e 1','4#3+"a"','"abc"[3]',':100','2+3'],legacy)
-        ordered(out,'type error','index error','100 100 100 100\n','5\n')
+        # Historical p. 8 nested suspension, with the live outer continuation.
+        out=console([bs+'e 1','4#3+"a"','"abc"[3]',bs,':100','2+3'],legacy)
+        ordered(out,'type error','>  index error','>>  abort',
+                '>  100 100 100 100\n','5\n')
     print("K2 user manual multiline, attributes and live continuation: PASS")
 
 

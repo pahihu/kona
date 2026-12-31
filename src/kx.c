@@ -73,9 +73,8 @@ Z I debugStepping(void){R stepName || stepActive;}
 typedef struct DebugFrame {struct DebugFrame *parent;K tree;K source;S directory;} DebugFrame;
 Z KONA_TLS DebugFrame *debugFrame=0;
 KONA_TLS I debugConsole=0,debugTrapDepth=0;
-Z KONA_TLS I debugInspecting=0;
 I debugLive(void){
-  R debugConsole && fError==1 && !debugTrapDepth && !debugInspecting && !parallelDepth && !inThreadTask();
+  R debugConsole && fError==1 && !debugTrapDepth && !parallelDepth && !inThreadTask();
 }
 
 K debugArm(S name){
@@ -4338,7 +4337,7 @@ Z K vfKnown(V q, K g,I known)
       }
 
       stepping=debugEnter(f);
-      if(debugConsole && !debugInspecting && !parallelDepth && !inThreadTask()){
+      if(debugConsole && !parallelDepth && !inThreadTask()){
         DebugFrame frame;frame.parent=debugFrame;frame.tree=ci(tree);frame.source=ci(o);frame.directory=kV(f)[CONTeXT];
         debugFrame=&frame;
         ci(fw); stk1++; z=ex(fw); stk1--;
@@ -4455,19 +4454,23 @@ K debugEval(S source,I display){
   V savedCalls[128];memcpy(savedCalls,fncp,sizeof(savedCalls));
   C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
   S dir=d_,a=lineA,b=lineB,primitive=fnc,breakMode=fBreak,armed=stepName;
-  I stepping=stepActive,errorMode=fError;
+  I stepping=stepActive,errorMode=fError,checking=fCheck,trapDepth=debugTrapDepth;
+  DebugFrame *frame=debugFrame;
   K result=0,snapshot=kcopy(root);
   if(!snapshot){memcpy(errmsg,savedError,sizeof(savedError));fer=old[0];signalError=old[18];debugCancelled=old[19];R 0;}
-  debugInspecting++;
+  // No caller linkage crosses the snapshot boundary. Nested failures
+  // during this command have their own live frames, and cancellation
+  // or Signal may unwind only those frames, never the outer activation.
+  debugFrame=0;fCheck=0;debugTrapDepth=0;
   KTREE=snapshot;KONA_GSET=_n();KONA_IDX=_n();reactiveEnabled=0;KONA_IR=0;
   prnt=grnt=encf=cls=0;
   fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=nfam=fom=fll=fbr=fbs=fdc=fnci=0;
   fam=1;fnc=lineA=lineB=0;stepName=0;stepActive=0;fBreak="n";
   kerr("undescribed");
-  if(debugFrame){
-    d_=debugFrame->directory;
+  if(frame){
+    d_=frame->directory;
     K *local=denameDirectory(&KTREE,d_,1);
-    K tree=debugFrame->tree;
+    K tree=frame->tree;
     if(!local)goto restore;
     DO(tree->n,K entry=DI(tree,i);S name=*kS(kK(entry)[0]);
       if(!*name || !simpleString(name) || DE(tree,name)!=entry)continue;
@@ -4479,6 +4482,16 @@ K debugEval(S source,I display){
   if(*source=='\\'){kerr("debug command");goto restore;}
   result=exTop(source,strlen(source));
   if(fer==2){cd(result);result=0;}
+  // Parse errors and top-level Signals have no suspended primitive to
+  // resume. Suspend the prompt command itself, after its evaluator has
+  // unwound; a replacement then represents the whole command result.
+  // Never replay it or reenter the outer frame. A cancellation is final
+  // for this command and must not open another monitor.
+  if(!result && fer==2 && !debugCancelled && debugLive()){
+    // The parser/evaluator has already released its transient sources.
+    lineA=source;lineB=0;
+    result=debugErrorWait("prompt expression");
+  }
   if(result && display){show(result);cd(result);result=_n();}
   else if(result && !parallelData(result,0)){cd(result);result=0;kerr("debug replacement type");}
 restore:
@@ -4492,8 +4505,9 @@ restore:
   fbr=old[14];fbs=old[15];fdc=old[16];fnci=old[17];signalError=old[18];debugCancelled=old[19];
   KONA_IR=old[20];reactiveEnabled=old[21];d_=dir;lineA=a;lineB=b;fnc=primitive;
   fBreak=breakMode;fError=errorMode;stepName=armed;stepActive=stepping;
+  debugFrame=frame;fCheck=checking;debugTrapDepth=trapDepth;
   memcpy(fncp,savedCalls,sizeof(savedCalls));memcpy(errmsg,savedError,sizeof(savedError));
-  debugInspecting--;R result;
+  R result;
 }
 void debugLocation(S label){
   S source=debugFrame?kC(debugFrame->source):lineA;

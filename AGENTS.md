@@ -52,6 +52,20 @@
   trace `ci`/`cd` pairs. Keep diagnostics enabled and do not weaken the
   checks to hide retained objects.
 
+## Live debugger
+
+- Interactive error recovery retains the actual C evaluator activation.
+  A replacement value completes the failed operation without replaying
+  executed statements. Never resume by rerunning the source.
+- Every live monitor command evaluates in an isolated namespace snapshot
+  with its own frame chain, trap/error and cancellation state. A nested
+  monitor may resume or abort that command, but its Signal and cancellation
+  must not escape into the parent monitor. Keep the parent activation and
+  parser sources live until the child command returns. Do not recurse into
+  the ordinary console line handler while an evaluator is suspended.
+- Preserve the bounded monitor depth, one-level backslash unwind and
+  default/word-mode PTY regression tests (`make test-debugger test-k2-user`).
+
 ## Binary files and mapped vectors
 
 - Preserve the native packed binary file format used by `1:`, `2:`, and

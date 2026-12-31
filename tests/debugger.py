@@ -166,9 +166,62 @@ for no_ir in (False, True):
         ordered(out, "length error", "at adverb/application", ">  15\n")
         out = console(["10+{x+\"a\"}'1 2", "x", ":10", "x", ":20"])
         ordered(out, "type error", ">  1\n", "type error", ">  2\n", ">  20 30\n")
-        # An erroneous inspection or replacement must not unwind the actual frame.
-        out = console(['f:{a:x+1;2*(a+"a")}', 'f[4]', 'a+"b"', 'a', ':a+"b"', ':20'])
-        ordered(out, "type error", ">  type error", ">  5\n", ">  type error", ">  40\n")
+        # K2 stacked error monitors: one backslash pops one level, preserving
+        # the outer live primitive; a third suspended command is independent.
+        out = console(['4#3+"a"', '"abc"[3]', '1+"a"', bs, bs, ':100', '2+3'])
+        ordered(out, "type error", ">  index error", ">>  type error",
+                ">>>  abort\n", ">>  abort\n", ">  100 100 100 100\n", "5\n")
+        # Child function locals and continuation belong to the child snapshot;
+        # even a failed replacement expression cannot unwind the outer frame.
+        out = console(['f:{a:x+1;2*(a+"a")}', 'g:{a:x+1;3*(a+"b")}',
+                       'f[4]', 'g[8]', 'a', ':10', 'a', ':a+"b"', bs, ':20'])
+        ordered(out, "type error", ">  type error", ">>  9\n", ">>  30\n",
+                ">  5\n", ">  type error", ">>  abort\n", ">  40\n")
+        # A resumed child replacement expression can itself resume the outer
+        # primitive, and an unparsed command gets a command-level replacement.
+        out = console(['4#3+"a"', ':20+("abc"[3])', ':5',
+                       '4#3+"a"', '(', ':3', ':100'])
+        ordered(out, "type error", ">  index error", ">>  25 25 25 25\n",
+                "type error", ">  parse error", ">>  3\n", ">  100 100 100 100\n")
+        # No replay of either continuation, no child snapshot stores committed.
+        out = console(['counter:0', 'f:{counter+:1;2*(x+"a")}', 'f[4]',
+                       'counter+:100;3*(1+"b")', ':5', 'counter', ':10', 'counter'])
+        ordered(out, "type error", ">  type error", ">>  15\n",
+                ">  1\n", ">  20\n", "  1\n")
+        # Signal unwinds within the child command, not across the snapshot boundary.
+        out = console(['f:{a:x+1;2*(a+"a")}', 'g:{1+"b"}',
+                       'h:{a:x+2;3*g[]+a}', 'f[4]', 'h[6]', "' `parent",
+                       'a', ':10', 'a', ':20'])
+        ordered(out, "type error", ">  type error", ">>  parent",
+                "at function", ">>  8\n", ">>  54\n", ">  5\n", ">  40\n")
+        out = console(['4#3+"a"', '1+"b"', "' `inner", ':100'])
+        ordered(out, "type error", ">  type error", ">>  inner", "abort\n",
+                ">  100 100 100 100\n")
+        out = console(['4#3+"a"', '@[{x+"b"};5;:]', ':100'])
+        assert ">>  " not in out, out
+        ordered(out, "type error", '"type")', ">  100 100 100 100\n")
+        # A top-level Signal in the child command has no primitive to resume.
+        out = console(['4#3+"a"', "1;' \"inner\"", ':7', ':100'])
+        ordered(out, "type error", ">  inner", "at prompt expression",
+                ">>  7\n", ">  100 100 100 100\n")
+        # A stop inside a trapped outer expression still permits independent
+        # nested prompt errors; the parent's trap remains active on resume.
+        out = console([r"\b s", r"f:{\x;2*x}", '@[f;4;:]', '1+"a"', bs, ':'])
+        ordered(out, "stop\n", ">  type error", ">>  abort\n", ">  0 8\n")
+        # Nested errors at a live stop; error mode zero retains non-suspending
+        # inspection semantics, including after a prior nested suspension.
+        out = console([r"\b s", r"f:{\x;2*x}", 'f[4]', '1+"a"', bs, ':',
+                       r"\e 0", 'f[4]', '1+"a"', ':'])
+        ordered(out, "stop\n", ">  type error", ">>  abort\n", ">  8\n",
+                "stop\n", ">  type error", ">  8\n")
+        # A bounded live stack prevents unbounded monitor recursion. Excess
+        # failure cancels just the attempted command, and all levels pop cleanly.
+        out = console(['4#3+"a"'] + ['1+"a"']*16 + [bs]*15 + [':100',
+                       '4#3+"a"', ':200'])
+        ordered(out, ">"*16+"  debug suspension limit", ">"*16+"  abort",
+                ">>  abort", ">  100 100 100 100\n", "type error",
+                ">  200 200 200 200\n")
+        assert ">"*17+"  " not in out, out
         # Default bytecode remains eligible before/after live debug mode.
         out = console([r"\e 0", "f:{a:x+1;2*a}", "f[1]", r"\e 1",
                        "f[2]", r"\e 0", "f[3]"])
