@@ -5,6 +5,9 @@
 #include "ks.h"
 #include "vf.h"
 #include "vg.h"
+#ifdef KONA_GUI
+#include "gui.h"
+#endif
 
 /* format */
 
@@ -225,6 +228,13 @@ Z F tround(F f){F d=FF(f); R (d>0&&!FC(d,1))||(d<0&&!FC(d,0))?ceil(f):floor(f);}
 K dollar(K a, K b) //form/format_dyadic
 {
   I at=a->t, an=a->n, bt=b->t, bn=b->n;
+#ifdef KONA_GUI
+  if(at==4 && !strcmp(*kS(a),"show") && (bt==4 || bt==-4)){
+    if(inThreadTask())R kerr("parallel side effect");
+    DO(bn,const char *p=gui_path(kS(b)[i]);if(!p)R 0;gui_request(p);)
+    R _n();
+  }
+#endif
   K z=0;
   I x = (at <=0 && -3 != at), y = (bt <=0 && -3 != bt);
   P(x && y && an!=bn,LE)

@@ -131,6 +131,31 @@ k: CFLAGS += $(PRODFLAGS)
 k: src/kbuild.h $(OBJS) src/main.o
 	$(CC) ${CFLAGS} $(OBJS) src/main.o -o $@ $(LDFLAGS)
 
+# Optional desktop build. fltk-config is only evaluated for kgui.
+FLTK_CONFIG ?= fltk-config
+FLTK_CXXFLAGS ?= $(shell $(FLTK_CONFIG) --cxxflags)
+FLTK_LDFLAGS ?= $(shell $(FLTK_CONFIG) --ldflags)
+GUI_OBJS = $(filter-out src/vf.o,$(OBJS)) src/vf.gui.o src/gui.o
+
+kgui: CFLAGS += $(PRODFLAGS)
+kgui: src/kbuild.h $(GUI_OBJS) src/gui_fltk.o
+	$(CXX) $(CFLAGS) $(GUI_OBJS) src/gui_fltk.o -o $@ $(LDFLAGS) $(FLTK_LDFLAGS)
+
+src/vf.gui.o: src/vf.c src/gui.h
+	$(CC) $(CFLAGS) $(CPPFLAGS) -DKONA_GUI -c -o $@ $<
+
+src/gui.o: src/gui.c src/gui.h src/reactive.h
+src/gui_fltk.o: src/gui_fltk.cpp src/gui.h
+	$(CXX) -O2 $(CXXFLAGS) -std=c++11 $(FLTK_CXXFLAGS) -c -o $@ $<
+
+.PHONY: test-gui
+test-gui: CFLAGS += $(PRODFLAGS)
+test-gui: src/kbuild.h $(GUI_OBJS)
+	$(CC) $(CFLAGS) -Isrc tests/gui.c $(GUI_OBJS) -o k_gui_test $(LDFLAGS)
+	./k_gui_test
+	KONA_NO_IR=1 ./k_gui_test
+	$(RM) k_gui_test k_gui_test.exe
+
 k_test: CFLAGS = $(DEVFLAGS)
 k_test: src/kbuild.h $(OBJS_T) src/main.t.o src/tests.t.o
 	$(CC) ${CFLAGS} $(OBJS_T) src/main.t.o src/tests.t.o -o $@ $(LDFLAGS)
@@ -151,7 +176,7 @@ install:
 	install k $(PREFIX)/bin/k
 
 clean:
-	$(RM) k k_test k_pool_test *.exe src/kbuild.h
+	$(RM) k kgui k_gui_test k_test k_pool_test *.exe src/kbuild.h
 	$(RM) src/*.o src/win/*.o
 	$(RM) -r k.dSYM k_test.dSYM 
 	$(RM) kapi-test k_dyn

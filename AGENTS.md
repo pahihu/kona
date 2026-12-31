@@ -1081,3 +1081,24 @@ when their semantics and context are identical to the general application.
   ends construction but trailing dimension syntax must still be valid.
   Never take the signed absolute value of integer null. Release partially
   allocated rows on error.
+
+### Optional desktop GUI
+
+- FLTK is the selected toolkit to minimize development/maintenance cost.
+  Keep `k`, `make all` and the embedding library headless. Only `kgui`
+  compiles the desktop dollar hook, C bridge and C++ frontend.
+- Keep the K-tree authoritative. Views hold read-only owned snapshots;
+  release their payloads before writes or evaluation, resolve stable
+  absolute paths at use, and use native amendment and reactive callbacks.
+  Never mutate vector storage in a widget or retain a borrowed entry slot.
+- Drive redraws and `.m.ts` from the FLTK thread; no unconditional frame
+  loop or background GUI evaluator. Queue show requests and rebuild
+  controls after the originating callback returns. Never invalidate
+  unrelated active edits on refresh; discard conflicts explicitly.
+- FLTK's own table geometry scales with its row count. The desktop grid
+  must expose a bounded viewport with an independent absolute scroll
+  position and a single reusable editor. Do not create per-element
+  widgets or copy whole vectors to render a cell.
+- See GUI.md for the current tier and limitations. Run `make test-gui`
+  in both evaluator modes (the target does both) and the FLTK
+  construction self-test; qualify actual interactive behavior separately.
