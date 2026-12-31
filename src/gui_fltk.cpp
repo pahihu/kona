@@ -1449,7 +1449,7 @@ class Notebook {
     void insert_position(int p){caret=p;if(editor)editor->insert_position(p);}
     string filename;
     bool modified=false,executing=false;
-    int output_at=-1;
+    int output_at=-1,prompt_at=-1,prompt_state=0;
     static void changed(int,int inserted,int deleted,int,const char*,void *p){
         if(inserted||deleted){auto *self=static_cast<Notebook*>(p);self->modified=true;self->title();}
     }
@@ -1530,6 +1530,43 @@ public:
         if(output_at>=0){output_at+=out.size();insert_position(output_at);reveal_cursor();}
     }
     void evaluate();
+    // Inline debugger/input prompt: the evaluator stays suspended while the
+    // user types an answer on its own line of the notebook transcript.
+    // Returns -1 when the notebook cannot host the prompt.
+    int prompt(const string& label,string& answer){
+        if(!editor||!window()||!window()->shown()||prompt_at>=0)return -1;
+        bool async=output_at<0;
+        output(label+"\n");
+        int pos=output_at<0?document.length():output_at;
+        if(pos>0&&document.byte_at(pos-1)!='\n'){document.insert(pos,"\n");++pos;}
+        document.insert(pos,"\n");
+        prompt_at=pos;prompt_state=0;
+        insert_position(pos);reveal_cursor();Fl::focus(editor);
+        while(prompt_state==0){
+            if(!window()||!window()->shown()){prompt_state=2;break;}
+            Fl::wait();
+        }
+        int end=document.line_end(prompt_at);
+        answer=buffer_text(document,prompt_at,end);
+        int ok=prompt_state==1;
+        int next=std::min(document.length(),end+1);
+        output_at=async?-1:next;
+        insert_position(next);reveal_cursor();
+        prompt_at=-1;
+        return ok;
+    }
+    bool prompting()const{return prompt_at>=0;}
+    // Returns true when the key was consumed by the prompt.
+    bool prompt_key(int key,int state){
+        if(prompt_at<0)return false;
+        bool ctrl=state&(FL_CTRL|FL_COMMAND);
+        if(key==FL_Escape){prompt_state=2;return true;}
+        if(key==FL_Enter||key==FL_KP_Enter){if(!ctrl)prompt_state=1;return true;}
+        int caret=insert_position(),end=document.line_end(prompt_at);
+        if(caret<prompt_at||caret>end){insert_position(end);}
+        else if(caret==prompt_at&&(key==FL_BackSpace||key==FL_Left||key==FL_Up||key==FL_Home))return key!=FL_Home&&key!=FL_Left;
+        return false;
+    }
     void file_command(int command){
         if(modal_io||executing)return;
         pause_desktop();modal_io=true;
@@ -1555,8 +1592,10 @@ public:
     int handle(int ev)override{
         if(book&&ev==FL_KEYDOWN&&(Fl::event_state()&(FL_CTRL|FL_COMMAND))&&
             (Fl::event_key()==FL_Enter||Fl::event_key()==FL_KP_Enter)){
-            book->evaluate();return 1;
+            if(!book->prompting())book->evaluate();
+            return 1;
         }
+        if(book&&book->prompting()&&ev==FL_KEYDOWN&&book->prompt_key(Fl::event_key(),Fl::event_state()))return 1;
         return Fl_Text_Editor::handle(ev);
     }
 };
@@ -1573,6 +1612,12 @@ static int console_prompt(int mode,int depth,char *line,size_t capacity){
     flush_output();pause_desktop();modal_io=true;
     string label=mode==GUI_PROMPT_STEP?"Step: Return to continue, Cancel to abort":
        mode==GUI_PROMPT_DEBUG?"Debugger level "+std::to_string(depth)+": inspect, : resume, :expr replace, Cancel abort":"K input";
+    string typed;int inline_ok=notebook?notebook->prompt(label,typed):-1;
+    if(inline_ok>=0){
+        modal_io=false;
+        if(!inline_ok||typed.size()>=capacity){append_log("[cancelled]\n");return 0;}
+        memcpy(line,typed.c_str(),typed.size()+1);return 1;
+    }
     const char *answer=fl_input("%s","",label.c_str());
     modal_io=false;
     if(!answer||strlen(answer)>=capacity){append_log("[cancelled]\n");return 0;}
