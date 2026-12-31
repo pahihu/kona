@@ -936,6 +936,8 @@ static bool arrange(GuiValue v,Arrangement& out,bool horizontal,
 class Pane : public Fl_Group {
     static constexpr int gap=6;
     Fl_Box *heading=nullptr,*message=nullptr;
+    Fl_Input *field=nullptr;
+    bool scalar=false;
     Fl_Scrollbar *scroll=nullptr;
     vector<Fl_Button*> controls;
     vector<string> options,button_paths;
@@ -952,7 +954,7 @@ class Pane : public Fl_Group {
         return fallback;
     }
     void reset_widgets(){
-        clear();heading=nullptr;message=nullptr;scroll=nullptr;grid=nullptr;plot=nullptr;
+        clear();heading=nullptr;message=nullptr;scroll=nullptr;grid=nullptr;plot=nullptr;field=nullptr;scalar=false;
         controls.clear();options.clear();button_paths.clear();children_by_name.clear();layout_sig.clear();control_count=0;
     }
     std::pair<int,int> measure(const Arrangement& a) const {
@@ -1031,6 +1033,12 @@ class Pane : public Fl_Group {
         }
         return true;
     }
+    static void field_cb(Fl_Widget *w,void *p){
+        auto *d=static_cast<Pane*>(p);
+        if(modal_io)return;
+        string value=static_cast<Fl_Input*>(w)->value();
+        edit(d->path,-1,-1,value);
+    }
     static void control_cb(Fl_Widget *w,void *p){
         auto *d=static_cast<Pane*>(p);
         auto it=std::find(d->controls.begin(),d->controls.end(),w);
@@ -1042,6 +1050,13 @@ class Pane : public Fl_Group {
     }
     void layout_widgets(){
         int X=x()+gap,Y=y()+gap,W=std::max(1,w()-2*gap),H=std::max(1,h()-2*gap);
+        if(scalar&&field){
+            int lw=0;fl_font(FL_HELVETICA_BOLD,14);
+            if(heading->visible()){lw=std::min(W/2,(int)fl_width(heading->label())+12);}
+            if(heading->visible())heading->resize(X,Y,lw,25);
+            field->resize(X+lw,Y,std::max(1,W-lw),25);
+            return;
+        }
         if(heading&&heading->visible()){heading->resize(X,Y,W,22);Y+=24;H=std::max(1,H-24);}
         if(grid){grid->resize(X,Y,std::max(1,W-20),H);scroll->resize(X+W-20,Y,20,H);}
         if(plot)plot->resize(X,Y,W,H);
@@ -1095,7 +1110,33 @@ public:
         color(pane_bg);box(whole&&pane_bg!=FL_BACKGROUND_COLOR?FL_FLAT_BOX:FL_NO_BOX);
         heading->labelcolor(pane_fg);
         pref_w=180;pref_h=76;
-        if(kind=="data"){
+        long long rt=gui_type(root.v);
+        bool atom=kind=="data" && ((rt>=1 && rt<=4) || rt==-3);
+        if(atom!=scalar){
+            if(!atom){remove(field);delete field;field=nullptr;}
+            scalar=atom;
+            if(grid){remove(grid);delete grid;grid=nullptr;remove(scroll);delete scroll;scroll=nullptr;}
+        }
+        if(atom){
+            // A scalar is a label and an edit box side by side, not a table.
+            if(!field){
+                field=new Fl_Input(0,0,1,1);field->when(FL_WHEN_ENTER_KEY_ALWAYS);
+                field->callback(field_cb,this);
+            }
+            if(label.empty())heading->hide();else heading->show();
+            string shown=text(root.v);
+            if(has_attribute(path,"f")){
+                char buf[4096];
+                if(gui_format(path.c_str(),-1,-1,root.v,buf,sizeof buf))shown=buf;
+            }
+            if(Fl::focus()!=field)field->value(shown.c_str());
+            field->readonly(!gui_static_editable(path.c_str(),-1,-1));
+            Fl_Color bg=FL_WHITE,fg=FL_BLACK;
+            if(gui_color(path.c_str(),-1,-1,root.v,"bg",&rgb))bg=color_rgb(rgb);
+            if(gui_color(path.c_str(),-1,-1,root.v,"fg",&rgb))fg=color_rgb(rgb);
+            field->color(bg);field->textcolor(fg);
+            pref_w=260;pref_h=36;
+        }else if(kind=="data"){
             if(!grid){grid=new Grid(0,0,180,100);scroll=new Fl_Scrollbar(180,0,20,100);scroll->type(FL_VERTICAL);grid->attach(scroll);}
             grid->bind(columns(root.v));
             pref_w=grid->cols()>1?310:220;pref_h=gui_count(root.v)>1||grid->cols()>1?180:90;
@@ -1203,6 +1244,7 @@ public:
     Fl_Double_Window *window;
     Surface *surface;
     Pane *pane;
+    bool sized=false;
     explicit Display(string p):path(std::move(p)){
         window=new Fl_Double_Window(640,440);
         window->copy_label(path.c_str());
@@ -1217,6 +1259,12 @@ public:
     void update(){
         pane->update();string label=label_for(path,path);
         window->copy_label(label.c_str());
+        if(!sized){
+            // Default size follows the contents once; later user resizes persist.
+            sized=true;
+            int W=std::min(1200,pane->pref_w+20),H=std::min(800,pane->pref_h+20);
+            window->size(W,H);
+        }
         surface->fit();pane->prepare();window->redraw();
     }
 };
