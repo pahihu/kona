@@ -58,9 +58,10 @@ void gui_print_result(GuiValue value){if(fam)show(value);}
 Z void reset(void){fbs=fer=fer1=fnci=0;kerr("undescribed");}
 const char *gui_error(void){R strcmp(errmsg,"undescribed")?errmsg:"evaluation failed";}
 void gui_init(int argc,char **argv){
-  kinit();K r=X("show:`show;hide:`hide");cd(r);reset();
+  kinit();reset();
   args(argc,argv);
-  if(IPC_PORT || HTTP_PORT){fprintf(stderr,"kgui: use headless k for listeners\n");exit(1);}
+  if(HTTP_PORT){fprintf(stderr,"kgui: use headless k for HTTP listeners\n");exit(1);}
+  if(!gui_ipc_start()){fprintf(stderr,"kgui: IPC: %s\n",gui_error());exit(1);}
   reset();
 }
 GuiValue gui_eval(const char *source){

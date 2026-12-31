@@ -707,3 +707,115 @@ I attend() {
   R 0; }
 
 #endif
+
+#ifdef KONA_GUI
+/* The desktop owns the same native IPC frame pool as attend(), but
+ * never launches its stdin, timer or socket threads. A ready socket
+ * is consumed a frame fragment at a time; partial frames retain
+ * their native state without evaluating or invalidating GUI snapshots. */
+Z I gui_listener=-1,gui_peers[FD_SETSIZE-1];
+Z int gui_ipc_dirty=0;
+Z void (*gui_ipc_prepare)(void)=0;
+Z int gui_socket_valid(I fd){
+#ifdef WIN32
+  R (SOCKET)fd!=INVALID_SOCKET;
+#else
+  R fd>=0 && fd<FD_SETSIZE;
+#endif
+}
+int gui_ipc_enabled(void){R gui_listener!=-1;}
+int gui_ipc_start(void){
+  if(!IPC_PORT || gui_ipc_enabled())R 1;
+  struct addrinfo hints,*ai,*p;
+  memset(&hints,0,sizeof(hints));hints.ai_family=AF_INET;
+  hints.ai_socktype=SOCK_STREAM;hints.ai_flags=AI_PASSIVE;
+  if(getaddrinfo(HOST_IFACE,IPC_PORT,&hints,&ai)){kerr("resolve failed");R 0;}
+  I fd=-1;int yes=1;
+  for(p=ai;p;p=p->ai_next){
+    fd=socket(p->ai_family,p->ai_socktype,p->ai_protocol);
+    if(!gui_socket_valid(fd)){
+#ifdef WIN32
+      if((SOCKET)fd!=INVALID_SOCKET)net_close(fd);
+#else
+      if(fd>=0)net_close(fd);
+#endif
+      fd=-1;continue;
+    }
+#ifndef WIN32
+    /* Windows SO_REUSEADDR can steal a listening endpoint. */
+    setsockopt(fd,SOL_SOCKET,SO_REUSEADDR,(cS)&yes,sizeof(yes));
+#else
+    setsockopt(fd,SOL_SOCKET,SO_EXCLUSIVEADDRUSE,(cS)&yes,sizeof(yes));
+#endif
+    if(!bind(fd,p->ai_addr,p->ai_addrlen) && !listen(fd,10))break;
+    net_close(fd);fd=-1;
+  }
+  freeaddrinfo(ai);
+  if(fd==-1){kerr("bind/listen failed");R 0;}
+  FD_ZERO(&master);FD_SET(fd,&master);gui_listener=fd;
+  DO(FD_SETSIZE-1,gui_peers[i]=-1;)
+  R 1;
+}
+void gui_ipc_before_eval(void){
+  if(!gui_ipc_enabled())R;
+  if(!gui_ipc_dirty){
+    gui_ipc_dirty=1;
+    if(gui_ipc_prepare)gui_ipc_prepare();
+  }
+  /* A remote message is not a console debugger session. */
+  fer=fer1=fnci=0;fam=1;nfam=0;fnc=lineA=lineB=0;kerr("undescribed");
+}
+void gui_ipc_stop(void){
+  if(!gui_ipc_enabled())R;
+  DO(FD_SETSIZE-1,if(gui_peers[i]!=-1){
+    wipe_tape(i);CP[i].a=0;net_close(gui_peers[i]);gui_peers[i]=-1;})
+  net_close(gui_listener);gui_listener=-1;FD_ZERO(&master);
+}
+int gui_ipc_poll(void (*before_eval)(void)){
+  if(!gui_ipc_enabled() || gui_interactive())R 0;
+  gui_ipc_dirty=0;gui_ipc_prepare=before_eval;
+  /* A ready header, body and immediately queued frames can be handled
+   * in one timeout instead of imposing a poll interval on each fragment.
+   * Bound the rounds so a busy connection yields to other FLTK events. */
+  for(int round=0;round<8;round++){
+    fd_set ready=master;
+    struct timeval tv={0,0};
+    int nf=0;
+#ifndef WIN32
+    nf=(int)gui_listener+1;
+    DO(FD_SETSIZE-1,if(gui_peers[i]>=nf)nf=(int)gui_peers[i]+1;)
+#endif
+    int n=select(nf,&ready,0,0,&tv);
+    if(n<0){
+#ifdef WIN32
+      if(WSAGetLastError()==WSAEINTR)break;
+#else
+      if(errno==EINTR)break;
+#endif
+      gui_ipc_prepare=0;gui_ipc_stop();kerr("IPC select failed");R -1;
+    }
+    if(!n)break;
+    if(FD_ISSET(gui_listener,&ready)){
+      struct sockaddr_storage remoteaddr;socklen_t len=sizeof(remoteaddr);
+      I fd=accept(gui_listener,(struct sockaddr*)&remoteaddr,&len);
+      if(gui_socket_valid(fd)){
+        I i=0;while(i<FD_SETSIZE-1 && gui_peers[i]!=-1)i++;
+        if(i==FD_SETSIZE-1)net_close(fd);
+        else{
+          wipe_tape(i);CP[i].a=ntohl(((struct sockaddr_in*)&remoteaddr)->sin_addr.s_addr);
+          gui_peers[i]=fd;FD_SET(fd,&master);net_options(fd);
+        }
+      }
+#ifndef WIN32
+      else if(fd>=0)net_close(fd);
+#endif
+    }
+    DO(FD_SETSIZE-1,if(gui_peers[i]!=-1 && FD_ISSET(gui_peers[i],&ready)){
+      if((K)-1==read_tape(i,gui_peers[i]))gui_peers[i]=-1;
+    })
+  }
+  gui_ipc_prepare=0;fnc=lineA=lineB=0;
+  R gui_ipc_dirty;
+}
+
+#endif

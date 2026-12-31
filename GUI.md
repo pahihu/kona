@@ -33,23 +33,50 @@ is marked as truncated. The Result field remains an abbreviated preview.
 Startup script/option output before the window is created, arbitrary
 native-library/subprocess stdout, stderr, and output of worker threads
 are not redirected. The Show field opens an existing K-tree variable. K scripts can
-also use the desktop-only binding `show`:
+also use the literal symbols `` `show `` and `` `hide `` as the left
+argument of dyadic Form/Format (`$`):
 
     a:1 2 3
-    show$`a
+    `show$`a
     a[1]:99
-    hide$`a
-    show$`a
+    `hide$`a
+    `show$`a
 
 Show and hide requests are queued until the evaluator returns. A symbol
 or symbol vector names the window(s); the last request for a path wins
 within a refresh. Hiding an unopened path is a no-op; hiding a window
 cancels its editor and releases view snapshots without deleting K data.
-Relative names
+These symbols do not require or reserve K-tree variables. Relative names
 are resolved in the caller's directory. Multiple windows for different
 paths may be open simultaneously; showing an existing path raises its
-window. The desktop supports normal K startup scripts; listening flags
-`-i` and `-h` are rejected (use `k` for the server side).
+window. The desktop supports ordinary K startup scripts and IPC.
+
+## IPC
+
+Ordinary outgoing K IPC operations are available with or without a
+listener. Use `-i PORT` (defaults to localhost) or `-i HOST:PORT` to
+enable incoming native Kona requests as well, for example:
+
+    ./kgui -i 127.0.0.1:1234 misc/gui-demo.k
+
+A separate Kona process may update GUI variables or evaluate a display
+request using normal remote K operations. The existing IPC frame
+decoder, message filters (`.m.g` and `.m.s`), close callback, and
+`_p` / message context are reused. The GUI polls socket readiness
+with a short (10 ms) FLTK timeout only when the listener is enabled.
+A bounded batch of ready fragments is consumed per poll, avoiding an
+extra timeout between a ready header and its body. Complete requests
+and connection-close callbacks execute on the owning GUI evaluator
+thread and refresh the views; partial frames do not
+evaluate K or invalidate snapshots. IPC and timers pause during modal
+debugger input. There is no background GUI interpreter thread.
+The protocol permits remote K execution: enable the listener only on a
+trusted, appropriately restricted interface. Synchronous outgoing calls,
+large responses to slow peers and lengthy remote K operations can block
+the GUI thread; use asynchronous requests where appropriate. A synchronous
+call waiting for a peer that must first call this same GUI back can
+deadlock because its listener is not pumped during the call. HTTP
+listening (`-h`) remains a headless feature.
 
 Double-click a data cell (or select it and press Enter), edit the text,
 and press Enter to commit or Escape to cancel. The scroll bar addresses
@@ -150,7 +177,7 @@ can occur after its own amendment was applied.
       desk.graph:10 20 30
       desk.graph..c:`chart
       desk..a:(`price;`enabled`graph)
-      show$`desk
+      `show$`desk
 
   This puts price above enabled and graph, which sit next to each other.
   A form can contain another form. Arrangement leaves refer to immediate
@@ -223,7 +250,8 @@ again afterward. A failed trigger does not roll back a completed native
 specification.
 
 K evaluation, FLTK and timer callbacks run on the same thread.
-The GUI does not run a network listener. The existing live-continuation
+The optional native IPC listener is driven by the GUI thread as above.
+The existing live-continuation
 debugger is available when a command is submitted in the console:
 `\e 1` enables error suspension, `\b s` enables Stop, and `\s name`
 arms function stepping. A small modal input dialog reads the native
@@ -252,6 +280,7 @@ does not provide asynchronous interruption of running K operations.
 ## Tests
 
     make test-gui        # C binding, no FLTK or display needed
+    make test-gui-ipc    # loopback IPC pump, no FLTK or display needed
     make kgui
     ./kgui --gui-self-test # construct widgets, assert bounded 10M-row page
 

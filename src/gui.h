@@ -49,6 +49,15 @@ int gui_edit(const char *path, long long index, const char *text);
 int gui_action(const char *path);
 long long gui_timer_interval(void);
 int gui_timer_tick(void);
+/* Optional listening IPC. Poll is nonblocking for receive readiness and
+ * runs native requests on the caller's evaluator thread. before_eval
+ * is invoked once per poll before the first request/close callback.
+ * Returns 1 if K ran (refresh views), 0 if idle/partial, -1 on failure. */
+int gui_ipc_start(void);
+int gui_ipc_enabled(void);
+int gui_ipc_poll(void (*before_eval)(void));
+void gui_ipc_stop(void);
+void gui_ipc_before_eval(void); /* internal native frame hook */
 /* Called by the desktop-only dollar primitive; queues opening, never
  * creates windows or re-enters evaluation inside K. */
 void gui_request(const char *path);

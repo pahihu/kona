@@ -1151,3 +1151,15 @@ when their semantics and context are identical to the general application.
   storage or rebuild samples in paint, including during modal input.
   Graph styling must remain lightweight and bounded. Document any Kona
   extensions and approximate historical display semantics.
+
+
+- Use literal symbols `show and `hide on the left of dyadic Form/Format
+  ($); never predefine or reserve global variables for the GUI commands.
+  Keep examples and regressions in the literal-symbol form.
+- `kgui -i` runs the existing native IPC decoder and filters using a
+  zero-wait readiness check on the FLTK thread only when listening.
+  Do not run attend() or start a competing GUI interpreter thread.
+  Do not invalidate view snapshots or refresh for partial frames.
+  Release snapshots before completed requests or close callbacks, pause
+  the pump during modal debugger input, and keep HTTP listeners headless.
+  Test loopback IPC in both evaluator modes with make test-gui-ipc.

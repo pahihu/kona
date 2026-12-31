@@ -5,6 +5,9 @@
 #include "km.h"
 #include "kn.h"
 #include "ks.h"
+#ifdef KONA_GUI
+#include "gui.h"
+#endif
 #include <stdint.h>
 
 #if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__ANDROID__)
@@ -235,6 +238,9 @@ K read_tape(I i,I fd) {
   if(HTTP_PORT){r=read_http(i,fd);goto done;}
   r=read_frame(CP+i,fd,0);
   if(r<=0)goto done;
+#ifdef KONA_GUI
+  gui_ipc_before_eval();
+#endif
   msg_type=CP[i].m1.d;
   K h=_db(CP[i].k);wipe_tape(i);
   if(!h){r=-1;goto done;}
@@ -252,7 +258,12 @@ K read_tape(I i,I fd) {
     cd(z);r=0;
   }
 done:
-  if(r<0)close_tape(i,fd);
+  if(r<0){
+#ifdef KONA_GUI
+    gui_ipc_before_eval();
+#endif
+    close_tape(i,fd);
+  }
   kerr("undescribed");fer=0;
   *kI(KONA_WHO)=oldw;*kI(KONA_CLIENT)=oldc;
   if(pthread_mutex_unlock(&execute_mutex))abort();

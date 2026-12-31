@@ -18,4 +18,4 @@ selected:-1
 gaps:(1;_n;2.5;_n;4)
 gaps..c:`chart
 gaps..l:"Mixed numeric series with missing values"
-show$`curves`selected`gaps
+`show$`curves`selected`gaps

@@ -15,4 +15,4 @@ commands.close:"`hide$`.k.table"
 commands.open..l:"Show table"
 commands.close..l:"Hide table"
 commands..c:`button
-show$`table`xy`commands`selected
+`show$`table`xy`commands`selected

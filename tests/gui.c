@@ -95,9 +95,12 @@ int main(int argc,char **argv){
   require(gui_number(numbers,1,&num)&&num==2.5,"mixed real coordinate");
   for(int i=2;i<7;i++)require(!gui_number(numbers,i,&num),"missing or nonnumeric coordinate");
   gui_release(numbers);
-  run("x:42");run("show$`x");
+  require(!gui_read(".k.show") && !gui_read(".k.hide"),"no reserved GUI variables");
+  run("show:42");run("hide:17");
+  run("x:42");run("`show$`x");
   require(requests==1&&!strcmp(requested,".k.x"),"show path");
-  run("hide$`x");require(hides==1&&!strcmp(requested,".k.x"),"hide path");
+  run("`hide$`x");require(hides==1&&!strcmp(requested,".k.x"),"hide path");
+  check(".k.show",-1,"42");check(".k.hide",-1,"17");
   require(gui_edit(".k.x",-1,"-25"),"scalar edit");check(".k.x",-1,"-25");
   run("v:1 2 3");run("alias:v");
   GuiValue snapshot=gui_read(".k.v");

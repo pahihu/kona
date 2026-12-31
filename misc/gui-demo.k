@@ -17,4 +17,4 @@ reset..c:`button
 reset..l:"Reset prices"
 trend..d:"price*quantity"
 trend..c:`plot
-show$`price`quantity`total`ragged`flag`choice`reset`trend
+`show$`price`quantity`total`ragged`flag`choice`reset`trend

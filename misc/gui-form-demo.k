@@ -25,4 +25,4 @@ desk.xy..c:`plot
 desk.xy..l:"XY observations"
 desk..a:(`prices`quantity;`total`controls;`trend`xy)
 desk..l:"Reactive dashboard"
-show$`desk
+`show$`desk

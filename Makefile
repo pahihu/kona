@@ -162,6 +162,14 @@ test-gui: src/kbuild.h $(GUI_OBJS)
 	KONA_NO_IR=1 ./k_gui_test
 	$(RM) k_gui_test k_gui_test.exe
 
+.PHONY: test-gui-ipc
+test-gui-ipc: CFLAGS += $(PRODFLAGS)
+test-gui-ipc: src/kbuild.h $(GUI_OBJS)
+	$(CC) $(CFLAGS) -Isrc tests/gui-ipc-driver.c $(GUI_OBJS) -o k_gui_ipc_test $(LDFLAGS)
+	python3 tests/gui-ipc.py ./k_gui_ipc_test
+	KONA_NO_IR=1 python3 tests/gui-ipc.py ./k_gui_ipc_test
+	$(RM) k_gui_ipc_test k_gui_ipc_test.exe
+
 k_test: CFLAGS = $(DEVFLAGS)
 k_test: src/kbuild.h $(OBJS_T) src/main.t.o src/tests.t.o
 	$(CC) ${CFLAGS} $(OBJS_T) src/main.t.o src/tests.t.o -o $@ $(LDFLAGS)
@@ -182,7 +190,7 @@ install:
 	install k $(PREFIX)/bin/k
 
 clean:
-	$(RM) k kgui k_gui_test k_test k_pool_test *.exe src/kbuild.h
+	$(RM) k kgui k_gui_test k_gui_ipc_test k_test k_pool_test *.exe src/kbuild.h
 	$(RM) src/*.o src/win/*.o
 	$(RM) -r k.dSYM k_test.dSYM 
 	$(RM) kapi-test k_dyn

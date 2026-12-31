@@ -56,6 +56,8 @@ static void flush_output();
 static void refresh();
 static void refresh_later();
 static void sync_timer();
+static void sync_ipc();
+static void ipc_cb(void*);
 static void release_all();
 static void report(const string& s){if(status)status->value(s.c_str());}
 static void edit(const string&,long long,long long,const string&);
@@ -1039,7 +1041,7 @@ static void refresh(){
     }
     for(auto *d:views)if(d->window->shown())d->update();else d->clear_values();
     if(!pending.empty())refresh_later();
-    flush_output();sync_timer();
+    flush_output();sync_timer();sync_ipc();
 }
 static void refresh_cb(void*){refresh();}
 static void refresh_later(){
@@ -1058,6 +1060,22 @@ static void sync_timer() {
     if(timer_interval!=next){Fl::remove_timeout(timer_cb);timer_interval=next;}
     if(next>0 && !Fl::has_timeout(timer_cb))Fl::add_timeout(next*.001,timer_cb);
 }
+// FLTK 1.3's Windows add_fd accepts an int despite pointer-width SOCKETs.
+// Use a zero-wait select on a short timer only while -i is enabled.
+// No repaint or K evaluation on idle polls or incomplete frames.
+static void sync_ipc(){
+    if(!modal_io && gui_ipc_enabled() && !Fl::has_timeout(ipc_cb))
+        Fl::add_timeout(.01,ipc_cb);
+}
+static void ipc_cb(void*){
+    if(modal_io)return;
+    int activity=gui_ipc_poll(release_all);
+    if(activity){
+        if(activity<0)report(gui_error());
+        refresh();
+    }else sync_ipc();
+}
+
 static void edit(const string& path,long long outer,long long index,const string& value){
     if(modal_io)return;
     release_all();int ok=gui_edit_cell(path.c_str(),outer,index,value.c_str());report(ok?"Updated":gui_error());refresh_later();
@@ -1143,7 +1161,7 @@ static void flush_output(){
 static int console_prompt(int mode,int depth,char *line,size_t capacity){
     if(modal_io)return 0;
     flush_output();
-    Fl::remove_timeout(refresh_cb);Fl::remove_timeout(timer_cb);
+    Fl::remove_timeout(refresh_cb);Fl::remove_timeout(timer_cb);Fl::remove_timeout(ipc_cb);
     modal_io=true;
     string label=mode==GUI_PROMPT_STEP?"Step: Return to continue, Cancel to abort":
        mode==GUI_PROMPT_DEBUG?"Debugger level "+std::to_string(depth)+": inspect, : resume, :expr replace, Cancel abort":"K input";
@@ -1230,7 +1248,7 @@ static int layout_test(){
     if(!decode_tsv(quoted,strlen(quoted),clip)||clip.width!=2||clip.fields[0]!="a\tb"||clip.fields[1]!="c\"d"||
        decode_tsv("a\tb\nc",5,clip)||decode_tsv("\"bad",4,clip))return 1;
     Display buttons(".k.buttons");buttons.update();if(!buttons.pane->check_buttons())return 1;
-    {Value r(gui_eval("show$`flag;hide$`flag;show$`choice"));if(!r.v||pending.size()!=2||
+    {Value r(gui_eval("`show$`flag;`hide$`flag;`show$`choice"));if(!r.v||pending.size()!=2||
        pending[0].path!=".k.flag"||pending[0].show||!pending[1].show)return 1;pending.clear();}
     Display form(".k.f");form.update();
     auto *a=form.pane->child("a"),*b=form.pane->child("b"),*c=form.pane->child("c");
@@ -1298,5 +1316,5 @@ int main(int argc,char **argv){
     console.resizable(scrollback);console.size_range(480,240);console.end();console.show();
     gui_set_console(console_output,console_prompt);
     refresh();
-    int rc=Fl::run();gui_set_console(nullptr,nullptr);transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
+    int rc=Fl::run();Fl::remove_timeout(ipc_cb);gui_ipc_stop();gui_set_console(nullptr,nullptr);transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
 }
