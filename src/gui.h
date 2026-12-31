@@ -19,6 +19,9 @@ const char *gui_class(const char *path);
 GuiValue gui_column(const char *path,long long outer);
 int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t size);
 int gui_color(const char *path,long long outer,long long index,GuiValue column,const char *name,unsigned *rgb);
+typedef struct {const char *path;long long outer,index;const char *text;} GuiEdit;
+int gui_paste_cells(const GuiEdit *edits,size_t count,size_t *completed);
+int gui_static_editable(const char *path,long long outer,long long index);
 int gui_edit_cell(const char *path,long long outer,long long index,const char *text);
 int gui_click(const char *path,long long outer,long long index,const char *event);
 void gui_release(GuiValue value);
@@ -35,6 +38,7 @@ int gui_timer_tick(void);
 /* Called by the desktop-only dollar primitive; queues opening, never
  * creates windows or re-enters evaluation inside K. */
 void gui_request(const char *path);
+void gui_hide(const char *path);
 #ifdef __cplusplus
 }
 #endif

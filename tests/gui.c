@@ -3,9 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-static int requests;
+static int requests,hides;
 static char requested[512];
 void gui_request(const char *path){requests++;snprintf(requested,sizeof requested,"%s",path);}
+void gui_hide(const char *path){hides++;snprintf(requested,sizeof requested,"%s",path);}
 static void require(int ok,const char *label){
   if(!ok){fprintf(stderr,"GUI FAIL: %s (%s)\n",label,gui_error());exit(1);}
 }
@@ -22,6 +23,7 @@ int main(int argc,char **argv){
   gui_init(argc,argv);
   run("x:42");run("show$`x");
   require(requests==1&&!strcmp(requested,".k.x"),"show path");
+  run("hide$`x");require(hides==1&&!strcmp(requested,".k.x"),"hide path");
   require(gui_edit(".k.x",-1,"-25"),"scalar edit");check(".k.x",-1,"-25");
   run("v:1 2 3");run("alias:v");
   GuiValue snapshot=gui_read(".k.v");
@@ -74,6 +76,33 @@ int main(int argc,char **argv){
   run("classTest.sub.x:1");require(!strcmp(gui_class(".k.classTest"),"data"),"default data");
   run("classTest.sub.x..c:`check");require(!strcmp(gui_class(".k.classTest"),"form"),"recursive automatic form");
   run("classTest.sub..c:`data");require(!strcmp(gui_class(".k.classTest.sub"),"data"),"explicit data class");
+  require(!strcmp(gui_class(".k.classTest"),"data"),"explicit default does not infer form");
+  run("paste.a:1 2");run("paste.b:3.0 4.0");run("paste.n:0");
+  run("paste.a..t:\"n+:1\"");
+  GuiEdit edits[]={{".k.paste.a",-1,0,"10"},{".k.paste.b",-1,0,"bad"},{".k.paste.a",-1,1,"20"}};
+  size_t completed=99;
+  require(!gui_paste_cells(edits,3,&completed)&&completed==0,"paste preflight typed conversion");
+  check(".k.paste.a",0,"1");check(".k.paste.n",-1,"0");
+  edits[1].text="30.5";
+  run("paste.a..e:1 0");
+  require(!gui_paste_cells(edits,3,&completed)&&completed==0,"paste preflight readonly");
+  run("paste.a..e:1");run("paste.a..g:{0$x}");
+  require(gui_paste_cells(edits,3,&completed)&&completed==3,"paste across named columns");
+  check(".k.paste.a",1,"20");check(".k.paste.b",0,"30.5");check(".k.paste.n",-1,"2");
+  run("paste.a..t:\"b[0]:99.0\"");
+  require(!gui_paste_cells(edits,3,&completed)&&completed==1,"paste stops on trigger conflict");
+  check(".k.paste.b",0,"99");
+  run("paste.a..t:_n");run("paste.a..g:_n");run("paste.a..u:{x+y}");
+  edits[0].text="2";edits[2].text="3";edits[1].index=10;
+  require(!gui_paste_cells(edits,3,&completed)&&completed==0,"paste preflight ragged hole");
+  edits[1].index=0;
+  require(gui_paste_cells(edits,3,&completed)&&completed==3,"paste native update callback");
+  check(".k.paste.a",0,"12");check(".k.paste.a",1,"23");
+  run("paste.a..u:_n");run("paste.a..e:{x<20}");
+  require(!gui_paste_cells(edits,3,&completed)&&completed==2,"paste stops on dynamic readonly");
+  check(".k.paste.a",0,"2");check(".k.paste.a",1,"23");
+  run("paste.a..f1:\"key:_i\"");
+  require(gui_click(".k.paste.a",-1,1,"f1"),"keyboard action context");check(".k.paste.key",-1,"1");
   run("opt:`red");run("opt..o:`red`blue");
   require(gui_edit(".k.opt",-1,"blue"),"symbol edit");check(".k.opt",-1,"blue");
   run("d.button:\"a[0]:99\"");require(gui_action(".k.d.button"),"button owner context");check(".k.d.a",0,"99");

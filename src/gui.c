@@ -17,7 +17,7 @@
 Z void reset(void){fbs=fer=fer1=fnci=0;kerr("undescribed");}
 const char *gui_error(void){R strcmp(errmsg,"undescribed")?errmsg:"evaluation failed";}
 void gui_init(int argc,char **argv){
-  kinit();K r=X("show:`show");cd(r);reset();
+  kinit();K r=X("show:`show;hide:`hide");cd(r);reset();
   args(argc,argv);
   if(IPC_PORT || HTTP_PORT){fprintf(stderr,"kgui: use headless k for listeners\n");exit(1);}
   reset();
@@ -68,8 +68,8 @@ Z const char *classOf(K e,I depth){
   if(c && c->t==4 && **kS(c))R *kS(c);
   K v=EV(e);
   if(v && v->t==5){
-    DO(v->n,K child=DI(v,i);K a=attribute(child,sp("c"));
-      if((a && a->t==4 && **kS(a)) || !strcmp(classOf(child,depth+1),"form"))R "form";)
+    DO(v->n,K child=DI(v,i);
+      if(strcmp(classOf(child,depth+1),"data"))R "form";)
   }
   R "data";
 }
@@ -215,6 +215,13 @@ Z int editable(const char *path,I outer,I index,K column,K a,K b){
   if(!ok && fer!=2)kerr("readonly");
   R ok;
 }
+/* Static inspection does not run function-valued editability. */
+int gui_static_editable(const char *path,long long outer,long long index){
+  K a=gui_attr(path,"e"),item=0;
+  int ok=!a || a->t==6 || a->t==7;
+  if(!ok){item=indexedAttr(a,outer,index);ok=item && item->t==1 && *kI(item);}
+  cd(item);cd(a);R ok;
+}
 int gui_edit_cell(const char *path,long long outer,long long index,const char *text){
   reset();
   K e=entry(path,1);if(!e){if(fer!=2)kerr("value");R 0;}
@@ -249,6 +256,64 @@ done:;
   int ok=r && fer!=2;cd(r);cd(a);cd(b);cd(c);cd(y);cd(g);cd(u);
   R ok;
 }
+/* Clipboard edits are ordinary amendments, not a transaction. Preflight
+ * static flags and plain conversions, never execute user callbacks twice.
+ * Recheck destination values before each amendment. */
+Z int sameCell(K a,K b){
+  if(!a || !b || a->t!=b->t || a->n!=b->n)R 0;
+  SW(a->t){
+    CS(1,R *kI(a)==*kI(b))
+    CS(2,R !memcmp(kF(a),kF(b),sizeof(F)))
+    CS(4,R *kS(a)==*kS(b))
+    CS(3,case -3:R !memcmp(kC(a),kC(b),a->n))
+    CS(6,R 1)
+  }
+  R 0;
+}
+Z K pasteCell(const GuiEdit *edit){
+  K e=entry(edit->path,1);
+  if(!e){if(fer!=2)kerr("value");R 0;}
+  K item=cellAt(columnAt(EV(e),edit->outer),edit->index);
+  if(!item){kerr("index");R 0;}
+  if(item->t!=1 && item->t!=2 && item->t!=3 && item->t!=4 && item->t!=-3 && item->t!=6){
+    cd(item);R kerr("type");
+  }
+  R item;
+}
+int gui_paste_cells(const GuiEdit *edits,size_t count,size_t *completed){
+  reset();*completed=0;
+  if(!count || count>4096){kerr("paste limit");R 0;}
+  K *old=calloc(count,sizeof(K));if(!old){kerr("wsfull");R 0;}
+  int ok=0;
+  for(size_t i=0;i<count;i++){
+    const GuiEdit *edit=edits+i;
+    if(!(old[i]=pasteCell(edit)))goto done;
+    if(!gui_static_editable(edit->path,edit->outer,edit->index)){kerr("readonly");goto done;}
+    K g=gui_attr(edit->path,"g");
+    if(!g || g->t==6){
+      cd(g);K v=textValue(old[i],edit->text);
+      if(!v || fer==2){cd(v);goto done;}
+      cd(v);
+    }else{
+      int valid=g->t==7;cd(g);
+      if(!valid){kerr("callback type");goto done;}
+    }
+  }
+  for(size_t i=0;i<count;i++){
+    const GuiEdit *edit=edits+i;
+    K current=pasteCell(edit);
+    int unchanged=sameCell(old[i],current);
+    cd(current);cd(old[i]);old[i]=0;
+    if(!unchanged){kerr("paste cell changed");goto done;}
+    if(!gui_edit_cell(edit->path,edit->outer,edit->index,edit->text))goto done;
+    ++*completed;
+  }
+  ok=1;
+done:
+  for(size_t i=0;i<count;i++)cd(old[i]);
+  free(old);R ok;
+}
+
 int gui_edit(const char *path,long long index,const char *text){R gui_edit_cell(path,-1,index,text);}
 int gui_click(const char *path,long long outer,long long index,const char *event){
   reset();K source=gui_attr(path,event);

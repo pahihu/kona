@@ -5,6 +5,11 @@
 - Work against the requested branch (currently `misc_fixes`); check the
   starting commit and repository status before editing. Preserve existing
   user changes.
+- Always work through multiple related development steps in one batch.
+  Continue implementing and testing without stopping between steps or
+  individual successful tests; fix failures and complete the batch before
+  delivering the patch series. Stop early only for an actual blocker or
+  when the user explicitly requests a pause.
 - Keep fixes small and separate unrelated changes into individual commits.
   Deliver numbered `git format-patch` files that apply with `git am` to the
   stated base. Verify the patch series on a clean checkout. Do not push or

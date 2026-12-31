@@ -43,7 +43,8 @@ static string text(GuiValue v,long long i=-1) {
 static string attribute(const string& path,const char *name) {
     Value a(gui_attr(path.c_str(),name));return text(a.v);
 }
-static vector<string> pending;
+struct Request {string path;bool show;};
+static vector<Request> pending;
 class Display;
 static vector<Display*> views;
 static Fl_Output *status;
@@ -82,6 +83,39 @@ struct Appearance {
     bool formatted=false,format_ok=false,fg=false,bg=false;
     unsigned foreground=0,background=0;
 };
+struct Clipboard {
+    vector<string> fields;
+    size_t width=0;
+};
+// Optional quoted fields, doubled quotes and CRLF, with hard size limits.
+static bool decode_tsv(const char *data,size_t n,Clipboard& out){
+    if(n>1024*1024 || (n && (!data || memchr(data,0,n))))return false;
+    Clipboard parsed;size_t i=0,columns=0;
+    for(;;){
+        string field;
+        if(i<n && data[i]=='"'){
+            ++i;bool closed=false;
+            while(i<n){
+                char c=data[i++];
+                if(c=='"'){
+                    if(i<n && data[i]=='"'){field+='"';++i;}
+                    else {closed=true;break;}
+                }else field+=c;
+            }
+            if(!closed || (i<n && data[i]!='\t' && data[i]!='\r' && data[i]!='\n'))return false;
+        }else while(i<n && data[i]!='\t' && data[i]!='\r' && data[i]!='\n')field+=data[i++];
+        parsed.fields.push_back(std::move(field));++columns;
+        if(parsed.fields.size()>4096)return false;
+        if(i<n && data[i]=='\t'){++i;continue;}
+        if(!parsed.width)parsed.width=columns;
+        else if(parsed.width!=columns)return false;
+        columns=0;
+        if(i==n)break;
+        if(data[i++]=='\r' && i<n && data[i]=='\n')++i;
+        if(i==n)break;
+    }
+    out=std::move(parsed);return true;
+}
 class Grid : public Fl_Table {
     Fl_Input *editor;
     Fl_Scrollbar *scroll;
@@ -135,6 +169,7 @@ class Grid : public Fl_Table {
         cancel();
         if(r<0||c<0||c>=(int)columns.size()||first+r>=columns[c].length())return;
         auto& col=columns[c];char b[4096];
+        if(!gui_static_editable(col.path.c_str(),col.outer,col.index(first+r))){report("Read-only cell");return;}
         if(!gui_text(col.value.v,col.index(first+r),b,sizeof b))return;
         int X,Y,W,H;if(find_cell(CONTEXT_CELL,r,c,X,Y,W,H))return;
         edit_row=r;edit_col=c;edit_path=col.path;edit_outer=col.outer;edit_index=col.index(first+r);
@@ -193,6 +228,45 @@ class Grid : public Fl_Table {
         if(c<l||c>h){col_position(c);invalidate_style();}
         int rr=(int)(target-first);set_selection(rr,c,rr,c);redraw();
     }
+    bool key_action(int key){
+        string event;
+        if(key==FL_Insert)event="ins";
+        else if(key==FL_Delete)event="del";
+        else if(key>=FL_F+1 && key<=FL_F+12)event="f"+std::to_string(key-FL_F);
+        else if(Fl::event_state(FL_CTRL)){
+            if(key>='A' && key<='Z')key+='a'-'A';
+            if(key>='a' && key<='z')event="ctrl_"+string(1,(char)key);
+        }
+        if(event.empty())return false;
+        int r,c,r2,c2;get_selection(r,c,r2,c2);
+        if(r<0||c<0||r>=rows()||c>=cols())return false;
+        auto& col=columns[c];
+        if(first+r>=col.length() || !has_attribute(col.path,event.c_str()))return false;
+        clicks.push_back({col.path,event,col.outer,col.index(first+r)});refresh_later();return true;
+    }
+    bool paste_text(const char *data,size_t n){
+        Clipboard clip;
+        if(!decode_tsv(data,n,clip)){report("Invalid or oversized rectangular clipboard");return false;}
+        int r,c,r2,c2;get_selection(r,c,r2,c2);
+        if(r<0||c<0||r>=rows()||c>=cols()||clip.width>(size_t)(cols()-c)){
+            report("Paste outside table");return false;
+        }
+        vector<GuiEdit> edits;edits.reserve(clip.fields.size());
+        for(size_t i=0;i<clip.fields.size();i++){
+            auto& col=columns[c+i%clip.width];long long offset=(long long)(i/clip.width),row=first+r;
+            if(row>=col.length() || offset>=col.length()-row){
+                report("Paste outside existing cells");return false;
+            }
+            edits.push_back({col.path.c_str(),col.outer,col.index(row+offset),clip.fields[i].c_str()});
+        }
+        cancel();release_all();
+        size_t completed=0;int ok=gui_paste_cells(edits.data(),edits.size(),&completed);
+        if(ok){
+            set_selection(r,c,std::min(rows()-1,r+(int)(clip.fields.size()/clip.width)-1),c+(int)clip.width-1);
+            report("Pasted "+std::to_string(completed)+" cells");
+        }else report("Paste: "+std::to_string(completed)+" successful; "+gui_error());
+        refresh_later();return ok;
+    }
     string selection_text() {
         int a,b,c,d;get_selection(a,b,c,d);
         if(a<0||b<0||c<0||d<0)return "";
@@ -240,13 +314,18 @@ protected:
         if(ev==FL_KEYDOWN && Fl::event_key()==FL_Escape && editor->visible()){
             cancel();take_focus();return 1;
         }
+        if(ev==FL_PASTE && !editor->visible()){
+            paste_text(Fl::event_text(),(size_t)Fl::event_length());return 1;
+        }
         if(ev==FL_KEYDOWN && !editor->visible()){
             int k=Fl::event_key();
+            if(key_action(k))return 1;
+            if((Fl::event_state(FL_CTRL)||Fl::event_state(FL_META)) && (k=='v'||k=='V')){Fl::paste(*this,1);return 1;}
             if(k==FL_Enter){int r,c,r2,c2;get_selection(r,c,r2,c2);begin_edit(r,c);return 1;}
             if((Fl::event_state(FL_CTRL)||Fl::event_state(FL_META)) && (k=='c'||k=='C')){
                 string copy=selection_text();if(!copy.empty())Fl::copy(copy.data(),(int)copy.size(),1);return 1;
             }
-            if(!Fl::event_state(FL_SHIFT) && (k==FL_Up||k==FL_Down||k==FL_Left||k==FL_Right||
+            if((k==FL_Tab || !Fl::event_state(FL_SHIFT)) && (k==FL_Up||k==FL_Down||k==FL_Left||k==FL_Right||
                 k==FL_Page_Up||k==FL_Page_Down||k==FL_Home||k==FL_End||k==FL_Tab)){navigate(k);return 1;}
         }
         int a,b,l,h;visible_cells(a,b,l,h);
@@ -296,6 +375,11 @@ public:
         return first==std::max(0LL,total-page()) && first+rows()==total;
     }
     bool check_copy(){set_selection(0,0,1,1);return selection_text()=="1\t3\n2\t4";}
+    bool check_paste(){
+        set_selection(0,0,0,0);
+        const char *s="10\t30\r\n20\t40\r\n";
+        return paste_text(s,strlen(s));
+    }
     void resize(int X,int Y,int W,int H) override {
         if(X==x() && Y==y() && W==w() && H==h())return;
         cancel();Fl_Table::resize(X,Y,W,H);if(editor){position(first);invalidate_style();}
@@ -481,7 +565,7 @@ class Pane : public Fl_Group {
     Fl_Box *heading=nullptr,*message=nullptr;
     Fl_Scrollbar *scroll=nullptr;
     vector<Fl_Button*> controls;
-    vector<string> options;
+    vector<string> options,button_paths;
     std::map<string,Pane*> children_by_name;
     Arrangement layout;
     string layout_sig;
@@ -496,7 +580,7 @@ class Pane : public Fl_Group {
     }
     void reset_widgets(){
         clear();heading=nullptr;message=nullptr;scroll=nullptr;grid=nullptr;plot=nullptr;
-        controls.clear();options.clear();children_by_name.clear();layout_sig.clear();control_count=0;
+        controls.clear();options.clear();button_paths.clear();children_by_name.clear();layout_sig.clear();control_count=0;
     }
     std::pair<int,int> measure(const Arrangement& a) const {
         if(!a.name.empty()){
@@ -552,10 +636,10 @@ class Pane : public Fl_Group {
     }
     static void control_cb(Fl_Widget *w,void *p){
         auto *d=static_cast<Pane*>(p);
-        if(d->kind=="button"){action(d->path);return;}
         auto it=std::find(d->controls.begin(),d->controls.end(),w);
         if(it==d->controls.end())return;
-        if(d->kind=="radio")edit(d->path,-1,-1,w->label());
+        if(d->kind=="button"){action(d->button_paths[it-d->controls.begin()]);return;}
+        if(d->kind=="radio")edit(d->path,-1,-1,d->options[it-d->controls.begin()]);
         else edit(d->path,-1,d->control_count<0?-1:it-d->controls.begin(),
                   static_cast<Fl_Button*>(w)->value()?"1":"0");
     }
@@ -577,7 +661,9 @@ public:
         if(grid)grid->clear_values();if(plot)plot->clear_values();
         for(auto& p:children_by_name)p.second->clear_values();
     }
+    void cancel_edits(){if(grid)grid->cancel();for(auto& p:children_by_name)p.second->cancel_edits();}
     void prepare(){if(grid)grid->prepare();for(auto& p:children_by_name)p.second->prepare();}
+    bool check_buttons(){return controls.size()==2 && button_paths.size()==2 && button_paths[0]==path+".up" && button_paths[1]==path+".down";}
     Pane* child(const string& name){auto it=children_by_name.find(name);return it==children_by_name.end()?nullptr:it->second;}
     void update(){
         Value root(gui_read(path.c_str()));
@@ -620,8 +706,17 @@ public:
             for(auto& p:children_by_name)p.second->update();
             auto d=measure(layout);pref_w=std::max(180,d.first+2*gap);pref_h=std::max(76,d.second+36);
         }else if(kind=="button"||kind=="radio"||kind=="check"){
-            vector<string> next;int shape=0;
-            if(kind=="button"){next.push_back(label);shape=-1;}
+            vector<string> next,paths;int shape=0;
+            if(kind=="button"){
+                shape=-1;
+                if(gui_type(root.v)==5){
+                    for(long long i=0;i<std::min(512LL,gui_count(root.v));i++){
+                        const char *key=gui_key(root.v,i);if(!key)continue;
+                        string p=path+"."+key,l=attribute(p,"l");
+                        next.push_back(l.empty()?key:l);paths.push_back(p);
+                    }
+                }else{next.push_back(label);paths.push_back(path);}
+            }
             else if(kind=="radio" && gui_type(root.v)==4){
                 Value a(gui_attr(path.c_str(),"o"));
                 if(gui_type(a.v)==-4)for(long long i=0;i<std::min(512LL,gui_count(a.v));i++)next.push_back(text(a.v,i));
@@ -630,8 +725,8 @@ public:
                 shape=(int)std::min(512LL,gui_count(root.v));
                 for(int i=0;i<shape;i++)next.push_back(std::to_string(i));
             }
-            if(next!=options || shape!=control_count){
-                for(auto *b:controls){remove(b);delete b;}controls.clear();options=next;control_count=shape;
+            if(next!=options || paths!=button_paths || shape!=control_count){
+                for(auto *b:controls){remove(b);delete b;}controls.clear();options=next;button_paths=paths;control_count=shape;
                 for(auto& option:options){
                     Fl_Button *b=kind=="check"?static_cast<Fl_Button*>(new Fl_Check_Button(0,0,1,1)):
                         kind=="radio"?static_cast<Fl_Button*>(new Fl_Round_Button(0,0,1,1)):new Fl_Button(0,0,1,1);
@@ -681,11 +776,12 @@ public:
         window->copy_label(path.c_str());
         surface=new Surface(0,0,640,440,path);pane=surface->pane;
         window->resizable(surface);
-        window->callback([](Fl_Widget *w,void *p){static_cast<Display*>(p)->clear_values();w->hide();},this);
+        window->callback([](Fl_Widget*,void *p){static_cast<Display*>(p)->hide();},this);
         window->end();
     }
     ~Display(){delete window;}
     void clear_values(){pane->clear_values();}
+    void hide(){pane->cancel_edits();clear_values();window->hide();}
     void update(){
         pane->update();string label=attribute(path,"l");
         window->copy_label(label.empty()?path.c_str():label.c_str());
@@ -699,11 +795,14 @@ static void refresh(){
     release_all();
     // Formula reads may enqueue additional shows. Process each batch
     // outside evaluation and deduplicate by canonical path.
-    vector<string> names;names.swap(pending);
-    for(const auto& name:names){
-        auto it=std::find_if(views.begin(),views.end(),[&](Display *d){return d->path==name;});
-        if(it==views.end()){auto *d=new Display(name);views.push_back(d);d->window->show();}
-        else (*it)->window->show();
+    vector<Request> names;names.swap(pending);
+    for(const auto& request:names){
+        auto it=std::find_if(views.begin(),views.end(),[&](Display *d){return d->path==request.path;});
+        if(!request.show){
+            if(it!=views.end())(*it)->hide();
+        }else if(it==views.end()){
+            auto *d=new Display(request.path);views.push_back(d);d->window->show();
+        }else (*it)->window->show();
     }
     for(auto *d:views)if(d->window->shown())d->update();else d->clear_values();
     if(!pending.empty())refresh_later();
@@ -748,8 +847,8 @@ static int layout_test(){
         "flag:1","flag..c:`check","choice:`a","choice..o:`a`b","choice..c:`radio",
         "go:\"flag:0\"","go..c:`button","chart:1 2 3","chart..c:`chart",
         "plot:(1 3 8;1 4 2)","plot..c:`plot","matrix:(1 2;3 4)",
-        "f.a:1","f.b:1","f.b..c:`check","f.c.sub:2","f.c.sub..c:`data",
-        "f..a:(`a;`b`c)"};
+        "f.a:1","f.b:1","f.b..c:`check","f.c.sub:2","f.c..c:`form",
+        "f..a:(`a;`b`c)", "buttons.up:\".k.flag:1\"","buttons.down:\".k.flag:0\"","buttons..c:`button"};
     for(auto *s:statements){Value v(gui_eval(s));if(!v.v){fprintf(stderr,"%s: %s\n",s,gui_error());return 1;}}
     Display data(".k.d");data.update();
     if(!data.pane->grid || data.pane->grid->cols()!=3 || !data.pane->grid->check_viewport(10000000)){
@@ -763,6 +862,17 @@ static int layout_test(){
     if(!matrix.pane->grid||matrix.pane->grid->cols()!=2||!matrix.pane->grid->check_copy()){
         fprintf(stderr,"GUI matrix/clipboard test failed\n");return 1;
     }
+    if(!matrix.pane->grid->check_paste())return 1;
+    matrix.update();
+    Value pasted(gui_column(".k.matrix",1));
+    if(text(pasted.v,1)!="40")return 1;
+    Clipboard clip;
+    const char *quoted="\"a\tb\"\t\"c\"\"d\"\r\n";
+    if(!decode_tsv(quoted,strlen(quoted),clip)||clip.width!=2||clip.fields[0]!="a\tb"||clip.fields[1]!="c\"d"||
+       decode_tsv("a\tb\nc",5,clip)||decode_tsv("\"bad",4,clip))return 1;
+    Display buttons(".k.buttons");buttons.update();if(!buttons.pane->check_buttons())return 1;
+    {Value r(gui_eval("show$`flag;hide$`flag;show$`choice"));if(!r.v||pending.size()!=2||
+       pending[0].path!=".k.flag"||pending[0].show||!pending[1].show)return 1;pending.clear();}
     Display form(".k.f");form.update();
     auto *a=form.pane->child("a"),*b=form.pane->child("b"),*c=form.pane->child("c");
     if(form.pane->kind!="form"||!a||!b||!c||!c->child("sub")||a->y()>=b->y()||
@@ -777,10 +887,16 @@ static int layout_test(){
     if(!graph.pane->plot || !graph.pane->plot->check_cache()){
         fprintf(stderr,"GUI coordinate/cache test failed\n");return 1;
     }
-    puts("FLTK recursive forms, matrix clipboard, coordinate cache and bounded 10M-row viewport OK");return 0;
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache and bounded 10M-row viewport OK");return 0;
 }
 }
-extern "C" void gui_request(const char *path){if(path && std::find(pending.begin(),pending.end(),path)==pending.end())pending.emplace_back(path);}
+static void queue_display(const char *path,bool show){
+    if(!path)return;
+    pending.erase(std::remove_if(pending.begin(),pending.end(),[&](const Request& r){return r.path==path;}),pending.end());
+    pending.push_back({path,show});
+}
+extern "C" void gui_request(const char *path){queue_display(path,true);}
+extern "C" void gui_hide(const char *path){queue_display(path,false);}
 int main(int argc,char **argv){
     if(argc==2 && !strcmp(argv[1],"--gui-self-test")){gui_init(1,argv);return layout_test();}
     gui_init(argc,argv);

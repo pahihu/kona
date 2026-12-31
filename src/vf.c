@@ -229,9 +229,10 @@ K dollar(K a, K b) //form/format_dyadic
 {
   I at=a->t, an=a->n, bt=b->t, bn=b->n;
 #ifdef KONA_GUI
-  if(at==4 && !strcmp(*kS(a),"show") && (bt==4 || bt==-4)){
+  if(at==4 && (!strcmp(*kS(a),"show") || !strcmp(*kS(a),"hide")) && (bt==4 || bt==-4)){
     if(inThreadTask())R kerr("parallel side effect");
-    DO(bn,const char *p=gui_path(kS(b)[i]);if(!p)R 0;gui_request(p);)
+    int show=!strcmp(*kS(a),"show");
+    DO(bn,const char *p=gui_path(kS(b)[i]);if(!p)R 0;if(show)gui_request(p);else gui_hide(p);)
     R _n();
   }
 #endif
