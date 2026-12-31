@@ -231,6 +231,7 @@ K dollar(K a, K b) //form/format_dyadic
 #ifdef KONA_GUI
   if(at==4 && (!strcmp(*kS(a),"show") || !strcmp(*kS(a),"hide")) && (bt==4 || bt==-4)){
     if(inThreadTask())R kerr("parallel side effect");
+    if(gui_debugging())R kerr("display unavailable during debugger inspection");
     int show=!strcmp(*kS(a),"show");
     DO(bn,const char *p=gui_path(kS(b)[i]);if(!p)R 0;if(show)gui_request(p);else gui_hide(p);)
     R _n();

@@ -1131,3 +1131,11 @@ when their semantics and context are identical to the general application.
   Plot picking uses original indices of nearby cached first/last/extreme
   samples, not a rescan of the entire series. Console history and
   scrollback must remain bounded and never retain K objects.
+
+- Console output and prompt hooks belong only to optional GUI core objects;
+  never redirect process descriptors or link FLTK into headless targets.
+  Preserve the native live debugger continuation and nested inspections.
+  Modal input is only for explicit console commands: pause timers and
+  queued refreshes, reject reentrant evaluation, and do not enqueue
+  display operations from temporary inspection state. Bound output and
+  escape non-text bytes before passing them to FLTK.

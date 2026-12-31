@@ -13,6 +13,7 @@
 #include <FL/Fl_Scroll.H>
 #include <FL/Fl_Box.H>
 #include <FL/fl_draw.H>
+#include <FL/fl_ask.H>
 #include <algorithm>
 #include <climits>
 #include <cmath>
@@ -50,6 +51,8 @@ static vector<Request> pending;
 class Display;
 static vector<Display*> views;
 static Fl_Output *status;
+static bool modal_io=false;
+static void flush_output();
 static void refresh();
 static void refresh_later();
 static void sync_timer();
@@ -168,6 +171,7 @@ class Grid : public Fl_Table {
         auto& col=columns[c];return text(col.value.v,col.index(first+r));
     }
     void begin_edit(int r,int c) {
+        if(modal_io)return;
         cancel();
         if(r<0||c<0||c>=(int)columns.size()||first+r>=columns[c].length())return;
         auto& col=columns[c];char b[4096];
@@ -183,6 +187,7 @@ class Grid : public Fl_Table {
         editor->show();editor->take_focus();
     }
     static void event_cb(Fl_Widget*,void *p) {
+        if(modal_io)return;
         auto *g=static_cast<Grid*>(p);
         if(g->callback_context()!=CONTEXT_CELL || Fl::event()!=FL_PUSH)return;
         int r=g->callback_row(),c=g->callback_col();
@@ -197,6 +202,7 @@ class Grid : public Fl_Table {
         }else if(mouse==FL_LEFT_MOUSE && Fl::event_clicks())g->begin_edit(r,c);
     }
     static void input_cb(Fl_Widget*,void *p) {
+        if(modal_io)return;
         auto *g=static_cast<Grid*>(p);
         if(g->edit_col<0||g->edit_row<0)return;
         string path=g->edit_path,value=g->editor->value();
@@ -247,6 +253,7 @@ class Grid : public Fl_Table {
         clicks.push_back({col.path,event,col.outer,col.index(first+r)});refresh_later();return true;
     }
     bool paste_text(const char *data,size_t n){
+        if(modal_io)return false;
         Clipboard clip;
         if(!decode_tsv(data,n,clip)){report("Invalid or oversized rectangular clipboard");return false;}
         int r,c,r2,c2;get_selection(r,c,r2,c2);
@@ -310,6 +317,7 @@ protected:
         fl_draw(label.c_str(),X+4,Y,W-8,H,FL_ALIGN_LEFT|FL_ALIGN_INSIDE);fl_pop_clip();
     }
     int handle(int ev) override {
+        if(modal_io)return 0;
         if(ev==FL_MOUSEWHEEL && Fl::event_dy()){
             cancel();position(first+Fl::event_dy()*3);return 1;
         }
@@ -869,6 +877,7 @@ public:
 };
 static void release_all(){for(auto *d:views)d->clear_values();}
 static void refresh(){
+    if(modal_io)return;
     vector<Click> events;events.swap(clicks);
     for(auto& e:events){release_all();if(!gui_click(e.path.c_str(),e.outer,e.index,e.event.c_str()))report(gui_error());}
     release_all();
@@ -885,14 +894,16 @@ static void refresh(){
     }
     for(auto *d:views)if(d->window->shown())d->update();else d->clear_values();
     if(!pending.empty())refresh_later();
-    sync_timer();
+    flush_output();sync_timer();
 }
 static void refresh_cb(void*){refresh();}
 static void refresh_later(){
+    if(modal_io)return;
     if(!Fl::has_timeout(refresh_cb))Fl::add_timeout(0,refresh_cb);
 }
 static long long timer_interval=0;
 static void timer_cb(void*) {
+    if(modal_io)return;
     release_all();
     if(!gui_timer_tick())report(gui_error());
     refresh();
@@ -903,9 +914,11 @@ static void sync_timer() {
     if(next>0 && !Fl::has_timeout(timer_cb))Fl::add_timeout(next*.001,timer_cb);
 }
 static void edit(const string& path,long long outer,long long index,const string& value){
+    if(modal_io)return;
     release_all();int ok=gui_edit_cell(path.c_str(),outer,index,value.c_str());report(ok?"Updated":gui_error());refresh_later();
 }
 static void action(const string& path){
+    if(modal_io)return;
     release_all();int ok=gui_action(path.c_str());report(ok?"Executed":gui_error());refresh_later();
 }
 class CommandInput : public Fl_Input {
@@ -939,10 +952,62 @@ static void append_log(const string& s){
     if(!transcript)return;
     transcript->append(s.c_str());
     if(transcript->length()>256*1024){
-        int keep=transcript->line_end(transcript->length()-192*1024);
-        transcript->remove(0,std::min(transcript->length(),keep+1));
+        int cut=transcript->length()-192*1024;
+        int line=transcript->line_end(cut);
+        if(line-cut<4096)cut=std::min(transcript->length(),line+1);
+        while(cut<transcript->length() && (transcript->byte_at(cut)&0xc0)==0x80)++cut;
+        transcript->remove(0,cut);
     }
     transcript_view->insert_position(transcript->length());transcript_view->show_insert_position();
+}
+// Keep output separate from widgets until K returns (or explicitly prompts).
+static string output_pending;
+static bool output_truncated=false;
+static void console_output(const char *p,size_t n){
+    const size_t limit=256*1024;
+    size_t take=std::min(n,limit-output_pending.size());
+    output_pending.append(p,take);
+    if(take<n)output_truncated=true;
+}
+static string printable(const string& raw){
+    const char hex[]="0123456789abcdef";
+    string result;
+    for(size_t i=0;i<raw.size();){
+        unsigned char c=raw[i];
+        if((c>=32&&c<127) || c=='\n'||c=='\r'||c=='\t'){
+            result+=char(c);++i;continue;
+        }
+        // Preserve valid UTF-8. Escape control bytes and malformed sequences.
+        size_t n=c>=0xc2&&c<=0xdf?2:c>=0xe0&&c<=0xef?3:c>=0xf0&&c<=0xf4?4:0;
+        bool valid=n&&i+n<=raw.size();
+        if(valid){
+            unsigned char b=raw[i+1];
+            if((c==0xe0&&b<0xa0)||(c==0xed&&b>=0xa0)||(c==0xf0&&b<0x90)||(c==0xf4&&b>=0x90))valid=false;
+            for(size_t j=1;j<n;j++)if((raw[i+j]&0xc0)!=0x80)valid=false;
+        }
+        if(valid){result.append(raw,i,n);i+=n;}
+        else{result+="\\x";result+=hex[c>>4];result+=hex[c&15];++i;}
+    }
+    return result;
+}
+static void flush_output(){
+    if(!output_pending.empty())append_log(printable(output_pending));
+    if(output_truncated)append_log("\n[console output truncated]\n");
+    output_pending.clear();output_truncated=false;
+}
+static int console_prompt(int mode,int depth,char *line,size_t capacity){
+    if(modal_io)return 0;
+    flush_output();
+    Fl::remove_timeout(refresh_cb);Fl::remove_timeout(timer_cb);
+    modal_io=true;
+    string label=mode==GUI_PROMPT_STEP?"Step: Return to continue, Cancel to abort":
+       mode==GUI_PROMPT_DEBUG?"Debugger level "+std::to_string(depth)+": inspect, : resume, :expr replace, Cancel abort":"K input";
+    const char *answer=fl_input("%s","",label.c_str());
+    modal_io=false;
+    if(!answer||strlen(answer)>=capacity){append_log("[cancelled]\n");return 0;}
+    memcpy(line,answer,strlen(answer)+1);
+    append_log(printable(line)+"\n");
+    return 1;
 }
 static string preview(GuiValue v,int depth=0){
     if(!v)return "<unavailable>";
@@ -970,14 +1035,18 @@ static string preview(GuiValue v,int depth=0){
     return out;
 }
 static void evaluate(Fl_Widget*,void *p){
+    if(modal_io)return;
     auto *input=static_cast<CommandInput*>(p);string source=input->value();
     input->remember(source);append_log("  "+source+"\n");
     release_all();Value result(gui_eval(source.c_str()));
+    if(result.v)gui_print_result(result.v);
+    flush_output();
     if(!result.v){string err=gui_error();report(err);append_log("Error: "+err+"\n");}
-    else {string output=preview(result.v);report(output);if(!output.empty())append_log(output+"\n");}
+    else report(preview(result.v));
     result=Value();input->value("");input->take_focus();refresh_later();
 }
 static void open_display(Fl_Widget*,void *p){
+    if(modal_io)return;
     auto *input=static_cast<Fl_Input*>(p);const char *name=gui_path(input->value());
     if(!name){report(gui_error());return;}gui_request(name);refresh_later();
 }
@@ -1027,7 +1096,12 @@ static int layout_test(){
         fprintf(stderr,"GUI coordinate/cache test failed\n");return 1;
     }
     {Value r(gui_eval("1 2 3"));if(preview(r.v)!="1 2 3")return 1;}
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, console preview and bounded 10M-row viewport OK");return 0;
+    // No X server is needed to verify binary output escaping and bounds.
+    if(printable(string("a\0\xff",3))!="a\\x00\\xff" || printable("\xc3\xa9")!="\xc3\xa9")return 1;
+    string large(300*1024,'x');console_output(large.data(),large.size());
+    if(output_pending.size()!=256*1024||!output_truncated)return 1;
+    flush_output();if(!output_pending.empty()||output_truncated)return 1;
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, console preview/output bounds and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){
@@ -1054,6 +1128,7 @@ int main(int argc,char **argv){
     command.when(FL_WHEN_ENTER_KEY_ALWAYS);command.callback(evaluate,&command);run.callback(evaluate,&command);
     name.when(FL_WHEN_ENTER_KEY_ALWAYS);name.callback(open_display,&name);open.callback(open_display,&name);
     console.resizable(scrollback);console.size_range(480,240);console.end();console.show();
+    gui_set_console(console_output,console_prompt);
     refresh();
-    int rc=Fl::run();transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
+    int rc=Fl::run();gui_set_console(nullptr,nullptr);transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
 }

@@ -212,7 +212,14 @@ Z int splitprint(V u, const char *s, ...)  //print for either stdout or for 5: m
   C b[512];
   va_list args;
   va_start (args, s);
-  if(!u) OLEN += vprintf (s, args); //stdout
+  if(!u){
+#ifdef KONA_GUI
+    extern int gui_vprintf(const char *,va_list);
+    OLEN+=gui_vprintf(s,args);
+#else
+    OLEN+=vprintf(s,args);
+#endif
+  }
   else //5: monadic
   {
     I n=vsnprintf(b,512,s,args);

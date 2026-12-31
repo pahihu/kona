@@ -25,9 +25,14 @@ Nothing installs automatically, and the headless target remains default.
 
 The desktop command field accepts K expressions and ordinary backslash
 commands. Up/Down navigate up to 200 commands (256 KiB history); the
-scrollback retains a bounded transcript of commands, errors and
-abbreviated value previews. It does not capture output that native K
-commands write directly to stdout or stderr. The Show field opens an existing K-tree variable. K scripts can
+scrollback retains a bounded transcript of commands, errors, native K
+value printing (including assignment suppression), and explicit K stdout
+writes via `0:` and `6:`. Control bytes and malformed UTF-8 are escaped.
+Output is buffered up to 256 KiB per evaluation/refresh; excess output
+is marked as truncated. The Result field remains an abbreviated preview.
+Startup script/option output before the window is created, arbitrary
+native-library/subprocess stdout, stderr, and output of worker threads
+are not redirected. The Show field opens an existing K-tree variable. K scripts can
 also use the desktop-only binding `show`:
 
     a:1 2 3
@@ -194,7 +199,23 @@ again afterward. A failed trigger does not roll back a completed native
 specification.
 
 K evaluation, FLTK and timer callbacks run on the same thread.
-The GUI does not run the terminal debugger or a network listener.
+The GUI does not run a network listener. The existing live-continuation
+debugger is available when a command is submitted in the console:
+`\e 1` enables error suspension, `\b s` enables Stop, and `\s name`
+arms function stepping. A small modal input dialog reads the native
+debugger prompt; diagnostics and inspected values appear in scrollback.
+Enter an expression to inspect the suspended context, `:` to resume
+Stop, `:expr` to replace the failing value, or apostrophe to propagate
+an error. Cancel (or a single backslash) aborts the current suspension.
+At a step prompt, Return continues and Cancel aborts. Nested debugger
+prompts retain the existing independent continuations.
+The monadic zero applied to an empty symbol reads one line via the same modal
+input path; Cancel returns nil. Explicit raw stdin streams are rejected.
+Timers and deferred refreshes are paused during a prompt; widget
+callbacks cannot evaluate K recursively. Display requests from debugger
+inspection are rejected because inspection owns temporary K state.
+Display callbacks, validators, timers and presentation functions are
+noninteractive; they do not open input/debugger dialogs.
 The FLTK timeout implements the existing `\\t` / `.m.ts` timer callback
 on the desktop thread. There is no permanent rendering loop: after
 evaluation, a coalesced refresh reads displayed values (including lazy
@@ -202,7 +223,7 @@ dependencies), and FLTK then draws damaged windows. On a timer refresh,
 an editor can remain active when its original cell remains unchanged;
 a conflicting rebind cancels the edit rather than overwriting new data.
 Long-running K operations still block this thread; the initial tier
-does not provide an asynchronous stop/debugger frontend.
+does not provide asynchronous interruption of running K operations.
 
 ## Tests
 
@@ -217,16 +238,17 @@ amendments, format/color/editability functions, clicks, automatic forms
 and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
 identity, matrix copy/paste, quoted TSV, dictionary buttons, display
-request order, coordinate sample cache/picking and console preview
+request order, coordinate sample cache/picking and console preview/output bounds
 without showing windows. Bridge tests also cover paste preflight,
-trigger-induced conflicts, native callbacks and partial completion. Actual interaction and
+trigger-induced conflicts, native callbacks and partial completion, plus scripted
+console output, input, nested suspension, resume, stepping and abort. Actual interaction and
 the macOS and Windows backends require testing on the target systems.
 
 See also `misc/gui-events-demo.k` for keyboard callbacks, point picking
 and a dictionary of show/hide buttons.
 
 Next priorities: remaining K2 attribute semantics (including click labels),
-more complete chart and plot data shapes/styling, richer console output
-and desktop debugger integration, and native packaging.
+more complete chart and plot data shapes/styling, interactive desktop
+qualification, and native packaging.
 
 Compatibility references: [K user manual, display classes](https://nsl.com/k/k2/k295/kusrlite.pdf#page=46) and [K graphical-display attribute overview](https://habr.com/en/articles/205844/).

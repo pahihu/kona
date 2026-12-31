@@ -46,6 +46,12 @@
 #endif
 
 /* prototypes */
+#ifdef KONA_GUI
+#include "gui.h"
+#define STDOUT_BYTES(p,n) gui_stdout_write((p),(n))
+#else
+#define STDOUT_BYTES(p,n) write(1,(p),(n))
+#endif
 Z K _0d_write(K a,K b);
 Z K _0d_read(K a,K b);
 Z K _0d_rdDsv(K c,K b);
@@ -88,6 +94,14 @@ K _0m(K a) {if(inThreadTask())R kerr("parallel side effect");
       memcpy(kC(y),&buf,n); kap(&z,&y); cd(y); }
     GC; }
   else if( 4==t && !**kS(a) ){
+#ifdef KONA_GUI
+    if(gui_console_configured()){
+      if(!gui_interactive())R kerr("desktop input unavailable");
+      S line=gui_input_line(GUI_PROMPT_INPUT,0);if(!line)R _n();
+      I len=strlen(line);z=newK(-3,len);if(z)memcpy(kC(z),line,len);
+      free(line);R z;
+    }
+#endif
     char ss[300]; S adr=fgets(ss,sizeof(ss),stdin); if(adr==NULL)R newK(6,1);    //read stdin 0:`
     I i,j; for(i=0;i<300;++i){if(ss[i]=='\012')break;}
     I k=0; for(j=0;j<=i;j++){if(ss[j]!='\004')ss[k++]=ss[j];}
@@ -95,6 +109,9 @@ K _0m(K a) {if(inThreadTask())R kerr("parallel side effect");
     GC; }
   else if( (3==ABS(t) && (!strcmp(m,"/dev/fd/0") || !strcmp(m,"/dev/stdin"))) || //read stdin
 	   (4==t && (!strcmp(*kS(a),"/dev/fd/0") || !strcmp(*kS(a),"/dev/stdin"))) ){
+#ifdef KONA_GUI
+    if(gui_console_configured())R kerr("desktop stream input unavailable");
+#endif
     b=getdelim_(&v,&s,EOF,stdin);
     P(freopen_stdin() == NULL, FE)
     if(b==-1){z=newK(0,0); GC;} }
@@ -154,11 +171,11 @@ Z K _0d_write(K a,K b) {     //assumes a->t in {3,-3,4}
   if(!m[0] || !strcmp(m,"/dev/fd/1") || !strcmp(m,"/dev/stdout")){    //write to stdout
     //stdout if m is ` or "" or "\000..." (is O_TRUNC necessary when we have ftruncate below?)
     I r; f=1;
-    if(3==ABS(t)) {if(write(f,kC(b),s)==-1)show(WE);}
+    if(3==ABS(t)) {if(STDOUT_BYTES(kC(b),s)==-1)show(WE);}
       //This is duplicated but I don't see how to factor it right now (choose write/memcpy funcs?)
     else DO(n, k=kK(b)[i];
-      if(3==ABS(k->t)) r=write(f,kC(k),k->n);
-      r=write(f,"\n",1); if(r==-1)show(WE);)}
+      if(3==ABS(k->t)) r=STDOUT_BYTES(kC(k),k->n);
+      r=STDOUT_BYTES("\n",1); if(r==-1)show(WE);)}
   else {                                                              //write to mmap'd file
     if(m[0])f=open(m,O_RDWR|O_CREAT|O_TRUNC,07777);
     P(f<0,DOE)
@@ -1011,7 +1028,7 @@ K _6d(K a,K b) {if(inThreadTask())R kerr("parallel side effect");  //A lot of th
 
   P(f<0,SE)
   I r;
-  if(1==f) {r=write(f,kC(b),n); if(r!=n)R WE;}       //write to stdout on empties
+  if(1==f) {r=STDOUT_BYTES(kC(b),n); if(r!=n)R WE;}       //write to stdout on empties
   else {                       //write to mmap'd file
     if(ftruncate(f,e+n)){close(f);R SE;}
     if(!n){R close(f)?FE:_n();}

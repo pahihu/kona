@@ -12,7 +12,48 @@
 #include "0.h"
 #include "reactive.h"
 #include "gui.h"
+#include "kx.h"
 
+/* A thread-local desktop interface keeps worker threads and headless
+ * output independent. No descriptors are redirected, and user output
+ * never requires a temporary file or pipe. */
+Z KONA_TLS GuiOutput outputSink=0;
+Z KONA_TLS GuiPrompt inputSink=0;
+Z KONA_TLS int interactive=0;
+void gui_set_console(GuiOutput output,GuiPrompt prompt){
+  outputSink=output;inputSink=prompt;
+}
+int gui_console_configured(void){R outputSink || inputSink;}
+int gui_interactive(void){R interactive && inputSink;}
+int gui_vprintf(const char *fmt,va_list args){
+  if(!outputSink)R vprintf(fmt,args);
+  C small[512];va_list copy;va_copy(copy,args);
+  int n=vsnprintf(small,sizeof small,fmt,copy);va_end(copy);
+  if(n<0)R n;
+  if((size_t)n<sizeof small){outputSink(small,n);R n;}
+  size_t len=(size_t)n>65536?65536:(size_t)n;
+  S big=malloc(len+1);
+  if(!big){outputSink(small,sizeof small-1);R n;}
+  vsnprintf(big,len+1,fmt,args);outputSink(big,len);free(big);
+  if((size_t)n>len)outputSink(" [formatted output truncated]",sizeof(" [formatted output truncated]")-1);
+  R n;
+}
+int gui_printf(const char *fmt,...){
+  va_list args;va_start(args,fmt);int n=gui_vprintf(fmt,args);va_end(args);R n;
+}
+long long gui_stdout_write(const char *bytes,size_t size){
+  if(outputSink){outputSink(bytes,size);R (long long)size;}
+  R write(1,bytes,size);
+}
+char *gui_input_line(int mode,int depth){
+  if(!gui_interactive())R 0;
+  size_t cap=65537;S line=malloc(cap);
+  if(!line)R 0;
+  line[0]=line[cap-1]=0;
+  if(!inputSink(mode,depth,line,cap)){free(line);R 0;}
+  line[cap-1]=0;R line;
+}
+void gui_print_result(GuiValue value){if(fam)show(value);}
 /* Do not leave an error or return flag from one desktop event in the next. */
 Z void reset(void){fbs=fer=fer1=fnci=0;kerr("undescribed");}
 const char *gui_error(void){R strcmp(errmsg,"undescribed")?errmsg:"evaluation failed";}
@@ -23,8 +64,10 @@ void gui_init(int argc,char **argv){
   reset();
 }
 GuiValue gui_eval(const char *source){
-  reset();S s=strdup(source);if(!s)R kerr("wsfull");
-  fbs=(*s=='\\');K z=X(s);fbs=0;free(s);
+  if(interactive)R 0; // never disturb a suspended evaluator
+  reset();fam=1;nfam=0;fnc=lineA=lineB=0;S s=strdup(source);if(!s)R kerr("wsfull");
+  I old=debugConsole;interactive=1;debugConsole=gui_interactive();
+  fbs=(*s=='\\');K z=X(s);fbs=0;debugConsole=old;interactive=0;fnc=lineA=lineB=0;free(s);
   if(fer==2){cd(z);R 0;}R z;
 }
 /* Canonicalize in the current K directory at the time show is executed. */

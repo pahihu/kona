@@ -24,6 +24,9 @@
 #include "vg.h"
 #include "reactive.h"
 #include "kr.h"
+#ifdef KONA_GUI
+#include "gui.h"
+#endif
 
 extern volatile sig_atomic_t interrupted;
 
@@ -67,7 +70,12 @@ K kdef(I n);
  * Keep it armed until a fully supplied call actually enters that brace. */
 Z S stepName=0,stepDirectory=0;
 Z I stepActive=0;
-Z I debugStepping(void){R stepName || stepActive;}
+Z I debugStepping(void){
+#ifdef KONA_GUI
+  if(gui_console_configured() && !gui_interactive())R 0;
+#endif
+  R stepName || stepActive;
+}
 /* Only the owning interactive console may suspend a live evaluator.
  * The C stack itself is the continuation: no side effects are replayed. */
 typedef struct DebugFrame {struct DebugFrame *parent;K tree;K source;S directory;} DebugFrame;
@@ -85,6 +93,9 @@ K debugArm(S name){
 }
 Z I debugEnter(K f){
   if(stepActive || !stepName || inThreadTask())R 0;
+#ifdef KONA_GUI
+  if(!debugStepping())R 0;
+#endif
   K *slot=denameS(stepDirectory,stepName,0);
   if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3 || kVC(*slot)!=kVC(f))R 0;
   stepName=0;stepActive=1;

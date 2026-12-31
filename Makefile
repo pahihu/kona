@@ -135,14 +135,20 @@ k: src/kbuild.h $(OBJS) src/main.o
 FLTK_CONFIG ?= fltk-config
 FLTK_CXXFLAGS ?= $(shell $(FLTK_CONFIG) --cxxflags)
 FLTK_LDFLAGS ?= $(shell $(FLTK_CONFIG) --ldflags)
-GUI_OBJS = $(filter-out src/vf.o,$(OBJS)) src/vf.gui.o src/gui.o
+# Only desktop variants of the core objects have console I/O hooks.
+GUI_CORE = src/0.o src/c.o src/k.o src/kc.o src/kg.o src/km.o src/kn.o src/ko.o src/ks.o src/kx.o src/p.o src/r.o src/v.o src/vd.o src/vg.o src/vf.o
+GUI_OBJS = $(filter-out $(GUI_CORE),$(OBJS)) $(GUI_CORE:.o=.gui.o) src/gui.o
 
 kgui: CFLAGS += $(PRODFLAGS)
 kgui: src/kbuild.h $(GUI_OBJS) src/gui_fltk.o
 	$(CXX) $(CFLAGS) $(GUI_OBJS) src/gui_fltk.o -o $@ $(LDFLAGS) $(FLTK_LDFLAGS)
 
-src/vf.gui.o: src/vf.c src/gui.h
+src/%.gui.o: src/%.c src/gui.h src/ts.h src/incs.h src/k.h Makefile
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DKONA_GUI -c -o $@ $<
+
+# Keep the optional object dependencies in sync with the core build.
+src/kc.gui.o src/kx.gui.o src/c.gui.o src/p.gui.o: src/kr.h
+src/c.gui.o src/kx.gui.o src/km.gui.o src/v.gui.o src/vd.gui.o: src/reactive.h
 
 src/gui.o: src/gui.c src/gui.h src/reactive.h
 src/gui_fltk.o: src/gui_fltk.cpp src/gui.h

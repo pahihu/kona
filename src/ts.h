@@ -73,7 +73,12 @@ extern K CheckK(K),ReadK(K,S,I);
 #define FN (0/0.)    //Alternate takes can be found in Arthur's "k.h"
 #define I2F(x)       (II==(x)?FI:-II==(x)?-FI:IN==(x)?FN:(x))
 #define Z static
+#ifdef KONA_GUI
+int gui_printf(const char *format,...);
+#define O gui_printf
+#else
 #define O printf
+#endif
 #define R return
 #define xt x->t
 #define xn x->n

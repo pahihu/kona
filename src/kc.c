@@ -10,6 +10,9 @@
 #include "kx.h"
 #include "kn.h"
 #include "ks.h"
+#ifdef KONA_GUI
+#include "gui.h"
+#endif
 
 #if defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__ANDROID__)
 #include <sys/socket.h>
@@ -287,11 +290,22 @@ I lines(FILE*f) {
 
 /* Step waits only for an empty line or abort. Do not evaluate debugger
  * input in the active parser/activation context. */
+Z I debugRead(S *s,I *n,int mode,int depth){
+#ifdef KONA_GUI
+  if(gui_console_configured()){
+    free(*s);*s=gui_input_line(mode,depth);
+    if(!*s){*n=0;R -1;}*n=strlen(*s);R *n;
+  }
+#else
+  (void)mode;(void)depth;
+#endif
+  R getline_(s,n,stdin);
+}
 I debugStepWait(void){
   S s=0;I n=0,c;
   for(;;){
     O("step [Return/\\ abort] ");fflush(stdout);
-    c=getline_(&s,&n,stdin);
+    c=debugRead(&s,&n,0,0);
     if(c<0 || (s[0]=='\\' && (s[1]=='\n'||s[1]=='\r'||!s[1]))){free(s);R 0;}
     if(s[0]=='\n'||s[0]=='\r'||!s[0]){free(s);R 1;}
   }
@@ -302,12 +316,15 @@ I debugStepWait(void){
 // Each level owns its input buffer and returns only to its own evaluator.
 Z KONA_TLS I debugMonitorDepth=0,debugMonitorBase=0;
 #define DEBUG_MONITOR_MAX 16
+#ifdef KONA_GUI
+int gui_debugging(void){R debugMonitorDepth!=0;}
+#endif
 Z K debugMonitorBody(K stop,S label){
   S s=0;I n=0,c;
   if(!stop){oerr();debugLocation(label);}
   for(;;){
     prompt(debugMonitorBase+debugMonitorDepth);
-    c=getline_(&s,&n,stdin);
+    c=debugRead(&s,&n,1,(int)debugMonitorDepth);
     if(c<0){free(s);R debugCancel(stop?"stop abort":"abort");}
     while(c>0 && (s[c-1]=='\n'||s[c-1]=='\r'))s[--c]=0;
     S t=s;while(isspace((UC)*t))t++;
@@ -399,6 +416,9 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record,I step) {  //just starting or just
   if((*a)[0]=='\\')fbs=1; else fbs=0;
 
   I oldConsole=debugConsole;debugConsole=o;
+#ifdef KONA_GUI
+  if(gui_console_configured()){debugConsole=gui_interactive();o=debugConsole;}
+#endif
   RTIME(d,k=record?krExecuteEntry(record,*a):exTop(*a,*n))
   debugConsole=oldConsole;
 
@@ -431,7 +451,12 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record,I step) {  //just starting or just
           if(cnt>1 && fnci && fnci<127) { I num=0;
             for(i=0;i<fnci;i++) { if(fncp[i]==fncp[fnci-1])num++; }
             O("at execution instance %lld of %s\n",num,fnc); }}}
-      if(lineA || lineB)  check();          //enter suspended execution mode for checking
+      if(lineA || lineB)
+#ifdef KONA_GUI
+        {if(!gui_console_configured())check();}
+#else
+        check();
+#endif
       if(!lineA && !lineB) O("%s\n",*a); }}
   if(*p)pdafree(*p);
   *p=0;

@@ -7,6 +7,20 @@
 extern "C" {
 #endif
 typedef struct k0 *GuiValue;
+/* Callbacks run only on the owning evaluator thread. Output handlers must
+ * not execute K. Prompt handlers return 1 for a line, 0 to cancel. */
+typedef void (*GuiOutput)(const char *bytes,size_t size);
+typedef int (*GuiPrompt)(int mode,int depth,char *line,size_t capacity);
+enum { GUI_PROMPT_STEP, GUI_PROMPT_DEBUG, GUI_PROMPT_INPUT };
+void gui_set_console(GuiOutput output,GuiPrompt prompt);
+int gui_console_configured(void);
+int gui_interactive(void);
+char *gui_input_line(int mode,int depth);
+int gui_debugging(void);
+int gui_printf(const char *format,...);
+long long gui_stdout_write(const char *bytes,size_t size);
+void gui_print_result(GuiValue value);
+
 void gui_init(int argc, char **argv);
 GuiValue gui_eval(const char *source);
 const char *gui_error(void);

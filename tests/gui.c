@@ -19,6 +19,74 @@ static void check(const char *path,long long index,const char *expected){
   if(strcmp(b,expected))fprintf(stderr,"%s[%lld]: got '%s', expected '%s'\n",path,index,b,expected);
   require(!strcmp(b,expected),path);gui_release(v);
 }
+static char output[32768];
+static size_t used;
+static const char **answers;
+static const int *modes,*depths;
+static size_t answer_count,answer_pos;
+static void capture(const char *p,size_t n){
+  require(n<sizeof(output)-used,"test output fits");
+  memcpy(output+used,p,n);used+=n;output[used]=0;
+}
+static int prompt_line(int mode,int depth,char *line,size_t capacity){
+  require(answer_pos<answer_count,"unexpected GUI prompt");
+  require(mode==modes[answer_pos]&&depth==depths[answer_pos],"prompt mode and depth");
+  // A nested event must not reset or execute the suspended console.
+  require(!gui_eval("gui_reentered:1"),"reject nested GUI evaluation");
+  const char *answer=answers[answer_pos++];
+  if(!answer)return 0;
+  require(strlen(answer)<capacity,"test prompt fits");
+  strcpy(line,answer);return 1;
+}
+static void script(const char **a,const int *m,const int *d,size_t n){
+  answers=a;modes=m;depths=d;answer_count=n;answer_pos=0;used=0;output[0]=0;
+}
+static void result(const char *source,const char *expected){
+  GuiValue r=gui_eval(source);require(r!=0,source);
+  gui_print_result(r);gui_release(r);
+  require(answer_count==answer_pos,"all scripted prompts consumed");
+  if(!strstr(output,expected))fprintf(stderr,"output: %s\nexpected: %s\n",output,expected);
+  require(strstr(output,expected)!=0,source);
+}
+static void console_test(void){
+  gui_set_console(capture,prompt_line);
+  script(0,0,0,0);
+  result("1 2 3","1 2 3\n");
+  script(0,0,0,0);result("gui_assigned:123","");require(!used,"assignment output suppressed");
+  result("` 0:\"hello\"","hello");
+  result("` 6:\"world\"","world");
+  script(0,0,0,0);result("\\d",".k");
+  const int input_modes[]={GUI_PROMPT_INPUT},input_depths[]={0};
+  const char *input[]={"desktop line"};script(input,input_modes,input_depths,1);
+  result("0:`","\"desktop line\"");
+  const char *cancel[]={0};script(cancel,input_modes,input_depths,1);result("0:`","");
+  script(0,0,0,0);run("\\e 1");
+  const int dm[]={GUI_PROMPT_DEBUG,GUI_PROMPT_DEBUG,GUI_PROMPT_DEBUG},dd[]={1,2,1};
+  const char *nested[]={"\"abc\"[3]","\\",":100"};
+  script(nested,dm,dd,3);result("4#3+\"a\"","100 100 100 100\n");
+  require(strstr(output,"type error")&&strstr(output,"index error"),"nested diagnostic output");
+  script(0,0,0,0);run("gui_counter:0");run("gui_f:{gui_counter+:1;2*(x+\"a\")}");
+  const int single[]={GUI_PROMPT_DEBUG},depth[]={1};
+  const char *replace[]={":10"};script(replace,single,depth,1);
+  result("gui_f[4]","20\n");check(".k.gui_counter",-1,"1");
+  script(cancel,single,depth,1);
+  require(!gui_eval("gui_f[4]"),"cancel suspended evaluation");require(answer_pos==1,"cancel prompt");
+  check(".k.gui_counter",-1,"2");
+  script(0,0,0,0);result("2+3","5\n");
+  run("\\e 0");run("\\b s");run("gui_stop:{a:x+1;\\a;a*2}");
+  const char *inspect[]={"a",":"};
+  const int im[]={GUI_PROMPT_DEBUG,GUI_PROMPT_DEBUG},id[]={1,1};
+  script(inspect,im,id,2);result("gui_stop[4]","10\n");require(strstr(output,"5\n")!=0,"inspect local");
+  script(0,0,0,0);run("\\b n");run("gui_step:{a:x+1;a*:2;a+1}");run("\\s gui_step");
+  run("gui_step_button:\"gui_step[2]\"");
+  require(gui_action(".k.gui_step_button"),"noninteractive action does not consume step");
+  const int sm[]={GUI_PROMPT_STEP,GUI_PROMPT_STEP,GUI_PROMPT_STEP},sd[]={0,0,0};
+  const char *steps[]={"","",""};script(steps,sm,sd,3);result("gui_step[2]","7\n");
+  script(0,0,0,0);run("\\s gui_step");
+  script(cancel,sm,sd,1);require(!gui_eval("gui_step[2]"),"step cancel");
+  script(0,0,0,0);result("2+3","5\n");
+  gui_set_console(0,0);
+}
 int main(int argc,char **argv){
   gui_init(argc,argv);
   run("x:42");run("show$`x");
@@ -139,6 +207,7 @@ int main(int argc,char **argv){
   require(gui_action(".k.commands.open")&&requests==before+5&&!strcmp(requested,".k.table"),"button group show");
   require(gui_click(".k.table.values",-1,2,"f1"),"demo F1");check(".k.selected",-1,"2");
   require(gui_click(".k.xy",1,1,"k"),"demo plot click");check(".k.selected",-1,"1");
-  puts("GUI binding tests OK");
+  console_test();
+  puts("GUI binding and console/debugger tests OK");
   return 0;
 }
