@@ -23,6 +23,47 @@ compiler/architecture as Kona (and override LDFLAGS if the existing
 static runtime option is incompatible with the installed FLTK library).
 Nothing installs automatically, and the headless target remains default.
 
+## Native packaging
+
+`make package-gui` creates a native archive under `dist/` (override
+`GUI_DIST`). It never includes the headless interpreter and does not
+install or upload anything.
+
+- Linux: the ordinary dynamically linked `kgui` in a tar.gz containing
+  `bin/kgui`, a desktop entry, documentation, license and examples.
+  The target system needs compatible FLTK/X11 system libraries. Extract
+  the archive and run `bin/kgui`; or stage/install the desktop files
+  with `make install-gui PREFIX=/usr/local DESTDIR=/path/to/stage`
+  (omit DESTDIR for a real installation). The headless `make install`
+  is unchanged.
+- macOS: a zip containing `Kona.app`, with executable, Info.plist,
+  embedded documentation and examples. The package uses the separate
+  `kgui-static` target with static FLTK and system frameworks, checks
+  dynamic dependencies via otool and applies a local ad-hoc signature.
+  This is not a notarized Developer ID distribution. Extract and open
+  locally, or launch `Kona.app/Contents/MacOS/kgui` from Terminal with
+  ordinary K arguments. Examples are in Contents/Resources/examples.
+- Windows (MinGW/MSYS2): a portable zip with `kgui.exe`, examples
+  and documentation. The distinct `kgui-static.exe` target uses a
+  Windows GUI subsystem and static FLTK/compiler runtimes; objdump
+  validates that only Windows system DLLs are imported. It does not
+  copy arbitrary runtime DLLs or require MSYS at launch.
+
+On macOS and Windows, supply the FLTK license matching your static build:
+
+    make package-gui FLTK_LICENSE=/path/to/fltk/COPYING
+
+Also supply it on Linux when packaging a static-FLTK binary.
+`FLTK_STATIC_LDFLAGS` defaults to `fltk-config --ldstaticflags` and
+can be overridden for a nonstandard static installation. The regular
+`kgui` target retains its existing link recipe; `kgui-static` is separate
+so changing a packaging option cannot silently reuse the dynamic executable.
+Override `GUI_PACKAGE_BIN` only with a native compatible build.
+The packaging tool requires Python 3 and usual native tools (ldd,
+otool/codesign, or objdump); no packaging dependencies enter the interpreter.
+`make test-gui-package` checks all three archive layouts using fixtures
+without building or running foreign-platform executables.
+
 The desktop command field accepts K expressions and ordinary backslash
 commands. Up/Down navigate up to 200 commands (256 KiB history); the
 scrollback retains a bounded transcript of commands, errors, native K
@@ -281,6 +322,7 @@ does not provide asynchronous interruption of running K operations.
 
     make test-gui        # C binding, no FLTK or display needed
     make test-gui-ipc    # loopback IPC pump, no FLTK or display needed
+    make test-gui-package # portable archive layout fixtures
     make kgui
     ./kgui --gui-self-test # construct widgets, assert bounded 10M-row page
 
@@ -302,8 +344,9 @@ See also `misc/gui-events-demo.k` for keyboard callbacks, point picking
 and a dictionary of show/hide buttons; `misc/gui-plot-demo.k` demonstrates
 independent series, styles, missing samples and click labels.
 
-Next priorities: native desktop packaging, interactive qualification,
-and further K2 compatibility where a demonstrated application needs it.
+Next priorities: native interactive and packaging qualification on target
+platforms, and further K2 compatibility where a demonstrated application
+needs it.
 Dynamic per-point graph formatting/colors, arbitrary connected
 unordered XY paths and exact historical click-label presentation are
 not implemented.

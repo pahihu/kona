@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Kona
+Comment=K desktop interpreter
+Exec=kgui
+Terminal=false
+Categories=Development;

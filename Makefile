@@ -12,9 +12,12 @@ OBJS = \
       src/md5.o src/regex.o src/re_fail.o src/glob.o
 
 OS := $(shell uname -s | tr "[:upper:]" "[:lower:]")
+# Current MinGW/MSYS2 uname strings include the Windows build number.
+MINGW64 := $(filter mingw64_nt-% ucrt64_nt-% clang64_nt-%,$(OS))
+MINGW32 := $(filter mingw32_nt-%,$(OS))
 
 # Win-64
-ifeq (mingw64_nt-10.0,$(OS))
+ifneq ($(MINGW64),)
 CC=gcc -DWIN32=1
 PRODFLAGS += -D_FILE_OFFSET_BITS=64
 LDFLAGS = -lws2_32 -static -lpthread
@@ -23,7 +26,7 @@ OBJS += src/win/mman.o src/win/dlfcn.o src/win/safe-ctype.o src/win/fnmatch.o \
 endif
 
 # Win-32
-ifeq (mingw32_nt-10.0,$(OS))
+ifneq ($(MINGW32),)
 CC=gcc -DWIN32=1 -D__Kona32__=1
 LDFLAGS = -lws2_32 -lpthread
 OBJS += src/win/mman.o src/win/dlfcn.o src/win/safe-ctype.o src/win/fnmatch.o \
@@ -135,13 +138,54 @@ k: src/kbuild.h $(OBJS) src/main.o
 FLTK_CONFIG ?= fltk-config
 FLTK_CXXFLAGS ?= $(shell $(FLTK_CONFIG) --cxxflags)
 FLTK_LDFLAGS ?= $(shell $(FLTK_CONFIG) --ldflags)
+FLTK_STATIC_LDFLAGS ?= $(shell $(FLTK_CONFIG) --ldstaticflags)
+GUI_BIN = kgui
+GUI_STATIC_BIN = kgui-static
+GUI_PACKAGE_BIN = $(GUI_BIN)
+GUI_STATIC_SYSTEM_LDFLAGS =
+ifneq ($(MINGW64)$(MINGW32),)
+GUI_BIN = kgui.exe
+GUI_STATIC_BIN = kgui-static.exe
+GUI_PACKAGE_BIN = $(GUI_STATIC_BIN)
+# Keep ordinary kgui usable from a console; make the release binary
+# a native GUI-subsystem executable with static compiler runtimes.
+GUI_STATIC_SYSTEM_LDFLAGS = -static -mwindows
+.PHONY: kgui kgui-static
+kgui: $(GUI_BIN)
+kgui-static: $(GUI_STATIC_BIN)
+endif
+ifeq ($(OS),darwin)
+GUI_PACKAGE_BIN = $(GUI_STATIC_BIN)
+endif
+GUI_DIST ?= dist
+PYTHON ?= python3
 # Only desktop variants of the core objects have console I/O hooks.
 GUI_CORE = src/0.o src/c.o src/k.o src/kc.o src/kg.o src/km.o src/kn.o src/ko.o src/ks.o src/kx.o src/p.o src/r.o src/v.o src/vd.o src/vg.o src/vf.o
 GUI_OBJS = $(filter-out $(GUI_CORE),$(OBJS)) $(GUI_CORE:.o=.gui.o) src/gui.o
 
-kgui: CFLAGS += $(PRODFLAGS)
-kgui: src/kbuild.h $(GUI_OBJS) src/gui_fltk.o
+$(GUI_BIN): CFLAGS += $(PRODFLAGS)
+$(GUI_BIN): src/kbuild.h $(GUI_OBJS) src/gui_fltk.o
 	$(CXX) $(CFLAGS) $(GUI_OBJS) src/gui_fltk.o -o $@ $(LDFLAGS) $(FLTK_LDFLAGS)
+
+$(GUI_STATIC_BIN): CFLAGS += $(PRODFLAGS)
+$(GUI_STATIC_BIN): src/kbuild.h $(GUI_OBJS) src/gui_fltk.o
+	$(CXX) $(CFLAGS) $(GUI_OBJS) src/gui_fltk.o -o $@ $(LDFLAGS) $(GUI_STATIC_SYSTEM_LDFLAGS) $(FLTK_STATIC_LDFLAGS)
+
+.PHONY: package-gui test-gui-package install-gui
+package-gui: $(GUI_PACKAGE_BIN)
+	$(PYTHON) misc/package-gui.py --binary "$(GUI_PACKAGE_BIN)" --output "$(GUI_DIST)" $(if $(FLTK_LICENSE),--fltk-license "$(FLTK_LICENSE)")
+
+# A conventional Unix desktop installation; separate from headless install.
+install-gui: $(GUI_BIN)
+	@test "$(OS)" = linux || { echo "Use package-gui on macOS and Windows"; exit 1; }
+	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/share/applications" "$(DESTDIR)$(PREFIX)/share/doc/kona" "$(DESTDIR)$(PREFIX)/share/kona/examples"
+	install -m 755 "$(GUI_BIN)" "$(DESTDIR)$(PREFIX)/bin/kgui"
+	install -m 644 misc/org.kona.kgui.desktop "$(DESTDIR)$(PREFIX)/share/applications/"
+	install -m 644 GUI.md LICENSE "$(DESTDIR)$(PREFIX)/share/doc/kona/"
+	install -m 644 misc/gui-*.k "$(DESTDIR)$(PREFIX)/share/kona/examples/"
+
+test-gui-package:
+	$(PYTHON) tests/gui-package.py
 
 src/%.gui.o: src/%.c src/gui.h src/ts.h src/incs.h src/k.h Makefile
 	$(CC) $(CFLAGS) $(CPPFLAGS) -DKONA_GUI -c -o $@ $<
@@ -190,7 +234,7 @@ install:
 	install k $(PREFIX)/bin/k
 
 clean:
-	$(RM) k kgui k_gui_test k_gui_ipc_test k_test k_pool_test *.exe src/kbuild.h
+	$(RM) k kgui kgui-static k_gui_test k_gui_ipc_test k_test k_pool_test *.exe src/kbuild.h
 	$(RM) src/*.o src/win/*.o
 	$(RM) -r k.dSYM k_test.dSYM 
 	$(RM) kapi-test k_dyn
@@ -205,7 +249,7 @@ TAGS: *.c *.h
 .PHONY: all clean install android-debug
 
 # Dependencies.
-ifeq (mingw64_nt-10.0,$(OS))
+ifneq ($(MINGW64),)
 src/win/dlfcn.c: src/win/dlfcn.h
 src/win/mman.c: src/win/mman.h
 src/win/safe-ctype.c: src/win/safe-ctype.h
@@ -213,7 +257,7 @@ src/win/fnmatch.c: src/win/fnmatch.h src/win/safe-ctype.h src/win/ansidecl.h
 src/*.o: src/incs.h src/ts.h Makefile src/k.h src/win/mman.h src/win/dlfcn.h
 endif
 
-ifeq (mingw32_nt-10.0,$(OS))
+ifneq ($(MINGW32),)
 src/win/dlfcn.c: src/win/dlfcn.h
 src/win/mman.c: src/win/mman.h
 src/win/safe-ctype.c: src/win/safe-ctype.h

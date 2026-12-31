@@ -1163,3 +1163,8 @@ when their semantics and context are identical to the general application.
   Release snapshots before completed requests or close callbacks, pause
   the pump during modal debugger input, and keep HTTP listeners headless.
   Test loopback IPC in both evaluator modes with make test-gui-ipc.
+- Package desktop builds separately from the headless executable. Linux
+  uses the system FLTK; macOS/MinGW release builds prefer separate static
+  FLTK targets and validate system-only dynamic dependencies. Preserve
+  native architecture and licenses, keep package artifacts out of
+  normal builds, and distinguish layout fixture tests from native tests.

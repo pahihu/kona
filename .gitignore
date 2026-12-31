@@ -12,4 +12,8 @@ TAGS
 
 kgui
 k_gui_test
+
+kgui-static
 k_gui_ipc_test
+dist/
+__pycache__/
