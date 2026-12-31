@@ -1102,3 +1102,14 @@ when their semantics and context are identical to the general application.
 - See GUI.md for the current tier and limitations. Run `make test-gui`
   in both evaluator modes (the target does both) and the FLTK
   construction self-test; qualify actual interactive behavior separately.
+- Embed forms recursively using immediate child paths and alternating
+  vertical/horizontal arrangement groups; retain widget identity on
+  unchanged layout. Explicit data overrides automatic form inference.
+  General-list columns edit via the native outer/inner dot path.
+  Keep formatting and color callbacks outside paint, scoped to visible
+  cells; click actions are deferred until the widget callback returns.
+  Plot caches are bounded by display width and series count, retain
+  extrema, and never invoke K from the paint routine. Rebuild the cache
+  on data or horizontal viewport changes; do not retain borrowed K
+  storage. Test recursive layout and reuse, matrix copy and coordinate
+  sample reduction in addition to the large viewport.

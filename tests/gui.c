@@ -91,6 +91,18 @@ int main(int argc,char **argv){
   int before=requests;run("\\l misc/gui-demo.k");
   require(requests==before+8,"demo shows eight displays");
   check(".k.total",-1,"108");
+  before=requests;run("\\l misc/gui-form-demo.k");
+  require(requests==before+1,"dashboard shows one form");
+  require(!strcmp(gui_class(".k.desk"),"form"),"dashboard automatic form");
+  check(".k.desk.total",-1,"108");
+  col=gui_column(".k.desk.prices",-1);
+  require(gui_format(".k.desk.prices",-1,0,col,b,sizeof b),"dashboard format");
+  require(gui_color(".k.desk.prices",-1,2,col,"fg",&rgb)&&rgb==0xff0000,"dashboard color");
+  gui_release(col);
+  require(gui_edit(".k.desk.prices",0,"100"),"dashboard edit");
+  check(".k.desk.total",-1,"288");
+  require(gui_action(".k.desk.controls.reset"),"dashboard reset");
+  check(".k.desk.total",-1,"108");
   puts("GUI binding tests OK");
   return 0;
 }

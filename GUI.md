@@ -43,37 +43,105 @@ the full vector, and mouse wheel scrolls the viewport. Blank ragged
 cells cannot be edited. A character vector is treated as one string
 cell, while a list of strings is a column. A directory is displayed as
 independent named columns, without padding its underlying vectors.
+Use arrow keys, Home/End, Page Up/Down, and Tab to navigate (including
+across pages). Ctrl+C / Command+C copies the current rectangular page
+selection as tab-separated text, quoting tabs, newlines and quotes.
+Column labels and row indices are not included. Selection/copy is
+limited to the current viewport and 1 MiB of text.
 
 ## Implemented tier
 
 - `data`: scalar, homogeneous vector, mixed scalar/string list,
-  dictionary of uneven columns. Unsupported nested items are visibly
-  marked and cannot be edited. Columns can resize. The grid retains
-  only the visible page's FLTK row geometry, not one row/widget per
-  element. The absolute scroll position is a K-width integer; the
-  FLTK scrollbar maps proportionally for ranges beyond its int limit.
-  There is one reusable cell editor. Up to 4096 columns are displayed.
-- `check`: scalar integer checkbox.
-- `radio`: symbol atom and symbol-vector `..o` options.
+  dictionary of uneven columns, and general lists containing numeric
+  or other non-string vectors as columns. The outer list index is the
+  column and the inner index is the row, so editing row 1 in column 0
+  of `m:(1 2;3 4)` performs the native equivalent of `m[0;1]:...`.
+  Unsupported deeper nested items are visibly marked and cannot be
+  edited. Columns can resize. The grid retains only visible-page FLTK
+  row geometry (at most 1000 rows), not one row/widget per element.
+  Its absolute scroll position is a K-width integer; the scrollbar maps
+  proportionally for ranges beyond FLTK's int limit. There is one
+  reusable editor. Up to 4096 columns are displayed.
+- `check`: scalar integer checkbox or integer vector (up to 512
+  controls; indexed edits preserve the vector).
+- `radio`: symbol atom and symbol-vector `..o` options (up to 512).
 - `button`: execute a character-vector expression in the owner's
   directory or invoke a K function.
-- `chart` and `plot`: initial bar and line renderers using index-based
-  numeric series and pixel-column extrema; dictionary columns can be
-  separate series. This is not yet K2's full coordinate/interaction
-  contract. Paint currently scans numeric series; cache the reduced
-  samples and extend axes, legends, coordinate pairs and zoom later.
-- `form`: explicitly classified dictionary, with a launcher for each
-  child display; not yet recursive in-window form arrangement.
+- `chart`: line series plotted against their zero-based indices.
+  `plot`: coordinate scatter series: first numeric column is X,
+  subsequent columns are independent Y series sharing X. A single
+  vector remains an indexed line series. Null and infinite coordinates
+  are skipped; ragged X/Y pairs stop at the shorter column. Up to 32
+  series. The axes show numeric bounds and the legend identifies series.
+  Wheel zooms horizontally around the cursor; drag pans; double-click
+  resets the horizontal view. The range is reset on a change to the X
+  bounds. Dense samples retain per-pixel extrema and the indexed line
+  does not connect across missing values. Ordinary repaint reuses
+  bounded reduced samples; evaluation refresh recalculates bounds and
+  prepares new samples. Zooming an arbitrary XY series may scan it
+  again; indexed series reduce only the visible interval.
+- `form`: embedded recursive child displays. A dictionary defaults to
+  `form` if an immediate child has an explicit nonempty class or
+  recursively qualifies as a form, otherwise it is a column dictionary.
+  Explicit `..c` overrides the inferred class. Forms default to a
+  vertical arrangement in dictionary order; `..a` supplies nested
+  symbols, with alternating vertical/horizontal groups. For example:
 
-The `..c`, `..l`, `..e` (integer scalar/vector), `..o`, `..g` (validation)
-and `..u` (update) attributes are supported at the indicated tier.
-Validation gets literal edited text and amendment context, not generated
-source code. Native amend handles the update function and triggers.
-Without a validator, default typed conversion checks numeric input,
-including special K null/infinity spelling. User-defined formatting
-(`..f`), function-valued editable attributes and click callbacks remain
-future work, as do exact K2 automatic form classification, layouts,
-vector controls and complete plotting semantics.
+      desk.price:10 20 30
+      desk.price..c:`data
+      desk.enabled:1
+      desk.enabled..c:`check
+      desk.graph:10 20 30
+      desk.graph..c:`chart
+      desk..a:(`price;`enabled`graph)
+      show$`desk
+
+  This puts price above enabled and graph, which sit next to each other.
+  A form can contain another form. Arrangement leaves refer to immediate
+  child keys; unknown, duplicate or malformed names fall back to
+  dictionary order. An explicit arrangement can omit children. Unchanged
+  arrangements retain their widgets; structural changes rebuild the
+  affected form. The outer window scrolls when the preferred dimensions
+  exceed the available space. At most 256 immediate children and 24
+  levels of embedded forms are supported.
+
+See `misc/gui-form-demo.k` for a single-window reactive example.
+
+## Display attributes
+
+In addition to `..c`, `..a`, `..l` (label) and `..o` (options),
+`..h` provides a tooltip. Positive integer `..x` and `..y` set
+minimum preferred dimensions in approximate character and line units,
+respectively; these are practical FLTK layout hints, not exact K2 font
+metrics.
+
+- `..e`: editable integer atom/vector/list or niladic/monadic function
+  returning an integer flag. For nested matrices, list attributes can
+  supply per-column and per-row values.
+- `..f`: formatter, a niladic or monadic function returning character
+  text, or indexed static character text.
+- `..fg`, `..bg`: foreground and background colors, as six decimal
+  digits RR GG BB (each channel 00..99), either integers, indexed
+  attributes, or niladic/monadic functions returning an integer.
+- `..k`, `..kk`, `..kr`: K character-vector expressions executed
+  in the owner's directory on a left click, double click, or right
+  click respectively. A custom double-click action replaces default
+  double-click editing; Enter still starts the editor.
+- `..g` (validation) and `..u` (update): retain native typed
+  conversion, validation and amendment behavior. Validation gets the
+  literal edited text and amendment context, not generated source code.
+  Native amend handles the update function and triggers.
+
+Monadic format/color/editability functions receive the actual cell
+value. Callback context uses `_v` (absolute binding symbol) and
+`_i` (empty list for whole-object, scalar index for one dimension,
+two integers for matrix cells). Presentation functions should be
+read-only and inexpensive: the frontend evaluates them only while
+preparing visible cells, outside the FLTK paint routine. This tier does
+not enforce callback purity; mutations from a formatter may only appear
+on a subsequent refresh. Format failure is indicated in the cell;
+invalid colors fall back to defaults. Editability is checked before
+native mutation, not used to disable all controls at paint time.
 
 ## Ownership and refresh
 
@@ -106,11 +174,13 @@ does not provide an asynchronous stop/debugger frontend.
 
 The first target tests both native and word evaluation, including
 aliases, dependencies/triggers, indexed edits, validation/update,
-read-only cells, ragged columns, strings, symbol options and timer
-callbacks. The second self-test constructs FLTK widgets and checks the
-large table viewport without showing windows. Actual interaction and
+read-only cells, ragged columns, strings, symbol options, matrix
+amendments, format/color/editability functions, clicks, automatic forms
+and timer callbacks. The second self-test constructs FLTK widgets and
+checks the large table viewport, recursive arrangement, stable child
+identity, matrix copy, and coordinate sample cache without showing windows. Actual interaction and
 the macOS and Windows backends require testing on the target systems.
 
-Next priorities: recursive form arrangement, exact K2 chart/plot and
-attribute semantics, keyboard/selection/clipboard improvements, cached
-plot reduction, desktop error presentation and native packaging.
+Next priorities: remaining K2 display classes and attribute semantics,
+full chart/plot styling and selection, richer grid clipboard/paste,
+interactive desktop error presentation and native packaging.
