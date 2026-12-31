@@ -36,6 +36,7 @@ const char *gui_class(const char *path);
  * addresses its item. -1 denotes the whole value at that depth. */
 GuiValue gui_column(const char *path,long long outer);
 /* Plot representatives can address an unnamed (series;coordinate;row). */
+int gui_axis_format(const char *path,const char *name,double tick,char *out,size_t cap);
 int gui_format_at(const char *path,long long outer,long long middle,long long index,GuiValue column,char *out,size_t size);
 int gui_color_at(const char *path,long long outer,long long middle,long long index,GuiValue column,const char *name,unsigned *rgb);
 int gui_click_at(const char *path,long long outer,long long middle,long long index,const char *event);
@@ -46,6 +47,7 @@ int gui_paste_cells(const GuiEdit *edits,size_t count,size_t *completed);
 int gui_static_editable(const char *path,long long outer,long long index);
 int gui_edit_cell(const char *path,long long outer,long long index,const char *text);
 int gui_click(const char *path,long long outer,long long index,const char *event);
+GuiValue gui_retain(GuiValue v);
 void gui_release(GuiValue value);
 long long gui_type(GuiValue value);
 long long gui_count(GuiValue value);

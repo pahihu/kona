@@ -15,5 +15,6 @@ k_gui_test
 
 kgui-static
 k_gui_ipc_test
+k_gui_path_test
 dist/
 __pycache__/

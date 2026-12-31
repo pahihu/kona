@@ -182,6 +182,20 @@ a later cell, paste stops and reports the number of successful edits.
 This is not a transaction: completed writes remain, and a trigger error
 can occur after its own amendment was applied.
 
+Plain brace functions and dispatch-only primitive/adverb functions display
+their bounded source text in data cells. Enter or double-click edits that
+source (rather than a custom display format). Submitting evaluates the
+replacement expression in the cell's owning directory; it must return a
+function. This intentionally permits K code execution on an explicit
+single-cell edit, and any side effects of the expression are not rolled
+back. Normal editability, custom validators, update functions and
+triggers still apply. The editor checks function identity before commit.
+An unchanged source retains the existing function. A changed source can
+create a new function; it does not preserve the old
+closure's captured environment. Projections, foreign or general composed
+word functions and oversized sources show a noneditable placeholder.
+Clipboard paste into function cells is rejected (no speculative evaluation).
+
 ## Implemented tier
 
 - `data`: scalar, homogeneous vector, mixed scalar/string list,
@@ -235,12 +249,17 @@ can occur after its own amendment was applied.
   allocate no point-style cache. Lines use the series color, and styled
   representatives are marked individually; stem segments use their
   point color. The selected point's `..f` formats its Y value in
-  notebook feedback, not every point or the axis labels. The optional Kona extension `..style` accepts
+  point feedback, not every point or the axis labels. The optional Kona extension `..style` accepts
   the symbols `line`, `points` and `stem` (vertical lines to zero).
   A graph-level setting supplies the default for its series, and a
   series binding can override it. The default is line for indexed
-  series and scatter for XY series; unordered or nonfinite X values
-  fall back to scatter if line is requested. Stem style includes zero
+  series and scatter for XY series. Explicit line style connects unordered
+  X coordinates in source order. Sparse paths retain every vertex; dense
+  paths use consecutive source blocks with first, last and X/Y extrema
+  (up to six representatives per horizontal cache pixel). Missing samples
+  break paths; visible segments are clipped at the X viewport even when
+  both endpoints are outside. Dense paths are approximations, not a
+  guarantee of every hidden turn. Stem style includes zero
   in the Y range. Dictionary `..l` labels name table columns and plot
   series; an explicit empty character vector suppresses the label instead
   of falling back to its name. The range is reset on a change to the X
@@ -251,8 +270,18 @@ can occur after its own amendment was applied.
   references have been released. Evaluation refresh recalculates
   bounds. Monotonically increasing (or equal), finite X coordinates
   use binary searches to delimit the visible interval before reduction.
-  Unordered or missing X coordinates still require a scan. The same
-  bounded cache is used for picking. No new graph library is required.
+  Unordered or missing X coordinates still require a scan. Picking uses
+  the existing bounded per-X bucket cache, independently of path reduction.
+  No new graph library is required.
+
+  Graph-level `..xf` and `..yf` are Kona extensions for custom X and Y
+  tick labels: a monadic function receives the numeric tick (float), or a
+  niladic function supplies a fixed label. The result must be character
+  text; invalid/oversized results fall back to numeric labels. For example
+  `p..xf:{($x)," s"};p..yf:{($x)," V"}`. Callbacks run only while
+  preparing ticks after data/viewport/tick-count changes, never in paint.
+  They receive the graph's absolute path in `_v` and an empty index
+  in `_i`. Labels are bounded and may be clipped to the available margin.
 - `form`: embedded recursive child displays. A dictionary defaults to
   `form` if an immediate child has a non-data display class (including
   one recursively inferred as a form); otherwise it is a column
@@ -306,11 +335,14 @@ metrics.
   click respectively. A custom double-click action replaces default
   double-click editing; Enter still starts the editor.
 - `..kl` and `..klr`: optional text labels for left/double and right
-  click actions on table cells or plot points. Kona displays them in
-  the notebook as comment-line feedback (with coordinates for a plot).
-  This is a practical interpretation of the K click-label attributes,
-  not a claim of exact historical popup/menu behavior. The label
-  does not change the event, indices or action expression.
+  click actions on table cells or plot points. Kona now displays nonempty
+  labels in a native FLTK message popup (plot labels include the selected
+  coordinates). Dismissing it runs the deferred action once, if present.
+  Labels can also appear without a click expression. Double-click editing
+  remains available when there is no double-click action; unlabelled plot
+  picks continue to report notebook feedback. Popup placement and modality
+  are Kona's interpretation of the historical attributes, not an exact
+  reproduction of the original GUI.
 - `..g` (validation) and `..u` (update): retain native typed
   conversion, validation and amendment behavior. Validation gets the
   literal edited text and amendment context, not generated source code.
@@ -380,6 +412,7 @@ does not provide asynchronous interruption of running K operations.
 ## Tests
 
     make test-gui        # C binding, no FLTK or display needed
+    make test-gui-path   # standalone bounded path/cache and clipping tests
     make test-gui-ipc    # loopback IPC pump, no FLTK or display needed
     make test-gui-package # portable archive layout fixtures
     make kgui
@@ -409,8 +442,9 @@ independent series, styles, missing samples and click labels.
 Next priorities: native interactive and packaging qualification on target
 platforms, and further K2 compatibility where a demonstrated application
 needs it.
-Arbitrary connected unordered XY paths, distinct styling of every
-hidden point in dense plots, custom axis formatting and exact historical
-click-label presentation are not implemented.
+Dense arbitrary paths and point styling remain display-resolution
+approximations; exact historical popup presentation, projected/foreign
+function source reconstruction and native interactive qualification remain
+outside the implemented tier.
 
 Compatibility references: [K user manual, display classes](https://nsl.com/k/k2/k295/kusrlite.pdf#page=46) and [K graphical-display attribute overview](https://habr.com/en/articles/205844/).

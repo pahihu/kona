@@ -178,6 +178,7 @@ GuiValue gui_column(const char *path,long long outer){
   if(c)ci(c);else if(v)kerr("index");
   cd(v);R c;
 }
+GuiValue gui_retain(GuiValue v){R ci(v);}
 void gui_release(GuiValue v){cd(v);}
 long long gui_type(GuiValue v){R v?v->t:99;}
 long long gui_count(GuiValue v){R v?v->n:0;}
@@ -190,6 +191,38 @@ Z int copyText(const char *s,size_t n,char *out,size_t cap){
   if(!cap)R 0;
   size_t len=n<cap-1?n:cap-1;
   memcpy(out,s,len);out[len]=0;R len==n && !memchr(s,0,n);
+}
+/* Avoid the console printer's unbounded recursive output (and its
+ * fixed-size intermediate formatting buffer) for arbitrary functions.
+ * A plain brace or dispatch-only verb has a useful source representation;
+ * projected, foreign and composed word functions are explicitly read-only. */
+Z int functionText(K v,char *out,size_t cap){
+  K code=kV(v)[CODE];
+  if(kV(v)[CONJ]){copyText("[projection]",12,out,cap);R 0;}
+  if(v->n==3 && code && code->t==-3){
+    size_t n=code->n;
+    if(cap<3 || n>cap-3 || memchr(kC(code),0,n)){
+      copyText("[long function]",15,out,cap);R 0;
+    }
+    out[0]='{';memcpy(out+1,kC(code),n);out[n+1]='}';out[n+2]=0;R 1;
+  }
+  if(v->n==1 && code && code->t==-4 && code->n>1){
+    size_t used=0;
+    for(I i=0;i<code->n-1;i++){
+      L q=(L)kW(v)[i];
+      if(q<=0 || q>=DT_SIZE || !DT[q].text || !*DT[q].text)goto unsupported;
+      char verb[3]={0};const char *name=DT[q].text;
+      if(q<DT_SPECIAL_VERB_OFFSET){
+        if(q>=DT_VERB_OFFSET && DT[q].arity){verb[0]=verbsChar((V)q);if(DT[q].arity==1)verb[1]=':';name=verb;}
+      }
+      size_t n=strlen(name);int colon=q>=DT_SPECIAL_VERB_OFFSET && n && name[n-1]==':' && DT[q].arity==1;
+      if(n+(size_t)colon>=cap-used)goto unsupported;
+      memcpy(out+used,name,n);used+=n;if(colon)out[used++]=':';
+    }
+    out[used]=0;R 1;
+  }
+unsupported:
+  copyText("[function]",10,out,cap);R 0;
 }
 int gui_text(GuiValue v,long long i,char *out,size_t cap){
   if(!cap)R 0;*out=0;
@@ -206,6 +239,7 @@ int gui_text(GuiValue v,long long i,char *out,size_t cap){
     case -3:R copyText(kC(v),v->n,out,cap);
     case 4:R copyText(kS(v)[j],strlen(kS(v)[j]),out,cap);
     case 6:R 1;
+    case 7:R functionText(v,out,cap);
     default:R copyText("[list]",6,out,cap) && 0;
   }
 }
@@ -301,6 +335,16 @@ int gui_format_at(const char *path,long long outer,long long middle,long long in
 int gui_format(const char *path,long long outer,long long index,GuiValue column,char *out,size_t cap){
   R gui_format_at(path,outer,-1,index,column,out,cap);
 }
+/* Axis labels are evaluated only for prepared ticks, not during paint.
+ * A missing or invalid formatter falls back to the frontend's numeric label. */
+int gui_axis_format(const char *path,const char *name,double tick,char *out,size_t cap){
+  reset();
+  if(strcmp(name,"xf") && strcmp(name,"yf"))R 0;
+  K f=gui_attr(path,name),a=Ks(sp((S)path)),b=newK(0,0),v=Kf(tick),r=0;
+  if(f && f->t==7 && a && b && v)r=callback(f,v,a,b,1);
+  int ok=r && ABS(r->t)==3 && fer!=2 && copyText(kC(r),r->n,out,cap);
+  cd(r);cd(f);cd(a);cd(b);cd(v);R ok;
+}
 int gui_color_at(const char *path,long long outer,long long middle,long long index,GuiValue column,const char *name,unsigned *rgb){
   reset();K r=styleValue(path,outer,middle,index,column,name);
   if(!r || r->t!=1 || fer==2){cd(r);R 0;}
@@ -353,6 +397,24 @@ int gui_edit_cell(const char *path,long long outer,long long index,const char *t
     if(!e){if(fer!=2)kerr("value");goto done;}
     v=columnAt(EV(e),outer);old=cellAt(v,index);
     if(!old){kerr("index");goto done;}cd(old);
+  }else if(old->t==7){
+    char oldtext[4096];int supported=functionText(old,oldtext,sizeof oldtext);
+    if(!supported){cd(old);kerr("readonly function");goto done;}
+    if(!strcmp(oldtext,text))y=ci(old); // preserve an untouched closure
+    else{
+      K source=newK(-3,strlen(text));S dir=strdup(path);
+      if(source && dir){
+        memcpy(kC(source),text,source->n);S p=strrchr(dir,'.');*p=0;
+        y=reactiveEval(source,sp(dir));
+      }else kerr("wsfull");
+      cd(source);free(dir);
+    }
+    if(!y || fer==2){cd(old);goto done;}
+    if(y->t!=7){cd(old);kerr("function type");goto done;}
+    e=entry(path,1);v=e?columnAt(EV(e),outer):0;
+    K current=cellAt(v,index);int unchanged=current==old;
+    cd(current);cd(old);
+    if(!unchanged){kerr("cell changed");goto done;}
   }else{y=textValue(old,text);cd(old);if(!y)goto done;}
   u=gui_attr(path,"u");
   if(u && u->t!=6){

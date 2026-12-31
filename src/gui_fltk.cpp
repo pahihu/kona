@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "gui_path_cache.h"
 #ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -80,13 +81,14 @@ static void sync_timer();
 static void sync_ipc();
 static void ipc_cb(void*);
 static void release_all();
+static void pause_desktop();
 static void report(const string& s);
 static void edit(const string&,long long,long long,const string&);
 static void action(const string&);
 struct Click {
-    string path,event;long long outer,index,middle;
-    Click(string p,string e,long long o,long long i,long long m=-1):
-        path(std::move(p)),event(std::move(e)),outer(o),index(i),middle(m){}
+    string path,event,popup;long long outer,index,middle;
+    Click(string p,string e,long long o,long long i,long long m=-1,string label=""):
+        path(std::move(p)),event(std::move(e)),popup(std::move(label)),outer(o),index(i),middle(m){}
 };
 static vector<Click> clicks;
 static bool has_attribute(const string& path,const char *name){
@@ -163,6 +165,7 @@ class Grid : public Fl_Table {
     int edit_row=-1,edit_col=-1;
     long long edit_outer=-1,edit_index=-1,edit_type=99;
     string edit_path,edit_origin;
+    Value edit_function;
     static constexpr int cell_height=24;
     static constexpr int header_height=26;
     static constexpr int max_cols=4096;
@@ -194,6 +197,10 @@ class Grid : public Fl_Table {
     }
     bool unchanged(GuiValue v)const {
         char b[4096];
+        if(edit_type==7){
+            if(edit_index<0)return v==edit_function.v;
+            Value item(gui_item(v,edit_index));return item.v==edit_function.v;
+        }
         return cell_type(v,edit_index)==edit_type &&
                gui_text(v,edit_index,b,sizeof b) && edit_origin==b;
     }
@@ -213,8 +220,9 @@ class Grid : public Fl_Table {
         int X,Y,W,H;if(find_cell(CONTEXT_CELL,r,c,X,Y,W,H))return;
         edit_row=r;edit_col=c;edit_path=col.path;edit_outer=col.outer;edit_index=col.index(first+r);
         edit_type=cell_type(col.value.v,edit_index);edit_origin=b;
+        if(edit_type==7)edit_function=Value(edit_index<0?gui_retain(col.value.v):gui_item(col.value.v,edit_index));
         auto it=looks.find({r,c});
-        if(it!=looks.end() && it->second.format_ok)editor->value(it->second.text.c_str());
+        if(edit_type!=7 && it!=looks.end() && it->second.format_ok)editor->value(it->second.text.c_str());
         else editor->value(b);
         editor->resize(X,Y,W,H);editor->position(0,editor->size());
         editor->show();editor->take_focus();
@@ -230,9 +238,10 @@ class Grid : public Fl_Table {
         int mouse=Fl::event_button();
         if(mouse!=FL_LEFT_MOUSE && mouse!=FL_RIGHT_MOUSE)return;
         const char *event=mouse==FL_RIGHT_MOUSE?"kr":Fl::event_clicks()?"kk":"k";
-        if(has_attribute(col.path,event)){
-            string label=click_label(col.path,event);if(!label.empty())report(label);
-            clicks.push_back({col.path,event,col.outer,col.index(g->first+r)});refresh_later();
+        bool action=has_attribute(col.path,event);
+        string label=click_label(col.path,event);
+        if(action || (!label.empty() && strcmp(event,"kk"))){
+            clicks.push_back({col.path,event,col.outer,col.index(g->first+r),-1,label});refresh_later();
         }else if(mouse==FL_LEFT_MOUSE && Fl::event_clicks())g->begin_edit(r,c);
     }
     static void input_cb(Fl_Widget*,void *p) {
@@ -388,7 +397,7 @@ public:
         end();
     }
     void attach(Fl_Scrollbar *s){scroll=s;scroll->callback(scroll_cb,this);}
-    void cancel(){if(editor){editor->hide();edit_row=edit_col=-1;}}
+    void cancel(){if(editor){editor->hide();edit_row=edit_col=-1;edit_function=Value();}}
     void clear_values(){for(auto& c:columns)c.value=Value();}
     void bind(vector<Column> next) {
         if(edit_col>=0 && (edit_col>=(int)next.size() ||
@@ -450,7 +459,13 @@ class Plot : public Fl_Widget {
     struct BucketColors {PointColor point[4];};
     vector<Column> columns;
     vector<Series> series;
+    string graph_path;
+    vector<string> xlabels,ylabels;
+    int x_ticks=0,y_ticks=0;
+    double tick_left=0,tick_right=0;
+    bool tick_ready=false;
     vector<vector<Bucket>> samples;
+    vector<GuiPathCache> paths;
     // Allocate style storage only for series with point attributes.
     // Four representatives per pixel: first, last, min and max.
     vector<vector<BucketColors>> point_colors;
@@ -499,20 +514,24 @@ class Plot : public Fl_Widget {
         if(!values_available || !valid)return;
         width=std::max(1,std::min(4096,width));
         if(sample_width==width)return;
-        sample_width=width;samples.clear();point_colors.clear();scanned=styled_points=0;
+        sample_width=width;samples.clear();paths.clear();point_colors.clear();scanned=styled_points=0;
         // Keep the cache proportional to the screen rather than the data.
         for(auto& s:series){
-            samples.emplace_back(width);
-            auto& cache=samples.back();long long n=length(s),begin=0,end=n;
+            samples.emplace_back(width);paths.emplace_back();
+            auto& cache=samples.back();auto& path=paths.back();long long n=length(s),begin=0,end=n;
+            bool unordered_line=!s.sorted && s.style==Style::line;
+            long long chunk=n>0?(n-1)/width+1:1,run=0;
             if(s.sorted){begin=bound(s,n,left,false);end=bound(s,n,right,true);}
             scanned+=(unsigned long long)(end-begin);
             for(long long i=begin;i<end;i++){
-                double a,b;if(!point(s,i,a,b))continue;
+                double a,b;if(!point(s,i,a,b)){++run;continue;}
                 double f=fraction(a,xmin,xmax);
+                if(unordered_line)path.add(i/chunk,{f,fraction(b,ymin,ymax),i,run});
                 if(f<left || f>right)continue;
                 int px=std::min(width-1,std::max(0,(int)((f-left)/(right-left)*width)));
                 cache[px].add(b,i);
             }
+            path.finish();
             point_colors.emplace_back();
             if(!s.point_fg&&!s.point_bg)continue;
             auto& colors=point_colors.back();colors.resize(width);
@@ -568,6 +587,7 @@ class Plot : public Fl_Widget {
         const auto& col=columns[series[chosen].y];selected_path=col.path;selected_outer=col.outer;selected_middle=col.middle;
         point(series[chosen],index,selected_x,selected_y);
         char b[160];snprintf(b,sizeof b,"[%lld] x=%.8g y=%.8g",index,selected_x,selected_y);
+        string popup;
         if(notify){
             string label=event?click_label(col.path,event):"";
             string detail=b;
@@ -576,11 +596,12 @@ class Plot : public Fl_Widget {
                 gui_format_at(col.path.c_str(),col.outer,col.middle,index,col.value.v,formatted,sizeof formatted);
                 detail+=" "+string(formatted);
             }
-            report((label.empty()?series[chosen].label:label)+" "+detail);
+            if(!label.empty())popup=label+" "+detail;
+            else report(series[chosen].label+" "+detail);
         }
         redraw();
-        if(notify && event && has_attribute(col.path,event)){
-            clicks.push_back({col.path,event,col.outer,col.index(index),col.middle});refresh_later();return true;
+        if(notify && event && (!popup.empty() || has_attribute(col.path,event))){
+            clicks.push_back({col.path,event,col.outer,col.index(index),col.middle,popup});refresh_later();return true;
         }
         return false;
     }
@@ -614,17 +635,39 @@ public:
     void clear_values(){values_available=false;drag=false;for(auto& c:columns)c.value=Value();}
     void prepare(){
         layout_pending=false;
-        Area a=area();if(a.R>a.L)reduce(a.R-a.L);redraw();
+        Area a=area();
+        if(a.R>a.L && a.B>a.T){
+            reduce(a.R-a.L);
+            int nx=(a.R-a.L)>=420?4:(a.R-a.L)>=220?2:1,ny=(a.B-a.T)>=120?4:1;
+            if(values_available && valid && (!tick_ready || nx!=x_ticks || ny!=y_ticks || tick_left!=left || tick_right!=right)){
+                x_ticks=nx;y_ticks=ny;tick_left=left;tick_right=right;tick_ready=true;
+                auto labels=[&](vector<string>& out,int ticks,double lo,double hi,double l,double r,const char* name){
+                    out.clear();bool custom=has_attribute(graph_path,name);
+                    for(int i=0;i<=ticks;i++){
+                        if(lo==hi && i!=0)break;
+                        double f=lo==hi?.5:(double)i/ticks,v=interpolate(lo,hi,l+(r-l)*f);
+                        char label[256];
+                        if(!custom || !gui_axis_format(graph_path.c_str(),name,v,label,sizeof label))
+                            snprintf(label,sizeof label,"%.5g",v);
+                        out.emplace_back(label);
+                    }
+                };
+                labels(xlabels,nx,xmin,xmax,left,right,"xf");
+                labels(ylabels,ny,ymin,ymax,0,1,"yf");
+            }
+        }
+        redraw();
     }
     void resize(int X,int Y,int W,int H) override{
-        bool changed=W!=w();Fl_Widget::resize(X,Y,W,H);
+        bool changed=W!=w() || H!=h();Fl_Widget::resize(X,Y,W,H);
         // During a data refresh Pane::prepare runs after final layout;
         // avoid reducing a large series at intermediate widget widths.
         if(changed && !layout_pending)prepare();
     }
     void bind(vector<Column> c,const string& path,bool independent){
         double old_min=xmin,old_max=xmax;bool old_valid=valid;
-        columns=std::move(c);series.clear();samples.clear();point_colors.clear();valid=false;sample_width=0;
+        columns=std::move(c);series.clear();samples.clear();paths.clear();point_colors.clear();valid=false;sample_width=0;
+        graph_path=path;tick_ready=false;xlabels.clear();ylabels.clear();
         values_available=true;layout_pending=true;
         background=FL_WHITE;unsigned rgb;
         Value bg(gui_attr(path.c_str(),"bg"));
@@ -649,9 +692,6 @@ public:
                 else{xmin=std::min(xmin,a);xmax=std::max(xmax,a);ymin=std::min(ymin,b);ymax=std::max(ymax,b);}
                 if(s.style==Style::stem)stem=true;
             }
-            // Pixel buckets cannot represent arbitrary path order in a
-            // connected XY line; render unordered X as scatter instead.
-            if(!s.sorted && s.style==Style::line)s.style=Style::points;
         }
         if(stem){ymin=std::min(ymin,0.);ymax=std::max(ymax,0.);}
         if(!old_valid || old_min!=xmin || old_max!=xmax){left=0;right=1;}
@@ -718,10 +758,13 @@ public:
         return point_colors[0].data()==cache&&styled_points==count;
     }
     bool check_zoom(){
+        if(xlabels.empty()||xlabels.front()!="X"||ylabels.empty()||ylabels.front()!="0")return false;
         if(!valid || series.size()!=2 || !series[0].sorted || series[1].sorted ||
-           series[0].style!=Style::line || series[1].style!=Style::points)return false;
+           series[0].style!=Style::line || series[1].style!=Style::line ||
+           paths[1].points.size()!=3 || paths[1].points[0].index!=0 ||
+           paths[1].points[1].index!=1 || paths[1].points[0].x<=paths[1].points[1].x)return false;
         viewport(.99,1);
-        if(scanned>1010||scanned<995)return false;
+        if(xlabels.empty()||xlabels.back()!="X"||scanned>1010||scanned<995)return false;
         long long start=-1,end=-1;
         for(auto& b:samples[0])if(b.start>=0){if(start<0)start=b.start;end=b.end;}
         return start==99000 && end==99999;
@@ -779,23 +822,25 @@ public:
         // No interpreter reads or sample rebuilds in paint, even if a
         // modal debugger prompt has released the owning K snapshots.
         auto py=[&](double v){return B-(int)(fraction(v,ymin,ymax)*(B-T));};
-        fl_font(FL_HELVETICA,11);char label[64];
-        int ticks=(B-T)>=120?4:1;
-        for(int i=0;i<=ticks;i++){
+        fl_font(FL_HELVETICA,11);
+        int ticks=y_ticks;
+        for(int i=0;i<(int)ylabels.size();i++){
             if(ymin==ymax && i!=0)continue;
             double f=ymin==ymax?.5:(double)i/ticks;
             int Y=B-(int)(f*(B-T));
             fl_color(fl_color_average(ink,background,.17f));fl_line(L,Y,R,Y);
-            fl_color(ink);snprintf(label,sizeof label,"%.5g",interpolate(ymin,ymax,f));
-            fl_draw(label,x()+4,Y+(i==ticks?8:0));
+            fl_color(ink);
+            fl_push_clip(x()+2,T-12,L-x()-4,B-T+24);
+            fl_draw(ylabels[i].c_str(),x()+4,Y+(i==ticks?8:0));
+            fl_pop_clip();
         }
-        ticks=(R-L)>=420?4:(R-L)>=220?2:1;
-        for(int i=0;i<=ticks;i++){
+        ticks=x_ticks;
+        for(int i=0;i<(int)xlabels.size();i++){
             if(xmin==xmax && i!=0)continue;
             double f=xmin==xmax?.5:(double)i/ticks;
             int X=L+(int)(f*(R-L));
             fl_color(fl_color_average(ink,background,.17f));fl_line(X,T,X,B);
-            fl_color(ink);snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,left+(right-left)*f));
+            fl_color(ink);const char* label=xlabels[i].c_str();
             int width=(int)fl_width(label);fl_draw(label,std::max(L,std::min(R-width,X-width/2)),B+18);
         }
         fl_color(ink);fl_line(L,T,L,B,R,B);
@@ -803,17 +848,33 @@ public:
         for(size_t c=0;c<samples.size();c++){
             fl_color(series[c].color);
             if(legend<R-20){fl_draw(series[c].label.c_str(),legend,y()+16);legend+=(int)fl_width(series[c].label.c_str())+18;}
+            bool unordered_line=!series[c].sorted && series[c].style==Style::line;
+            if(unordered_line){
+                const auto& points=paths[c].points;
+                auto px=[&](double v){return L+(int)((v-left)/(right-left)*std::max(0,R-L-1));};
+                auto norm_y=[&](double v){return B-(int)(v*(B-T));};
+                fl_push_clip(L,T,R-L+1,B-T+1);
+                for(size_t i=0;i<points.size();++i){
+                    const auto& p=points[i];
+                    if(p.x>=left&&p.x<=right)fl_rectf(px(p.x)-1,norm_y(p.y)-1,3,3);
+                    if(!i||points[i-1].run!=p.run)continue;
+                    double a=points[i-1].x,b=points[i-1].y,q=p.x,z=p.y;
+                    if(gui_clip_path(left,right,a,b,q,z))fl_line(px(a),norm_y(b),px(q),norm_y(z));
+                }
+                fl_pop_clip();
+            }
             int lastx=0,lasty=0;long long last=-2;
             for(int px=0;px<sample_width;px++){
                 const auto& b=samples[c][px];if(b.start<0)continue;
                 int X=L+(int)((long long)px*(R-L)/sample_width),Y=py(b.last);
                 if(series[c].style==Style::stem)
                     fl_line(X,py(std::min(0.,b.lo)),X,py(std::max(0.,b.hi)));
-                else if(b.lo==b.hi)fl_rectf(X-1,Y-1,3,3);
-                else fl_line(X,py(b.lo),X,py(b.hi));
-                // Connect only adjacent original indices of ordered series.
-                // Arbitrarily ordered real X values are rendered as scatter.
-                if(series[c].style==Style::line && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
+                else if(!unordered_line){
+                    if(b.lo==b.hi)fl_rectf(X-1,Y-1,3,3);
+                    else fl_line(X,py(b.lo),X,py(b.hi));
+                }
+                // Connect adjacent original indices only on the ordered path.
+                if(!unordered_line && series[c].style==Style::line && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
                 if(c<point_colors.size()&&!point_colors[c].empty()){
                     double ys[]={b.first,b.last,b.lo,b.hi};
                     long long ids[]={b.start,b.end,b.lo_index,b.hi_index};
@@ -1163,7 +1224,17 @@ static void release_all(){for(auto *d:views)d->clear_values();}
 static void refresh(){
     if(modal_io)return;
     vector<Click> events;events.swap(clicks);
-    for(auto& e:events){release_all();if(!gui_click_at(e.path.c_str(),e.outer,e.middle,e.index,e.event.c_str()))report(gui_error());}
+    for(auto& e:events){
+        release_all();
+        if(!e.popup.empty()){
+            // A nested FLTK event loop must not run K or drain requests
+            // while the click's original index/action is pending.
+            pause_desktop();modal_io=true;
+            fl_message("%s",e.popup.c_str());
+            modal_io=false;
+        }
+        if(!gui_click_at(e.path.c_str(),e.outer,e.middle,e.index,e.event.c_str()))report(gui_error());
+    }
     release_all();
     // Formula reads may enqueue additional shows. Process each batch
     // outside evaluation and deduplicate by canonical path.
@@ -1562,7 +1633,7 @@ static int layout_test(){
         "named.a:(0 2 4;10 20 30)","named.b:(1 3;40 50)","named..c:`plot","named..style:`line",
         "named..bg:202020","named.a..l:\"First\"","named.a..fg:0 990000","named.b..style:`stem",
         "named.a..k:\".k.clicked:_i\"","named.a..kl:\"Selected\"","named.a..klr:\"Inspect\"",
-        "zoom.a:(!100000;!100000)","zoom.b:(3 1 2;7 8 9)","zoom..c:`plot","zoom..style:`line",
+        "zoom.a:(!100000;!100000)","zoom.b:(3 1 2;7 8 9)","zoom..c:`plot","zoom..style:`line","zoom..xf:{[]\"X\"}","zoom..yf:{x}",
         "duplicates:(0 1 1 2;0 10 20 30)","duplicates..c:`plot",
         "gaps:(1;_n;2.5;_n;4)","gaps..c:`chart",
         "colored:1","colored..c:`check","colored..l:\"\"","colored..bg:202020","colored..fg:990000",
@@ -1610,6 +1681,7 @@ static int layout_test(){
     Display named(".k.named");named.update();
     if(!named.pane->plot || !named.pane->plot->check_independent() || clicks.size()!=1 ||
        clicks[0].path!=".k.named.a" || clicks[0].outer!=1 || clicks[0].index!=1 ||
+       clicks[0].popup.find("Selected [1]")!=0 ||
        click_label(".k.named.a","k")!="Selected" || click_label(".k.named.a","kr")!="Inspect"){
         fprintf(stderr,"GUI independent plot/style/index test failed\n");return 1;
     }

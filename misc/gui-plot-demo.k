@@ -19,3 +19,12 @@ gaps:(1;_n;2.5;_n;4)
 gaps..c:`chart
 gaps..l:"Mixed numeric series with missing values"
 `show$`curves`selected`gaps
+
+/ Connected unordered XY with source-order turns and custom tick functions.
+path:(0 3 1 4 0;0 2 4 0 0)
+path..c:`plot
+path..style:`line
+path..xf:{($x)," s"}
+path..yf:{($x)," V"}
+path..kl:"Selected vertex"
+`show$`path

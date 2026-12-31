@@ -195,7 +195,7 @@ src/kc.gui.o src/kx.gui.o src/c.gui.o src/p.gui.o: src/kr.h
 src/c.gui.o src/kx.gui.o src/km.gui.o src/v.gui.o src/vd.gui.o: src/reactive.h
 
 src/gui.o: src/gui.c src/gui.h src/reactive.h
-src/gui_fltk.o: src/gui_fltk.cpp src/gui.h
+src/gui_fltk.o: src/gui_fltk.cpp src/gui.h src/gui_path_cache.h
 	$(CXX) -O2 $(CXXFLAGS) -std=c++11 $(FLTK_CXXFLAGS) -c -o $@ $<
 
 .PHONY: test-gui
@@ -205,6 +205,12 @@ test-gui: src/kbuild.h $(GUI_OBJS)
 	./k_gui_test
 	KONA_NO_IR=1 ./k_gui_test
 	$(RM) k_gui_test k_gui_test.exe
+
+.PHONY: test-gui-path
+test-gui-path:
+	$(CXX) $(CXXFLAGS) -std=c++11 -Isrc tests/gui-path.cpp -o k_gui_path_test
+	./k_gui_path_test
+	$(RM) k_gui_path_test k_gui_path_test.exe
 
 .PHONY: test-gui-notebook
 test-gui-notebook: $(GUI_BIN)
@@ -238,7 +244,7 @@ install:
 	install k $(PREFIX)/bin/k
 
 clean:
-	$(RM) k kgui kgui-static k_gui_test k_gui_ipc_test k_test k_pool_test *.exe src/kbuild.h
+	$(RM) k kgui kgui-static k_gui_test k_gui_ipc_test k_gui_path_test k_test k_pool_test *.exe src/kbuild.h
 	$(RM) src/*.o src/win/*.o
 	$(RM) -r k.dSYM k_test.dSYM 
 	$(RM) kapi-test k_dyn

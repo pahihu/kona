@@ -1189,3 +1189,18 @@ when their semantics and context are identical to the general application.
   Paint must not read K or run callbacks. For independent unnamed XY
   pairs, callbacks use the root path with (pair;coordinate;row) indices;
   preserve existing named and shared-X indices.
+
+- Unordered XY line style keeps source order in a separate bounded
+  consecutive-block cache (first/last and X/Y extrema), with missing-value
+  run IDs and viewport clipping. Never sort vertices or replace the sorted
+  X binary-search fast path. Picking retains the original per-X bucket
+  indices. Run make test-gui-path without FLTK.
+- Axis formatting (graph ..xf/..yf) is a bounded tick preparation callback;
+  never evaluate a formatter from paint. Keep cached labels after releasing
+  snapshots. Click-label popups are deferred: pause refresh, timers and
+  IPC during the modal loop, then perform the native click action once.
+- Function cells display bounded brace or dispatch-only source; explicit
+  single-cell replacement evaluates in the owner's directory and requires
+  a function result. Re-resolve the binding and verify the original
+  function identity before amendment. No function evaluation during paste
+  preflight or paint. Other function representations remain read-only.
