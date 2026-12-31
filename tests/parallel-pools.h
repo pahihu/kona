@@ -180,6 +180,53 @@ Z I cachedPoolTest(void){
   K after=mstat();if(kI(after)[0]!=used || kI(after)[2]!=mapped)ok=0;cd(after);
   R ok;
 }
+// Darwin secondary pthreads normally have a 512 KiB stack. Exercise
+// formatting there even on hosts whose default pthread stack is larger.
+Z void *formatStackWorker(void *arg)
+{
+  I *ok=arg;
+  parallelPoolEnter();
+  K input=newK(0,4);
+  kK(input)[0]=Ki(42);
+  kK(input)[1]=newK(-1,3);
+  kK(input)[2]=newK(-1,5);
+  kK(input)[3]=newK(-1,0);
+  I narrow[]={II-1,II,II-1},wide[]={-II,0,-II,65536,II};
+  memcpy(kI(kK(input)[1]),narrow,sizeof(narrow));
+  memcpy(kI(kK(input)[2]),wide,sizeof(wide));
+  K z=format(input);
+  *ok=z && z->t==0 && z->n==4;
+  if(*ok){
+    K a=kK(z)[1],b=kK(z)[2],empty=kK(z)[3];
+    *ok=!strcmp(kC(kK(z)[0]),"42") && a->t==0 && a->n==3 &&
+      b->t==0 && b->n==5 && empty->t==0 && !empty->n;
+    if(*ok){
+      DO(3,C expected[32];snprintf(expected,sizeof(expected),"%lld",narrow[i]);
+        if(strcmp(kC(kK(a)[i]),expected))*ok=0;)
+      DO(5,C expected[32];snprintf(expected,sizeof(expected),"%lld",wide[i]);
+        if(strcmp(kC(kK(b)[i]),expected))*ok=0;)
+      if(kK(a)[0]!=kK(a)[2] || kK(b)[0]!=kK(b)[2])*ok=0;
+    }
+  }
+  cd(z);cd(input);
+  parallelPoolLeave();
+  R 0;
+}
+Z I formatStackTest(void)
+{
+  pthread_attr_t attr;
+  if(pthread_attr_init(&attr))R 0;
+  if(pthread_attr_setstacksize(&attr,512*1024)){
+    pthread_attr_destroy(&attr);R 0;
+  }
+  pthread_t thread;I ok=0;
+  parallelPoolBegin();
+  I started=!pthread_create(&thread,&attr,formatStackWorker,&ok);
+  pthread_attr_destroy(&attr);
+  if(started && pthread_join(thread,0))abort();
+  parallelPoolEnd();
+  R started && ok;
+}
 Z I testsParallelPools(void)
 {
   PoolTest jobs[4]={0};pthread_t threads[4];I started=0,ok=1;
@@ -197,5 +244,6 @@ Z I testsParallelPools(void)
   I refs=sharedRefTest();
   I cow=sharedCowTest();
   I cache=cachedPoolTest();
-  R started==4&&ok&&accounting&&refs&&cow&&cache;
+  I formatting=formatStackTest();
+  R started==4&&ok&&accounting&&refs&&cow&&cache&&formatting;
 }

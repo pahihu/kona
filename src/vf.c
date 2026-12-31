@@ -171,21 +171,32 @@ K format(K a)
   else if(4==at)R formatS(*kS(a));
   else if(2==at)R formatF(*kF(a),PP,0);
   else if(1==at)R formatI(*kI(a));
-  z=newK(0,an);
-  if     ( 0==at)DO(an, kK(z)[i]=format (kK(a)[i]))
-  else if(-1==at){
-    K str[65536]; I minI=*kI(a);
-    DO(an, I u=kI(a)[i];if(u<minI)minI=u)
-    memset(str,0,65536*sizeof(K));
+  U(z=newK(0,an))
+  if     ( 0==at)DO(an, if(!(kK(z)[i]=format(kK(a)[i]))){cd(z);R 0;})
+  else if(-1==at && an){
+    // A 65536-pointer automatic array exceeds a Darwin worker's default
+    // stack (512 KiB on 64-bit). Keep the optional cache on the heap,
+    // sized to the actual range, with a bounded maximum.
+    I minI=*kI(a),maxI=minI;
+    DO(an,I u=kI(a)[i];if(u<minI)minI=u;if(u>maxI)maxI=u;)
+    size_t n=(size_t)MIN((uI)65535,(uI)maxI-(uI)minI)+1;
+    K *str=an>1?calloc(n,sizeof(K)):0;
     DO(an,
-        I u=kI(a)[i];if(minI<=u&&u<minI+65536){
-          I x=u-minI;
-          if(!str[x])kK(z)[i]=(str[x]=formatI(u));
-	  else kK(z)[i]=ci(str[x]);
-        } else kK(z)[i]=formatI(u))
+      // Unsigned distance avoids overflow at either integer extreme.
+      uI x=(uI)kI(a)[i]-(uI)minI;
+      K v;
+      if(str && x<n && str[x])v=ci(str[x]);
+      else{
+        v=formatI(kI(a)[i]);
+        if(!v){free(str);cd(z);R 0;}
+        if(str && x<n)str[x]=v; // borrowed from the result list
+      }
+      kK(z)[i]=v;
+    )
+    free(str); // allocation failure simply disables the optional cache
   }
-  else if(-2==at)DO(an, kK(z)[i]=formatF(kF(a)[i],PP,0))
-  else if(-4==at)DO(an, kK(z)[i]=formatS(kS(a)[i]))
+  else if(-2==at)DO(an, if(!(kK(z)[i]=formatF(kF(a)[i],PP,0))){cd(z);R 0;})
+  else if(-4==at)DO(an, if(!(kK(z)[i]=formatS(kS(a)[i]))){cd(z);R 0;})
   R z;
 }
 
