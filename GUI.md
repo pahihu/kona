@@ -100,9 +100,17 @@ can occur after its own amendment was applied.
 - `chart`: line series plotted against their zero-based indices.
   `plot`: coordinate scatter series: first numeric column is X,
   subsequent columns are independent Y series sharing X. A single
-  vector remains an indexed line series. Null and infinite coordinates
-  are skipped; ragged X/Y pairs stop at the shorter column. Up to 32
-  series. The axes show numeric bounds and the legend identifies series.
+  vector remains an indexed line series. A dictionary whose displayed
+  children are all two-column lists of coordinate vectors instead
+  supplies independent named (X;Y) pairs, each with its own X coordinate vector.
+  For example, ``p.a:(0 1 2;10 20 30);p.b:(0 2;3 4);p..c:`plot``
+  plots two series; its Y callback addresses are `p.a` and `p.b`
+  with `_i=(1;row)`. For ordinary shared-X columns the previous
+  representation and callback indices are unchanged.
+  Mixed general lists of numeric atoms are accepted as series;
+  nonnumeric, null and infinite items are skipped. Ragged X/Y pairs
+  stop at the shorter column. Up to 32 series.
+  The axes show numeric ticks and the legend identifies series.
   Wheel zooms horizontally around the cursor; drag pans; double-click
   resets the horizontal view unless a selected point defines a double-
   click action. Click near a point to mark it and report the original
@@ -110,13 +118,23 @@ can occur after its own amendment was applied.
   nearby pixel buckets (first, last, minimum, maximum), so a dense plot
   does not promise the exact nearest hidden point. Click callbacks use
   the Y series binding and actual source index. Static series-level
-  `..fg` overrides the palette. Dictionary `..l` labels name table
-  columns and plot series. The range is reset on a change to the X
-  bounds. Dense samples retain per-pixel extrema and the indexed line
-  does not connect across missing values. Ordinary repaint reuses
-  bounded reduced samples; evaluation refresh recalculates bounds and
-  prepares new samples. Zooming an arbitrary XY series may scan it
-  again; indexed series reduce only the visible interval.
+  `..fg` overrides the palette. A graph-level integer `..bg` sets
+  the plot background. The optional Kona extension `..style` accepts
+  the symbols `line`, `points` and `stem` (vertical lines to zero).
+  A graph-level setting supplies the default for its series, and a
+  series binding can override it. The default is line for indexed
+  series and scatter for XY series; unordered or nonfinite X values
+  fall back to scatter if line is requested. Stem style includes zero
+  in the Y range. Dictionary `..l` labels name table columns and plot
+  series. The range is reset on a change to the X bounds. Dense samples
+  retain per-pixel extrema; ordered lines do not connect across
+  missing indices between pixel buckets. Ordinary repaint uses only
+  the prepared cache, even while K is suspended and the owning data
+  references have been released. Evaluation refresh recalculates
+  bounds. Monotonically increasing (or equal), finite X coordinates
+  use binary searches to delimit the visible interval before reduction.
+  Unordered or missing X coordinates still require a scan. The same
+  bounded cache is used for picking. No new graph library is required.
 - `form`: embedded recursive child displays. A dictionary defaults to
   `form` if an immediate child has a non-data display class (including
   one recursively inferred as a form); otherwise it is a column
@@ -169,6 +187,12 @@ metrics.
   in the owner's directory on a left click, double click, or right
   click respectively. A custom double-click action replaces default
   double-click editing; Enter still starts the editor.
+- `..kl` and `..klr`: optional text labels for left/double and right
+  click actions on table cells or plot points. Kona displays them in
+  the console's Result field as feedback (with coordinates for a plot).
+  This is a practical interpretation of the K click-label attributes,
+  not a claim of exact historical popup/menu behavior. The label
+  does not change the event, indices or action expression.
 - `..g` (validation) and `..u` (update): retain native typed
   conversion, validation and amendment behavior. Validation gets the
   literal edited text and amendment context, not generated source code.
@@ -238,17 +262,21 @@ amendments, format/color/editability functions, clicks, automatic forms
 and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
 identity, matrix copy/paste, quoted TSV, dictionary buttons, display
-request order, coordinate sample cache/picking and console preview/output bounds
+request order, coordinate sample cache/picking, independent series,
+graph styles, sorted zoom and gaps, and console preview/output bounds
 without showing windows. Bridge tests also cover paste preflight,
 trigger-induced conflicts, native callbacks and partial completion, plus scripted
 console output, input, nested suspension, resume, stepping and abort. Actual interaction and
 the macOS and Windows backends require testing on the target systems.
 
 See also `misc/gui-events-demo.k` for keyboard callbacks, point picking
-and a dictionary of show/hide buttons.
+and a dictionary of show/hide buttons; `misc/gui-plot-demo.k` demonstrates
+independent series, styles, missing samples and click labels.
 
-Next priorities: remaining K2 attribute semantics (including click labels),
-more complete chart and plot data shapes/styling, interactive desktop
-qualification, and native packaging.
+Next priorities: native desktop packaging, interactive qualification,
+and further K2 compatibility where a demonstrated application needs it.
+Dynamic per-point graph formatting/colors, arbitrary connected
+unordered XY paths and exact historical click-label presentation are
+not implemented.
 
 Compatibility references: [K user manual, display classes](https://nsl.com/k/k2/k295/kusrlite.pdf#page=46) and [K graphical-display attribute overview](https://habr.com/en/articles/205844/).

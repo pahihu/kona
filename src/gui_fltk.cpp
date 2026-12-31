@@ -66,6 +66,12 @@ static bool has_attribute(const string& path,const char *name){
     Value a(gui_attr(path.c_str(),name));return a.v && gui_type(a.v)!=6;
 }
 static Fl_Color color_rgb(unsigned rgb){return fl_rgb_color((rgb>>16)&255,(rgb>>8)&255,rgb&255);}
+static string click_label(const string& path,const char *event){
+    if(strcmp(event,"k") && strcmp(event,"kk") && strcmp(event,"kr"))return "";
+    Value label(gui_attr(path.c_str(),!strcmp(event,"kr")?"klr":"kl"));
+    return gui_type(label.v)==-3 || gui_type(label.v)==3?text(label.v):"";
+}
+
 
 struct Column {
     string path,label;
@@ -198,6 +204,7 @@ class Grid : public Fl_Table {
         if(mouse!=FL_LEFT_MOUSE && mouse!=FL_RIGHT_MOUSE)return;
         const char *event=mouse==FL_RIGHT_MOUSE?"kr":Fl::event_clicks()?"kk":"k";
         if(has_attribute(col.path,event)){
+            string label=click_label(col.path,event);if(!label.empty())report(label);
             clicks.push_back({col.path,event,col.outer,col.index(g->first+r)});refresh_later();
         }else if(mouse==FL_LEFT_MOUSE && Fl::event_clicks())g->begin_edit(r,c);
     }
@@ -397,7 +404,11 @@ public:
 };
 
 class Plot : public Fl_Widget {
-    struct Series {size_t y,x;string label;Fl_Color color;};
+    enum class Style {line,points,stem};
+    struct Series {
+        size_t y,x;string label;Fl_Color color;Style style;
+        bool sorted;
+    };
     struct Bucket {
         double lo=0,hi=0,first=0,last=0;
         long long start=-1,end=-1,lo_index=-1,hi_index=-1;
@@ -411,7 +422,10 @@ class Plot : public Fl_Widget {
     vector<Column> columns;
     vector<Series> series;
     vector<vector<Bucket>> samples;
-    bool chart,valid=false,drag=false;
+    bool chart,valid=false,drag=false,values_available=false,layout_pending=false;
+    Fl_Color background=FL_WHITE;
+    unsigned long long scanned=0;
+    double selected_x=0,selected_y=0;
     int drag_y=0;
     size_t selected=size_t(-1);long long selected_index=-1;
     string selected_path;long long selected_outer=-1;
@@ -425,27 +439,40 @@ class Plot : public Fl_Widget {
         return (v*.5-lo*.5)/(hi*.5-lo*.5);
     }
     static double interpolate(double lo,double hi,double f){return lo*(1-f)+hi*f;}
-    bool point(const Series& s,long long i,double& a,double& b)const{
-        if(!gui_number(columns[s.y].value.v,i,&b))return false;
+    bool coordinate(const Series& s,long long i,double& a)const{
         if(s.x==no_x){a=(double)i;return true;}
         return gui_number(columns[s.x].value.v,i,&a);
+    }
+    bool point(const Series& s,long long i,double& a,double& b)const{
+        return coordinate(s,i,a)&&gui_number(columns[s.y].value.v,i,&b);
     }
     long long length(const Series& s)const{
         long long n=gui_count(columns[s.y].value.v);
         return s.x==no_x?n:std::min(n,gui_count(columns[s.x].value.v));
     }
+    // Only monotonic, finite X columns qualify for a binary-search window.
+    // Search in normalized coordinates, exactly as reduction does.
+    long long bound(const Series& s,long long n,double edge,bool upper)const{
+        long long low=0,high=n;
+        while(low<high){
+            long long mid=low+(high-low)/2;double a=0;
+            coordinate(s,mid,a);
+            double f=fraction(a,xmin,xmax);
+            if(f<edge || (upper && f==edge))low=mid+1;else high=mid;
+        }
+        return low;
+    }
     void reduce(int width){
+        if(!values_available || !valid)return;
         width=std::max(1,std::min(4096,width));
         if(sample_width==width)return;
-        sample_width=width;samples.clear();
+        sample_width=width;samples.clear();scanned=0;
         // Keep the cache proportional to the screen rather than the data.
         for(auto& s:series){
             samples.emplace_back(width);
             auto& cache=samples.back();long long n=length(s),begin=0,end=n;
-            if(s.x==no_x){
-                begin=(long long)std::max(0.,std::floor(interpolate(xmin,xmax,left)));
-                end=(long long)std::min((double)n,std::ceil(interpolate(xmin,xmax,right))+1);
-            }
+            if(s.sorted){begin=bound(s,n,left,false);end=bound(s,n,right,true);}
+            scanned+=(unsigned long long)(end-begin);
             for(long long i=begin;i<end;i++){
                 double a,b;if(!point(s,i,a,b))continue;
                 double f=fraction(a,xmin,xmax);
@@ -457,14 +484,16 @@ class Plot : public Fl_Widget {
     }
     struct Area {int L,R,T,B;};
     Area area()const {return {x()+65,x()+w()-15,y()+28,y()+h()-35};}
-    bool pixel(const Series& s,long long i,const Area& a,int& X,int& Y)const{
-        double q,z;if(!point(s,i,q,z))return false;
+    bool pixel_at(double q,double z,const Area& a,int& X,int& Y)const{
         double f=fraction(q,xmin,xmax);if(f<left||f>right)return false;
         X=a.L+(int)((f-left)/(right-left)*std::max(0,a.R-a.L-1));
         Y=a.B-(int)(fraction(z,ymin,ymax)*(a.B-a.T));return true;
     }
+    bool pixel(const Series& s,long long i,const Area& a,int& X,int& Y)const{
+        double q,z;return point(s,i,q,z)&&pixel_at(q,z,a,X,Y);
+    }
     bool pick(int X,int Y,const char *event,bool notify=true){
-        Area a=area();if(!valid||a.R<=a.L||a.B<=a.T||X<a.L-4||X>a.R+4||Y<a.T-4||Y>a.B+4)return false;
+        Area a=area();if(!values_available||!valid||a.R<=a.L||a.B<=a.T||X<a.L-4||X>a.R+4||Y<a.T-4||Y>a.B+4)return false;
         reduce(a.R-a.L);
         int px=(int)((long long)(X-a.L)*sample_width/std::max(1,a.R-a.L));
         int radius=2+(int)((long long)12*sample_width/std::max(1,a.R-a.L));
@@ -483,48 +512,88 @@ class Plot : public Fl_Widget {
         if(chosen==size_t(-1)){selected=size_t(-1);selected_index=-1;selected_path.clear();redraw();return false;}
         selected=chosen;selected_index=index;
         const auto& col=columns[series[chosen].y];selected_path=col.path;selected_outer=col.outer;
-        double q,z;point(series[chosen],index,q,z);
-        char b[160];snprintf(b,sizeof b,"[%lld] x=%.8g y=%.8g",index,q,z);
-        if(notify)report(series[chosen].label+" "+b);
+        point(series[chosen],index,selected_x,selected_y);
+        char b[160];snprintf(b,sizeof b,"[%lld] x=%.8g y=%.8g",index,selected_x,selected_y);
+        if(notify){
+            string label=event?click_label(col.path,event):"";
+            report((label.empty()?series[chosen].label:label)+" "+b);
+        }
         redraw();
         if(notify && event && has_attribute(col.path,event)){
             clicks.push_back({col.path,event,col.outer,col.index(index)});refresh_later();return true;
         }
         return false;
     }
-    void add_series(size_t y,size_t x){
+    void add_series(size_t y,size_t x,const string& default_style){
         const Fl_Color colors[]={FL_BLUE,FL_RED,FL_DARK_GREEN,FL_MAGENTA,FL_DARK_CYAN};
         auto& c=columns[y];Fl_Color color=colors[series.size()%5];
         Value fg(gui_attr(c.path.c_str(),"fg"));unsigned rgb;
         if(fg.v && gui_type(fg.v)!=7 && gui_color(c.path.c_str(),c.outer,-1,c.value.v,"fg",&rgb))color=color_rgb(rgb);
-        series.push_back({y,x,c.label,color});
+        string configured=attribute(c.path,"style");
+        if(configured.empty())configured=default_style;
+        Style mode=x==no_x?Style::line:Style::points;
+        if(configured=="line")mode=Style::line;
+        else if(configured=="points")mode=Style::points;
+        else if(configured=="stem")mode=Style::stem;
+        series.push_back({y,x,c.label,color,mode,true});
     }
     void viewport(double l,double r){
         double span=std::max(1.e-9,std::min(1.,r-l));
         double next=std::max(0.,std::min(1.-span,l)),end=next+span;
         if(left==next && right==end)return;
-        left=next;right=end;sample_width=0;redraw();
+        left=next;right=end;sample_width=0;prepare();
     }
 public:
     Plot(int X,int Y,int W,int H,bool c):Fl_Widget(X,Y,W,H),chart(c){}
-    void clear_values(){for(auto& c:columns)c.value=Value();}
-    void bind(vector<Column> c){
+    void clear_values(){values_available=false;drag=false;for(auto& c:columns)c.value=Value();}
+    void prepare(){
+        layout_pending=false;
+        Area a=area();if(a.R>a.L)reduce(a.R-a.L);redraw();
+    }
+    void resize(int X,int Y,int W,int H) override{
+        bool changed=W!=w();Fl_Widget::resize(X,Y,W,H);
+        // During a data refresh Pane::prepare runs after final layout;
+        // avoid reducing a large series at intermediate widget widths.
+        if(changed && !layout_pending)prepare();
+    }
+    void bind(vector<Column> c,const string& path,bool independent){
         double old_min=xmin,old_max=xmax;bool old_valid=valid;
-        columns=std::move(c);series.clear();valid=false;sample_width=0;
-        if(!chart && columns.size()>=2){
+        columns=std::move(c);series.clear();samples.clear();valid=false;sample_width=0;
+        values_available=true;layout_pending=true;
+        background=FL_WHITE;unsigned rgb;
+        Value bg(gui_attr(path.c_str(),"bg"));
+        if(gui_type(bg.v)==1 && gui_color(path.c_str(),-1,-1,nullptr,"bg",&rgb))background=color_rgb(rgb);
+        string style=attribute(path,"style");
+        if(independent){
+            for(size_t i=0;i+1<columns.size() && series.size()<32;i+=2)add_series(i+1,i,style);
+        }else if(!chart && columns.size()>=2){
             // (x;y) or (x;y1;y2;...) and dictionary columns in the same order.
-            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)add_series(i,0);
-        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)add_series(i,no_x);
-        for(auto& s:series)for(long long i=0,n=length(s);i<n;i++){
-            double a,b;if(!point(s,i,a,b))continue;
-            if(!valid){xmin=xmax=a;ymin=ymax=b;valid=true;}
-            else{xmin=std::min(xmin,a);xmax=std::max(xmax,a);ymin=std::min(ymin,b);ymax=std::max(ymax,b);}
+            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)add_series(i,0,style);
+        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)add_series(i,no_x,style);
+        bool stem=false;
+        for(auto& s:series){
+            double previous=0;bool have_x=false;
+            for(long long i=0,n=length(s);i<n;i++){
+                double a,b;
+                if(!coordinate(s,i,a)){s.sorted=false;continue;}
+                if(have_x && a<previous)s.sorted=false;
+                previous=a;have_x=true;
+                if(!gui_number(columns[s.y].value.v,i,&b))continue;
+                if(!valid){xmin=xmax=a;ymin=ymax=b;valid=true;}
+                else{xmin=std::min(xmin,a);xmax=std::max(xmax,a);ymin=std::min(ymin,b);ymax=std::max(ymax,b);}
+                if(s.style==Style::stem)stem=true;
+            }
+            // Pixel buckets cannot represent arbitrary path order in a
+            // connected XY line; render unordered X as scatter instead.
+            if(!s.sorted && s.style==Style::line)s.style=Style::points;
         }
+        if(stem){ymin=std::min(ymin,0.);ymax=std::max(ymax,0.);}
         if(!old_valid || old_min!=xmin || old_max!=xmax){left=0;right=1;}
         selected=size_t(-1);
         for(size_t i=0;i<series.size();i++){
             auto& col=columns[series[i].y];
-            double a,b;if(col.path==selected_path && col.outer==selected_outer && point(series[i],selected_index,a,b)){selected=i;break;}
+            if(col.path==selected_path && col.outer==selected_outer &&
+               point(series[i],selected_index,selected_x,selected_y)){selected=i;break;}
         }
         if(selected==size_t(-1)){selected_path.clear();selected_index=-1;}
         redraw();
@@ -540,9 +609,47 @@ public:
         if(p!=samples[0].data())return false;
         Area a=area();int X,Y;
         if(!pixel(series[0],1,a,X,Y))return false;
-        pick(X,Y,nullptr,false);return selected==0 && selected_index==1;
+        pick(X,Y,nullptr,false);
+        if(selected!=0 || selected_index!=1)return false;
+        // A resize while the evaluator is suspended must preserve the cache
+        // without consulting released values or rebuilding from empty data.
+        auto count=scanned;auto *cache=samples[0].data();
+        clear_values();resize(x(),y(),w()+40,h());
+        return samples[0].data()==cache && scanned==count &&
+               selected_index==1 && !pick(X,Y,nullptr,false);
+    }
+    bool check_independent(){
+        if(!valid || series.size()!=2 || series[0].x!=0 || series[0].y!=1 ||
+           series[1].x!=2 || series[1].y!=3 || series[0].label!="First" ||
+           series[0].style!=Style::line || series[1].style!=Style::stem ||
+           series[0].color!=color_rgb(0xff0000) || background!=color_rgb(0x333333) ||
+           ymin!=0 || ymax!=50)return false;
+        Area a=area();int X,Y;
+        if(!pixel(series[0],1,a,X,Y))return false;
+        if(!pick(X,Y,"k")||selected_path!=".k.named.a"||selected_outer!=1||selected_index!=1)return false;
+        return true;
+    }
+    bool check_zoom(){
+        if(!valid || series.size()!=2 || !series[0].sorted || series[1].sorted ||
+           series[0].style!=Style::line || series[1].style!=Style::points)return false;
+        viewport(.99,1);
+        if(scanned>1010||scanned<995)return false;
+        long long start=-1,end=-1;
+        for(auto& b:samples[0])if(b.start>=0){if(start<0)start=b.start;end=b.end;}
+        return start==99000 && end==99999;
+    }
+    bool check_duplicates(){
+        if(!valid||series.size()!=1||!series[0].sorted)return false;
+        return bound(series[0],4,.5,false)==1 && bound(series[0],4,.5,true)==3;
+    }
+    bool check_gaps(){
+        if(!valid || series.size()!=1 || series[0].style!=Style::line ||
+           xmin!=0 || xmax!=4 || ymin!=1 || ymax!=4)return false;
+        reduce(1);const auto& b=samples[0][0];
+        return b.start==0 && b.end==4 && b.lo==1 && b.hi==4 && !b.contiguous;
     }
     int handle(int ev) override{
+        if(modal_io || !values_available)return 0;
         if(!valid)return Fl_Widget::handle(ev);
         int L=x()+65,W=std::max(1,w()-80);
         if(ev==FL_MOUSEWHEEL){
@@ -576,18 +683,34 @@ public:
         return Fl_Widget::handle(ev);
     }
     void draw() override {
-        fl_push_clip(x(),y(),w(),h());fl_color(FL_WHITE);fl_rectf(x(),y(),w(),h());
+        fl_push_clip(x(),y(),w(),h());fl_color(background);fl_rectf(x(),y(),w(),h());
         int L=x()+65,R=x()+w()-15,T=y()+28,B=y()+h()-35;
         if(R<=L||B<=T){fl_pop_clip();return;}
-        if(!valid){fl_color(FL_DARK3);fl_draw("No numeric data",L,T);fl_pop_clip();return;}
-        reduce(R-L);
+        Fl_Color ink=fl_contrast(FL_BLACK,background);
+        if(!valid){fl_color(ink);fl_draw("No numeric data",L,T);fl_pop_clip();return;}
+        // No interpreter reads or sample rebuilds in paint, even if a
+        // modal debugger prompt has released the owning K snapshots.
         auto py=[&](double v){return B-(int)(fraction(v,ymin,ymax)*(B-T));};
-        fl_color(FL_DARK3);fl_line(L,T,L,B,R,B);
         fl_font(FL_HELVETICA,11);char label[64];
-        snprintf(label,sizeof label,"%.5g",ymax);fl_draw(label,x()+4,T+8);
-        snprintf(label,sizeof label,"%.5g",ymin);fl_draw(label,x()+4,B);
-        snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,left));fl_draw(label,L,B+18);
-        snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,right));fl_draw(label,R-(int)fl_width(label),B+18);
+        int ticks=(B-T)>=120?4:1;
+        for(int i=0;i<=ticks;i++){
+            if(ymin==ymax && i!=0)continue;
+            double f=ymin==ymax?.5:(double)i/ticks;
+            int Y=B-(int)(f*(B-T));
+            fl_color(fl_color_average(ink,background,.17f));fl_line(L,Y,R,Y);
+            fl_color(ink);snprintf(label,sizeof label,"%.5g",interpolate(ymin,ymax,f));
+            fl_draw(label,x()+4,Y+(i==ticks?8:0));
+        }
+        ticks=(R-L)>=420?4:(R-L)>=220?2:1;
+        for(int i=0;i<=ticks;i++){
+            if(xmin==xmax && i!=0)continue;
+            double f=xmin==xmax?.5:(double)i/ticks;
+            int X=L+(int)(f*(R-L));
+            fl_color(fl_color_average(ink,background,.17f));fl_line(X,T,X,B);
+            fl_color(ink);snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,left+(right-left)*f));
+            int width=(int)fl_width(label);fl_draw(label,std::max(L,std::min(R-width,X-width/2)),B+18);
+        }
+        fl_color(ink);fl_line(L,T,L,B,R,B);
         int legend=L;
         for(size_t c=0;c<samples.size();c++){
             fl_color(series[c].color);
@@ -596,17 +719,19 @@ public:
             for(int px=0;px<sample_width;px++){
                 const auto& b=samples[c][px];if(b.start<0)continue;
                 int X=L+(int)((long long)px*(R-L)/sample_width),Y=py(b.last);
-                if(b.lo==b.hi)fl_rectf(X-1,Y-1,3,3);
+                if(series[c].style==Style::stem)
+                    fl_line(X,py(std::min(0.,b.lo)),X,py(std::max(0.,b.hi)));
+                else if(b.lo==b.hi)fl_rectf(X-1,Y-1,3,3);
                 else fl_line(X,py(b.lo),X,py(b.hi));
-                // Indexed line series preserve order and do not bridge nulls.
+                // Connect only adjacent original indices of ordered series.
                 // Arbitrarily ordered real X values are rendered as scatter.
-                if(series[c].x==no_x && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
+                if(series[c].style==Style::line && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
                 last=b.contiguous?b.end:-2;lastx=X;lasty=Y;
             }
         }
         if(selected<series.size()){
-            int X,Y;if(pixel(series[selected],selected_index,area(),X,Y)){
-                fl_color(FL_BLACK);fl_rect(X-5,Y-5,11,11);
+            int X,Y;if(pixel_at(selected_x,selected_y,area(),X,Y)){
+                fl_color(ink);fl_rect(X-5,Y-5,11,11);
                 fl_color(series[selected].color);fl_rectf(X-2,Y-2,5,5);
             }
         }
@@ -721,6 +846,23 @@ class Pane : public Fl_Group {
         }else result.emplace_back(path,path,gui_read(path.c_str()));
         return result;
     }
+    // A dictionary of named (x;y) pairs is unambiguous: each child
+    // owns its Y column and its callback indices remain (1;row).
+    bool independent_columns(GuiValue root,vector<Column>& result){
+        if(gui_type(root)!=5 || !gui_count(root))return false;
+        for(long long i=0;i<std::min(32LL,gui_count(root));i++){
+            const char *key=gui_key(root,i);if(!key)return false;
+            string p=path+"."+key,label=attribute(p,"l");
+            Value pair(gui_read(p.c_str()));
+            if(gui_type(pair.v)!=0 || gui_count(pair.v)!=2)return false;
+            Value xv(gui_item(pair.v,0)),yv(gui_item(pair.v,1));
+            auto sequence=[](GuiValue v){long long t=gui_type(v);return t==0||t==-1||t==-2;};
+            if(!sequence(xv.v)||!sequence(yv.v))return false;
+            result.emplace_back(p,label.empty()?key:label,xv.v,0);xv.v=nullptr;
+            result.emplace_back(p,label.empty()?key:label,yv.v,1);yv.v=nullptr;
+        }
+        return true;
+    }
     static void control_cb(Fl_Widget *w,void *p){
         auto *d=static_cast<Pane*>(p);
         auto it=std::find(d->controls.begin(),d->controls.end(),w);
@@ -749,7 +891,7 @@ public:
         for(auto& p:children_by_name)p.second->clear_values();
     }
     void cancel_edits(){if(grid)grid->cancel();for(auto& p:children_by_name)p.second->cancel_edits();}
-    void prepare(){if(grid)grid->prepare();for(auto& p:children_by_name)p.second->prepare();}
+    void prepare(){if(grid)grid->prepare();if(plot)plot->prepare();for(auto& p:children_by_name)p.second->prepare();}
     bool check_buttons(){return controls.size()==2 && button_paths.size()==2 && button_paths[0]==path+".up" && button_paths[1]==path+".down";}
     Pane* child(const string& name){auto it=children_by_name.find(name);return it==children_by_name.end()?nullptr:it->second;}
     void update(){
@@ -768,7 +910,10 @@ public:
             pref_w=grid->cols()>1?310:220;pref_h=gui_count(root.v)>1||grid->cols()>1?180:90;
         }else if(kind=="chart"||kind=="plot"){
             if(!plot)plot=new Plot(0,0,340,220,kind=="chart");
-            plot->bind(columns(root.v));pref_w=360;pref_h=260;
+            vector<Column> items;
+            bool independent=kind=="plot" && independent_columns(root.v,items);
+            if(!independent)items=columns(root.v);
+            plot->bind(std::move(items),path,independent);pref_w=360;pref_h=260;
         }else if(kind=="form"){
             std::set<string> keys,used;Arrangement fallback;
             for(long long i=0;i<std::min(256LL,gui_count(root.v));i++){
@@ -1056,7 +1201,13 @@ static int layout_test(){
         "go:\"flag:0\"","go..c:`button","chart:1 2 3","chart..c:`chart",
         "plot:(1 3 8;1 4 2)","plot..c:`plot","matrix:(1 2;3 4)",
         "f.a:1","f.b:1","f.b..c:`check","f.c.sub:2","f.c..c:`form",
-        "f..a:(`a;`b`c)", "buttons.up:\".k.flag:1\"","buttons.down:\".k.flag:0\"","buttons..c:`button"};
+        "f..a:(`a;`b`c)", "buttons.up:\".k.flag:1\"","buttons.down:\".k.flag:0\"","buttons..c:`button",
+        "named.a:(0 2 4;10 20 30)","named.b:(1 3;40 50)","named..c:`plot","named..style:`line",
+        "named..bg:202020","named.a..l:\"First\"","named.a..fg:0 990000","named.b..style:`stem",
+        "named.a..k:\".k.clicked:_i\"","named.a..kl:\"Selected\"","named.a..klr:\"Inspect\"",
+        "zoom.a:(!100000;!100000)","zoom.b:(3 1 2;7 8 9)","zoom..c:`plot","zoom..style:`line",
+        "duplicates:(0 1 1 2;0 10 20 30)","duplicates..c:`plot",
+        "gaps:(1;_n;2.5;_n;4)","gaps..c:`chart"};
     for(auto *s:statements){Value v(gui_eval(s));if(!v.v){fprintf(stderr,"%s: %s\n",s,gui_error());return 1;}}
     Display data(".k.d");data.update();
     if(!data.pane->grid || data.pane->grid->cols()!=3 || !data.pane->grid->check_viewport(10000000)){
@@ -1095,13 +1246,30 @@ static int layout_test(){
     if(!graph.pane->plot || !graph.pane->plot->check_cache()){
         fprintf(stderr,"GUI coordinate/cache test failed\n");return 1;
     }
+    Display named(".k.named");named.update();
+    if(!named.pane->plot || !named.pane->plot->check_independent() || clicks.size()!=1 ||
+       clicks[0].path!=".k.named.a" || clicks[0].outer!=1 || clicks[0].index!=1 ||
+       click_label(".k.named.a","k")!="Selected" || click_label(".k.named.a","kr")!="Inspect"){
+        fprintf(stderr,"GUI independent plot/style/index test failed\n");return 1;
+    }
+    auto click=clicks.back();clicks.clear();
+    if(!gui_click(click.path.c_str(),click.outer,click.index,click.event.c_str()))return 1;
+    {Value v(gui_read(".k.clicked"));if(text(v.v,0)!="1"||text(v.v,1)!="1")return 1;}
+    Display zoom(".k.zoom");zoom.update();
+    if(!zoom.pane->plot || !zoom.pane->plot->check_zoom()){
+        fprintf(stderr,"GUI sorted plot zoom test failed\n");return 1;
+    }
+    Display duplicates(".k.duplicates");duplicates.update();
+    if(!duplicates.pane->plot || !duplicates.pane->plot->check_duplicates())return 1;
+    Display gaps(".k.gaps");gaps.update();
+    if(!gaps.pane->plot || !gaps.pane->plot->check_gaps())return 1;
     {Value r(gui_eval("1 2 3"));if(preview(r.v)!="1 2 3")return 1;}
     // No X server is needed to verify binary output escaping and bounds.
     if(printable(string("a\0\xff",3))!="a\\x00\\xff" || printable("\xc3\xa9")!="\xc3\xa9")return 1;
     string large(300*1024,'x');console_output(large.data(),large.size());
     if(output_pending.size()!=256*1024||!output_truncated)return 1;
     flush_output();if(!output_pending.empty()||output_truncated)return 1;
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, console preview/output bounds and bounded 10M-row viewport OK");return 0;
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, sorted zoom, console preview/output bounds and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){

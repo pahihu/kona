@@ -160,6 +160,9 @@ int gui_text(GuiValue v,long long i,char *out,size_t cap){
 }
 int gui_number(GuiValue v,long long i,double *out){
   if(!v || !out || i<0 || i>=v->n)R 0;
+  /* A general list can hold mixed numeric atoms and missing items.
+   * Do not allocate an item or recursively descend into nested arrays. */
+  if(!v->t){v=kK(v)[i];i=0;if(!v || (v->t!=1 && v->t!=2))R 0;}
   if(v->t==-1 || v->t==1){I x=kI(v)[i];if(x==IN||x==II||x==-II)R 0;*out=(double)x;R 1;}
   if(v->t==-2 || v->t==2){*out=kF(v)[i];R isfinite(*out);}
   R 0;

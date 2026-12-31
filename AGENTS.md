@@ -1139,3 +1139,15 @@ when their semantics and context are identical to the general application.
   queued refreshes, reject reentrant evaluation, and do not enqueue
   display operations from temporary inspection state. Bound output and
   escape non-text bytes before passing them to FLTK.
+
+
+- Independent XY series use named dictionary children containing (X;Y)
+  vectors; preserve the existing shared-X format and native child path
+  with (1;row) for callbacks. Numeric general lists accept only numeric
+  atoms, skip missing values, and never allocate individual plot items.
+  Validate monotonic finite X during range calculation; binary search
+  the visible interval only for valid sorted coordinates. Keep samples
+  and selected numeric coordinates in value-only caches: do not read K
+  storage or rebuild samples in paint, including during modal input.
+  Graph styling must remain lightweight and bounded. Document any Kona
+  extensions and approximate historical display semantics.

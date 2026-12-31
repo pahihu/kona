@@ -89,6 +89,12 @@ static void console_test(void){
 }
 int main(int argc,char **argv){
   gui_init(argc,argv);
+  run("mixed:(1;2.5;_n;\"x\";1 2;0N;0i)");
+  GuiValue numbers=gui_read(".k.mixed");double num=0;
+  require(gui_number(numbers,0,&num)&&num==1,"mixed integer coordinate");
+  require(gui_number(numbers,1,&num)&&num==2.5,"mixed real coordinate");
+  for(int i=2;i<7;i++)require(!gui_number(numbers,i,&num),"missing or nonnumeric coordinate");
+  gui_release(numbers);
   run("x:42");run("show$`x");
   require(requests==1&&!strcmp(requested,".k.x"),"show path");
   run("hide$`x");require(hides==1&&!strcmp(requested,".k.x"),"hide path");
@@ -207,6 +213,11 @@ int main(int argc,char **argv){
   require(gui_action(".k.commands.open")&&requests==before+5&&!strcmp(requested,".k.table"),"button group show");
   require(gui_click(".k.table.values",-1,2,"f1"),"demo F1");check(".k.selected",-1,"2");
   require(gui_click(".k.xy",1,1,"k"),"demo plot click");check(".k.selected",-1,"1");
+  before=requests;run("\\l misc/gui-plot-demo.k");
+  require(requests==before+3,"plot demo display requests");
+  require(!strcmp(gui_class(".k.curves"),"plot"),"independent plot demo class");
+  require(gui_click(".k.curves.first",1,3,"k"),"independent plot callback");check(".k.selected",-1,"3");
+  require(gui_click(".k.curves.first",1,4,"kr"),"independent right click");check(".k.selected",-1,"4");
   console_test();
   puts("GUI binding and console/debugger tests OK");
   return 0;
