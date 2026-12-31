@@ -38,9 +38,13 @@ each-left retain their existing meaning. The break flag is:
     \b s     / stop; : resumes with the value, \ aborts
     \b n     / do nothing to the value
 
-The stop prompt is a live continuation. It intentionally accepts only
-resume/abort, not arbitrary K expressions: reentering the old console
-monitor during a live activation would overwrite evaluator state.
+The stop prompt is a live continuation. Enter a K expression to inspect
+the current parameters, locals and globals (for example `x+a`). A plain
+colon resumes with the previous value, and `: expression` can replace it.
+Each prompt evaluation uses an isolated workspace snapshot with the
+innermost visible local bindings overlaid; prompt assignments are not
+committed to the live activation. This avoids overwriting borrowed word
+slots or parser state. The snapshot is not an external I/O sandbox.
 
 ## Signal
 
@@ -53,13 +57,36 @@ and each-parallel remain postfix adverbs. Explicit signals preserve
 their message in error traps; the console does not add a second "error"
 suffix. The existing diagnostic buffer bounds the message to 255 bytes.
 
-The legacy error monitor still opens only after failed evaluation has
-unwound. A standalone apostrophe in that prompt leaves one monitor
-level; a prefix signal with a message reports it and leaves that level.
-Full K2 caller-stack reconstruction, replacement-value resume after
-a failed primitive, and exact caller-frame source/caret reporting are
-not implemented. They require a separate resumable evaluator design.
-The live stop prompt does not depend on that error monitor.
+Interactive `\e 1` suspends before leaving the failing primitive or
+application. Its C evaluator activation is the continuation: the saved
+operands and caller statements remain live, and already executed side
+effects are never replayed.
+
+    4#3+"a"
+    type error
+    4#3+"a"
+    at +
+    >  :100
+    100 100 100 100
+
+Enter a bare apostrophe or apostrophe followed by a message to abandon
+the current function and signal the caller; the next prompt can inspect
+that caller's own locals and replace the failed call. Repeat to propagate
+through multiple callers. Explicit function signals first suspend at
+the calling application. A backslash aborts without another suspension.
+Errors caught by @ or . error traps do not suspend.
+
+The interactive error mode intentionally uses word evaluation so native
+IR fast paths cannot unwind a live continuation. `\e 0` restores ordinary
+native bytecode eligibility; noninteractive and worker execution is unchanged.
+The source/body and operation label are displayed rather than an exact
+source-token caret. Parse-time failures still use the old monitor because
+there is no executed primitive to resume. Failures during prompt evaluation
+report an error and return to the same suspended frame. Replacement values
+must be ordinary data (not functions); snapshot cloning of callable
+descriptors follows existing Kona clone semantics, so captured-function
+evaluation in inspection is not guaranteed. Prompt changes to locals and
+globals are intentionally not committed.
 
 Run `make test-debugger` for default and word-mode expressions and
 POSIX console regressions, plus the normal debug, bytecode, K2, idiom,

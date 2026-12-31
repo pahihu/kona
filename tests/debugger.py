@@ -125,6 +125,54 @@ for no_ir in (False, True):
         ordered(out, "stop\n", "stop abort", "5\n")
         out = console(["f:{'\"oops\"}", "f[]", "' `caller", "2+3"])
         ordered(out, "oops\n", ">  ", "caller\n", "5\n")
+        # K2 example: replace only the failed +, not its caller.
+        out = console(['4#3+"a"', ':100', '2+3'])
+        ordered(out, "type error", "at +", ">  ", "100 100 100 100\n", "5\n")
+        # Stop inspection uses active locals and the enclosing global directory.
+        # Each inspection gets a fresh snapshot; assignments cannot damage the frame.
+        out = console([r"\b s", "g:100", r"f:{a:x+1;\a;a*2}", "f[4]",
+                       "a", "x+a+g", "a:99", "a", ":", "g", r"\b n"])
+        ordered(out, "stop\n", ">  5\n", ">  109\n", ">  99\n",
+                ">  5\n", ">  10\n", "100\n")
+        # Warm calls and assignment RHS continue with the replacement, once.
+        out = console(['f:{a:x+1;v:a+"a";a+v}', 'f[4]', 'a', ':20',
+                       'f[5]', ':30'])
+        ordered(out, "type error", ">  5\n", ">  25\n",
+                "type error", ">  36\n")
+        out = console(['counter:0', 'f:{counter+:1;2*(x+"a")}',
+                       'f[4]', ':10', 'counter', 'f[5]', bs, 'counter'])
+        ordered(out, "type error", ">  20\n", "1\n",
+                "type error", "abort\n", "2\n")
+        # Signal out of a failed primitive into each live caller in turn.
+        out = console(['g:{1+"a"}', 'h:{a:x+2;3*g[]+a}', 'h[5]',
+                       "' `caller", 'a', ':10', 'h[6]', "' `caller",
+                       "' `top", ':100'])
+        ordered(out, "type error", "at +", "caller\n", "at function",
+                ">  7\n", ">  51\n", "type error", "caller\n",
+                "at function", "top\n", "h[6]\n", ">  100\n")
+        # Recursive frames can contain shadowed duplicate names; first visible
+        # entry is the correct local, not an outer activation's parameter.
+        out = console(['f:{:[x<1;1+"a";1+_f[x-1]]}', 'f[2]', 'x',
+                       "' `parent", 'x', ':20'])
+        ordered(out, "type error", ">  0\n", "parent\n", ">  1\n", ">  22\n")
+        # Explicit function signal first suspends at the caller, not its body.
+        out = console(["g:{'\"oops\"}", 'h:{a:x+2;3*g[]+a}', 'h[5]', 'a', ':10'])
+        ordered(out, "oops\n", "at function", ">  7\n", ">  51\n")
+        out = console(['f:{x+"a"}', '@[f;4;:]', '2+3'])
+        assert ">  " not in out, out
+        ordered(out, '"type"', "5\n")
+        # Application errors outside primitive dispatch and each elements.
+        out = console(["10+(1 2+'1 2 3)", ":5"])
+        ordered(out, "length error", "at adverb/application", ">  15\n")
+        out = console(["10+{x+\"a\"}'1 2", "x", ":10", "x", ":20"])
+        ordered(out, "type error", ">  1\n", "type error", ">  2\n", ">  20 30\n")
+        # An erroneous inspection or replacement must not unwind the actual frame.
+        out = console(['f:{a:x+1;2*(a+"a")}', 'f[4]', 'a+"b"', 'a', ':a+"b"', ':20'])
+        ordered(out, "type error", ">  type error", ">  5\n", ">  type error", ">  40\n")
+        # Default bytecode remains eligible before/after live debug mode.
+        out = console([r"\e 0", "f:{a:x+1;2*a}", "f[1]", r"\e 1",
+                       "f[2]", r"\e 0", "f[3]"])
+        ordered(out, "4\n", "6\n", "8\n")
         path = str(Path(td) / "control.k")
         Path(path).write_text(r"f:{\x+1}" + "\n" + "g:{'\"oops\"}\n")
         out = console([r"\e 0", r"\kr " + path, r"\l " + path[:-2],
