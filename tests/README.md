@@ -29,3 +29,11 @@ Run `make test-k2-reference` with Python 3 to verify examples derived from
 version 2.0 of the K reference manual in both execution modes. See
 [k2-reference.md](k2-reference.md) for coverage, explicit dialect adaptations,
 and unresolved semantic differences.
+
+### K2 user manual compatibility
+
+Run `make test-k2-user` for introductory language, sample data-table,
+formatting and adverb examples, warm calls, native database/script tests,
+and POSIX multiline/console tests. See [k2-user.md](k2-user.md) for the
+historical comparison and known differences. This complements rather than
+replaces `test-k2-reference`.
