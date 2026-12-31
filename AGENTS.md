@@ -1129,8 +1129,7 @@ when their semantics and context are identical to the general application.
   its ordinary native amendment; stop on conflicts and errors. No
   rollback of completed specifications or trigger side effects.
   Plot picking uses original indices of nearby cached first/last/extreme
-  samples, not a rescan of the entire series. Console history and
-  scrollback must remain bounded and never retain K objects.
+  samples, not a rescan of the entire series. Notebook output must be bounded and never retain K objects.
 
 - Console output and prompt hooks belong only to optional GUI core objects;
   never redirect process descriptors or link FLTK into headless targets.
@@ -1168,3 +1167,15 @@ when their semantics and context are identical to the general application.
   FLTK targets and validate system-only dynamic dependencies. Preserve
   native architecture and licenses, keep package artifacts out of
   normal builds, and distinguish layout fixture tests from native tests.
+
+- Keep the main kgui window as a single editable notebook, not separate
+  command, display-name, transcript or result fields. Ctrl+Enter evaluates
+  the current physical line or exact selection; use the native completeness
+  scanner to group multiline console units and preserve normal per-unit
+  output/assignment suppression. Insert output as K comments below the
+  selected line(s); async output goes at the end without replacing edits,
+  moving the caret or losing a selection. Never automatically trim source.
+  Save/Open operate on plain text, never execute a file on Open, preserve
+  existing files on a failed write, and confirm unsaved changes. Pause
+  IPC, timers and deferred refresh while modal dialogs are active.
+  Run make test-gui-notebook along with GUI and IPC regressions.

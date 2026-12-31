@@ -23,6 +23,9 @@ void gui_print_result(GuiValue value);
 
 void gui_init(int argc, char **argv);
 GuiValue gui_eval(const char *source);
+/* Evaluate complete console units from selected notebook source; prints
+ * each native result and stops on the first error. */
+int gui_eval_notebook(const char *source);
 const char *gui_error(void);
 const char *gui_path(const char *name);
 GuiValue gui_read(const char *path);

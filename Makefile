@@ -206,6 +206,10 @@ test-gui: src/kbuild.h $(GUI_OBJS)
 	KONA_NO_IR=1 ./k_gui_test
 	$(RM) k_gui_test k_gui_test.exe
 
+.PHONY: test-gui-notebook
+test-gui-notebook: $(GUI_BIN)
+	$(PYTHON) tests/gui-notebook.py "$(GUI_BIN)"
+
 .PHONY: test-gui-ipc
 test-gui-ipc: CFLAGS += $(PRODFLAGS)
 test-gui-ipc: src/kbuild.h $(GUI_OBJS)

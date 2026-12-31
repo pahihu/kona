@@ -71,6 +71,34 @@ GuiValue gui_eval(const char *source){
   fbs=(*s=='\\');K z=X(s);fbs=0;debugConsole=old;interactive=0;fnc=lineA=lineB=0;free(s);
   if(fer==2){cd(z);R 0;}R z;
 }
+/* Evaluate selected notebook text as consecutive complete console
+ * units. Reuse the native completeness scanner: newlines inside
+ * functions, strings and brackets must not split an expression.
+ * Like the console, print each non-assignment result and stop on error.
+ */
+int gui_eval_notebook(const char *source){
+  if(interactive)R 0;
+  reset();S copy=strdup(source);if(!copy){kerr("wsfull");R 0;}
+  S start=copy,end=copy;PDA p=0;I ok=1;
+  while(*end){
+    S next=strchr(end,'\n');if(next)next++;else next=end+strlen(end);
+    I state=complete(start,next-start,&p,0);
+    if(state==1 && *next){end=next;continue;}
+    if(p){pdafree(p);p=0;}
+    if(state){kerr(state==1?"open-in-next-line":state==2?"unmatched":state==3?"nest":"wsfull");ok=0;break;}
+    S stop=next;if(stop>start && stop[-1]=='\n')--stop;
+    C saved=*stop;*stop=0;
+    S expr=start;while(*expr==' ' || *expr=='\t')++expr;
+    if(*expr && *expr!='\n' && *expr!='/'){
+      K r=gui_eval(expr);
+      if(!r){ok=0;break;}
+      gui_print_result(r);cd(r);
+    }
+    *stop=saved;start=end=next;
+  }
+  if(p)pdafree(p);
+  free(copy);R ok;
+}
 /* Canonicalize in the current K directory at the time show is executed. */
 const char *gui_path(const char *name){
   if(!name || !*name || !simpleString((S)name) || strstr(name,"..") || name[strlen(name)-1]=='.'){kerr("name");R 0;}

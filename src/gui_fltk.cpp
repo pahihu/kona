@@ -1,10 +1,24 @@
 #include "gui.h"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+#include <fcntl.h>
+#include <cerrno>
+#include <cstdlib>
 #include <FL/Fl.H>
 #include <FL/Fl_Double_Window.H>
 #include <FL/Fl_Table.H>
 #include <FL/Fl_Input.H>
-#include <FL/Fl_Output.H>
-#include <FL/Fl_Text_Display.H>
+#include <FL/Fl_Text_Editor.H>
+#include <FL/Fl_Menu_Bar.H>
+#include <FL/Fl_Native_File_Chooser.H>
+#include <FL/fl_utf8.h>
 #include <FL/Fl_Text_Buffer.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Check_Button.H>
@@ -50,7 +64,6 @@ struct Request {string path;bool show;};
 static vector<Request> pending;
 class Display;
 static vector<Display*> views;
-static Fl_Output *status;
 static bool modal_io=false;
 static void flush_output();
 static void refresh();
@@ -59,7 +72,7 @@ static void sync_timer();
 static void sync_ipc();
 static void ipc_cb(void*);
 static void release_all();
-static void report(const string& s){if(status)status->value(s.c_str());}
+static void report(const string& s);
 static void edit(const string&,long long,long long,const string&);
 static void action(const string&);
 struct Click {string path,event;long long outer,index;};
@@ -1084,45 +1097,6 @@ static void action(const string& path){
     if(modal_io)return;
     release_all();int ok=gui_action(path.c_str());report(ok?"Executed":gui_error());refresh_later();
 }
-class CommandInput : public Fl_Input {
-    vector<string> history;
-    size_t cursor=0,bytes=0;
-    string draft;
-public:
-    CommandInput(int X,int Y,int W,int H,const char *l):Fl_Input(X,Y,W,H,l){}
-    void remember(const string& s){
-        if(!s.empty() && s.size()<=256*1024 && (history.empty()||history.back()!=s)){
-            while(!history.empty() && (history.size()>=200 || bytes+s.size()>256*1024)){
-                bytes-=history.front().size();history.erase(history.begin());
-            }
-            history.push_back(s);bytes+=s.size();
-        }
-        cursor=history.size();draft.clear();
-    }
-    int handle(int ev)override{
-        if(ev==FL_KEYDOWN && !history.empty() && (Fl::event_key()==FL_Up||Fl::event_key()==FL_Down)){
-            if(Fl::event_key()==FL_Up && cursor>0){if(cursor==history.size())draft=value();--cursor;}
-            else if(Fl::event_key()==FL_Down && cursor<history.size())++cursor;
-            else return 1;
-            value(cursor==history.size()?draft.c_str():history[cursor].c_str());position(size());return 1;
-        }
-        return Fl_Input::handle(ev);
-    }
-};
-static Fl_Text_Buffer *transcript=nullptr;
-static Fl_Text_Display *transcript_view=nullptr;
-static void append_log(const string& s){
-    if(!transcript)return;
-    transcript->append(s.c_str());
-    if(transcript->length()>256*1024){
-        int cut=transcript->length()-192*1024;
-        int line=transcript->line_end(cut);
-        if(line-cut<4096)cut=std::min(transcript->length(),line+1);
-        while(cut<transcript->length() && (transcript->byte_at(cut)&0xc0)==0x80)++cut;
-        transcript->remove(0,cut);
-    }
-    transcript_view->insert_position(transcript->length());transcript_view->show_insert_position();
-}
 // Keep output separate from widgets until K returns (or explicitly prompts).
 static string output_pending;
 static bool output_truncated=false;
@@ -1137,7 +1111,7 @@ static string printable(const string& raw){
     string result;
     for(size_t i=0;i<raw.size();){
         unsigned char c=raw[i];
-        if((c>=32&&c<127) || c=='\n'||c=='\r'||c=='\t'){
+        if((c>=32&&c<127) || c=='\n'||c=='\t'){
             result+=char(c);++i;continue;
         }
         // Preserve valid UTF-8. Escape control bytes and malformed sequences.
@@ -1153,66 +1127,307 @@ static string printable(const string& raw){
     }
     return result;
 }
+// A notebook is plain UTF-8 K source with output on comment lines.
+// Never trim user text or keep K values in the editor.
+static const size_t notebook_limit=32*1024*1024;
+static string buffer_text(Fl_Text_Buffer& b,int first,int last){
+    std::unique_ptr<char,decltype(&free)> bytes(b.text_range(first,last),free);
+    return bytes?string(bytes.get()):string();
+}
+static bool notebook_read(const string& path,string& data){
+    FILE *f=fl_fopen(path.c_str(),"rb");if(!f)return false;
+    string raw;char block[8192];size_t n;bool ok=true;
+    while((n=fread(block,1,sizeof block,f))){
+        if(n>notebook_limit-raw.size()){ok=false;break;}raw.append(block,n);
+    }
+    if(ferror(f))ok=false;
+    if(fclose(f))ok=false;
+    if(!ok)return false;
+    string normalized;normalized.reserve(raw.size());
+    size_t i=raw.compare(0,3,"\xef\xbb\xbf")==0?3:0;
+    for(;i<raw.size();++i){
+        if(raw[i]=='\r'){normalized+='\n';if(i+1<raw.size()&&raw[i+1]=='\n')++i;}
+        else normalized+=raw[i];
+    }
+    if(printable(normalized)!=normalized)return false;
+    data.swap(normalized);return true;
+}
+static bool notebook_replace(const string& from,const string& to){
+#ifdef _WIN32
+    auto wide=[](const string& s){
+        unsigned n=fl_utf8toUtf16(s.c_str(),(unsigned)s.size(),nullptr,0)+1;
+        vector<unsigned short> w(n);fl_utf8toUtf16(s.c_str(),(unsigned)s.size(),w.data(),n);return w;
+    };
+    auto a=wide(from),b=wide(to);
+    return MoveFileExW((LPCWSTR)a.data(),(LPCWSTR)b.data(),MOVEFILE_REPLACE_EXISTING)!=0;
+#else
+    return fl_rename(from.c_str(),to.c_str())==0;
+#endif
+}
+// Write to an exclusively created sibling first. A failed write must
+// not truncate the previous notebook. UTF-8 paths also work on Windows.
+static bool notebook_write(const string& path,const string& data){
+    if(data.size()>notebook_limit||printable(data)!=data)return false;
+    int fd=-1;string temp;
+    for(int i=0;i<100;++i){
+        temp=path+".kona-tmp-"+std::to_string(i);
+        int flags=O_WRONLY|O_CREAT|O_EXCL;
+#ifdef _WIN32
+        flags|=O_BINARY;
+#endif
+        fd=fl_open(temp.c_str(),flags,0600);
+        if(fd>=0)break;if(errno!=EEXIST)return false;
+    }
+    if(fd<0)return false;
+    FILE *f=fdopen(fd,"wb");bool ok=false;
+    if(f){
+        ok=fwrite(data.data(),1,data.size(),f)==data.size();
+        if(fclose(f))ok=false;
+    }else{
+#ifdef _WIN32
+        _close(fd);
+#else
+        close(fd);
+#endif
+    }
+    if(ok)ok=notebook_replace(temp,path);
+    if(!ok)fl_unlink(temp.c_str());
+    return ok;
+}
+static void pause_desktop(){
+    Fl::remove_timeout(refresh_cb);Fl::remove_timeout(timer_cb);Fl::remove_timeout(ipc_cb);
+}
+class Notebook {
+    Fl_Text_Buffer document;
+    Fl_Text_Editor *editor;
+    int caret=0;
+    Fl_Window *window(){return editor?editor->window():nullptr;}
+    int insert_position(){return editor?editor->insert_position():caret;}
+    void insert_position(int p){caret=p;if(editor)editor->insert_position(p);}
+    string filename;
+    bool modified=false,executing=false;
+    int output_at=-1;
+    static void changed(int,int inserted,int deleted,int,const char*,void *p){
+        if(inserted||deleted){auto *self=static_cast<Notebook*>(p);self->modified=true;self->title();}
+    }
+    void title(){
+        if(!window())return;
+        string label="Kona notebook";
+        if(!filename.empty()){
+            size_t slash=filename.find_last_of("/\\");
+            label+=" - "+filename.substr(slash==string::npos?0:slash+1);
+        }
+        if(modified)label+=" *";
+        window()->copy_label(label.c_str());
+    }
+    void reveal_cursor(){
+        if(window()&&window()->shown())editor->show_insert_position();
+    }
+    // Return the position immediately after the physical line containing
+    // the end of the source. Never insert into the remaining source text.
+    int after_line(int end){
+        if(end>0&&document.byte_at(end-1)=='\n')return end;
+        int pos=document.line_end(end);
+        return pos<document.length()?pos+1:pos;
+    }
+    void replace_document(const string& data,const string& path){
+        document.unselect();document.canUndo(0);document.text(data.c_str());document.canUndo(1);
+        filename=path;modified=false;title();insert_position(0);reveal_cursor();
+    }
+    bool choose(bool save,string& path){
+        Fl_Native_File_Chooser chooser(save?Fl_Native_File_Chooser::BROWSE_SAVE_FILE:
+                                            Fl_Native_File_Chooser::BROWSE_FILE);
+        chooser.title(save?"Save notebook":"Open notebook");
+        chooser.filter("K notebook (*.k)\t*.k\nText files (*.txt)\t*.txt");
+        if(save){chooser.options(Fl_Native_File_Chooser::SAVEAS_CONFIRM);chooser.preset_file(filename.empty()?"notebook.k":filename.c_str());}
+        int result=chooser.show();
+        if(result<0)fl_alert("%s",chooser.errmsg());
+        if(result)return false;
+        path=chooser.filename();return !path.empty();
+    }
+    bool save(bool as){
+        string path=filename;
+        if((as||path.empty())&&!choose(true,path))return false;
+        if(!save_path(path)){fl_alert("Could not save notebook: %s",path.c_str());return false;}
+        return true;
+    }
+    bool discard(){
+        if(!modified)return true;
+        int choice=fl_choice("Save changes to the notebook?","Cancel","Save","Discard");
+        return choice==2 || (choice==1&&save(false));
+    }
+public:
+    explicit Notebook(Fl_Text_Editor *view=nullptr):editor(view){
+        if(editor){editor->buffer(&document);editor->textfont(FL_COURIER);editor->textsize(14);}
+        document.add_modify_callback(changed,this);
+    }
+    ~Notebook(){document.remove_modify_callback(changed,this);if(editor)editor->buffer(nullptr);}
+    bool load_path(const string& path){
+        string data;if(!notebook_read(path,data))return false;
+        replace_document(data,path);return true;
+    }
+    bool save_path(const string& path){
+        if(!notebook_write(path,buffer_text(document,0,document.length())))return false;
+        filename=path;modified=false;title();return true;
+    }
+    void output(const string& raw){
+        if(raw.empty())return;
+        int pos=output_at<0?document.length():output_at;
+        string out;if(pos>0&&document.byte_at(pos-1)!='\n')out+='\n';
+        string safe=printable(raw);
+        for(size_t i=0;i<safe.size();){
+            size_t end=safe.find('\n',i);out+="/ ";
+            if(end==string::npos){out.append(safe,i,string::npos);out+='\n';break;}
+            out.append(safe,i,end-i+1);i=end+1;
+        }
+        // Keep asynchronous IPC/timer output at the end, not at the caret.
+        if(out.size()>(size_t)(INT_MAX-document.length()))return;
+        int caret=insert_position();document.insert(pos,out.c_str());
+        if(output_at<0)insert_position(caret);
+        if(output_at>=0){output_at+=out.size();insert_position(output_at);reveal_cursor();}
+    }
+    void evaluate();
+    void file_command(int command){
+        if(modal_io||executing)return;
+        pause_desktop();modal_io=true;
+        if(command==0){if(discard())replace_document("","");}
+        else if(command==1){
+            string path;if(discard()&&choose(false,path)&&!load_path(path))
+                fl_alert("Could not open notebook (expected UTF-8 text up to 32 MiB): %s",path.c_str());
+        }else if(command==2||command==3)save(command==3);
+        else if(command==4&&discard()){
+            for(auto *d:views)d->hide();
+            if(window())window()->hide();
+        }
+        modal_io=false;
+        if(window()&&window()->shown())refresh_later();
+    }
+    bool check();
+    bool check_files(const string& path);
+};
+class NotebookEditor : public Fl_Text_Editor {
+public:
+    Notebook *book=nullptr;
+    NotebookEditor(int x,int y,int w,int h):Fl_Text_Editor(x,y,w,h){}
+    int handle(int ev)override{
+        if(book&&ev==FL_KEYDOWN&&(Fl::event_state()&(FL_CTRL|FL_COMMAND))&&
+            (Fl::event_key()==FL_Enter||Fl::event_key()==FL_KP_Enter)){
+            book->evaluate();return 1;
+        }
+        return Fl_Text_Editor::handle(ev);
+    }
+};
+static Notebook *notebook=nullptr;
+static void append_log(const string& s){if(notebook)notebook->output(s);}
+static void report(const string& s){append_log(s);}
 static void flush_output(){
-    if(!output_pending.empty())append_log(printable(output_pending));
-    if(output_truncated)append_log("\n[console output truncated]\n");
+    if(!output_pending.empty())append_log(output_pending);
+    if(output_truncated)append_log("[console output truncated]\n");
     output_pending.clear();output_truncated=false;
 }
 static int console_prompt(int mode,int depth,char *line,size_t capacity){
     if(modal_io)return 0;
-    flush_output();
-    Fl::remove_timeout(refresh_cb);Fl::remove_timeout(timer_cb);Fl::remove_timeout(ipc_cb);
-    modal_io=true;
+    flush_output();pause_desktop();modal_io=true;
     string label=mode==GUI_PROMPT_STEP?"Step: Return to continue, Cancel to abort":
        mode==GUI_PROMPT_DEBUG?"Debugger level "+std::to_string(depth)+": inspect, : resume, :expr replace, Cancel abort":"K input";
     const char *answer=fl_input("%s","",label.c_str());
     modal_io=false;
     if(!answer||strlen(answer)>=capacity){append_log("[cancelled]\n");return 0;}
     memcpy(line,answer,strlen(answer)+1);
-    append_log(printable(line)+"\n");
-    return 1;
+    append_log(string(line)+"\n");return 1;
 }
-static string preview(GuiValue v,int depth=0){
-    if(!v)return "<unavailable>";
-    long long t=gui_type(v),n=gui_count(v);
-    if(t==6)return "";
-    if(t==4)return "`"+text(v);
-    if(t==3||t==-3){string s=text(v);return "\""+(n>160?s.substr(0,160)+"...":s)+"\"";}
-    if(t==1||t==2)return text(v);
-    if(t==7)return "[function]";
-    if(depth>=2)return "[nested]";
-    if(t==5){
-        string out="{";
-        for(long long i=0;i<std::min(16LL,n);i++){
-            if(i)out+=", ";const char *key=gui_key(v,i);if(key)out+=key;
-        }
-        if(n>16)out+=", ...";return out+"} ("+std::to_string(n)+" entries)";
+void Notebook::evaluate(){
+    if(modal_io||executing)return;
+    int first,last;
+    if(!document.selection_position(&first,&last)){
+        first=document.line_start(insert_position());last=document.line_end(insert_position());
     }
-    string out;
-    for(long long i=0;i<std::min(16LL,n);i++){
-        if(i)out+=" ";
-        Value item(gui_item(v,i));out+=preview(item.v,depth+1);
-        if(out.size()>2048){out.resize(2048);out+="...";break;}
-    }
-    if(n>16)out+=" ... ("+std::to_string(n)+" items)";
-    return out;
-}
-static void evaluate(Fl_Widget*,void *p){
-    if(modal_io)return;
-    auto *input=static_cast<CommandInput*>(p);string source=input->value();
-    input->remember(source);append_log("  "+source+"\n");
-    release_all();Value result(gui_eval(source.c_str()));
-    if(result.v)gui_print_result(result.v);
+    string source=buffer_text(document,first,last);
+    if(source.find_first_not_of(" \t\n\r")==string::npos)return;
+    executing=true;flush_output();
+    output_at=after_line(last);document.unselect();
+    release_all();
+    if(!gui_eval_notebook(source.c_str())){string err=gui_error();flush_output();append_log("Error: "+err+"\n");}
     flush_output();
-    if(!result.v){string err=gui_error();report(err);append_log("Error: "+err+"\n");}
-    else report(preview(result.v));
-    result=Value();input->value("");input->take_focus();refresh_later();
+    if(output_at==document.length()&&output_at>0&&document.byte_at(output_at-1)!='\n'){
+        document.insert(output_at,"\n");++output_at;
+    }
+    insert_position(output_at);reveal_cursor();output_at=-1;executing=false;
+    if(window()&&window()->shown())refresh_later();
 }
-static void open_display(Fl_Widget*,void *p){
-    if(modal_io)return;
-    auto *input=static_cast<Fl_Input*>(p);const char *name=gui_path(input->value());
-    if(!name){report(gui_error());return;}gui_request(name);refresh_later();
+// Exercise the real editor buffer/evaluation path without opening a display.
+bool Notebook::check(){
+    notebook=this;gui_set_console(console_output,nullptr);
+    auto contents=[&](){return buffer_text(document,0,document.length());};
+    bool ok=true;
+    auto expect=[&](bool pass,int line){
+        if(!pass){fprintf(stderr,"Notebook test line %d, caret %d, document [%s]\n",line,insert_position(),contents().c_str());ok=false;}
+    };
+    replace_document("nb:40\nnb+2\nnb+3","");insert_position(2);evaluate();
+    expect(contents()=="nb:40\nnb+2\nnb+3"&&insert_position()==6,__LINE__);
+    insert_position(8);evaluate();
+    expect(contents()=="nb:40\nnb+2\n/ 42\nnb+3"&&insert_position()==16,__LINE__);
+    // A selected fragment does not change the remaining physical line.
+    replace_document("100+2*3\nnext:1","");document.select(4,7);evaluate();
+    expect(contents()=="100+2*3\n/ 6\nnext:1"&&insert_position()==12,__LINE__);
+    // Selection may end at a newline. Execute exactly the selected text.
+    replace_document("nb:5\nnb+1\nnext:1","");document.select(0,10);evaluate();
+    expect(contents()=="nb:5\nnb+1\n/ 6\nnext:1",__LINE__);
+    // A comment may be selected with code; native parser ignores it.
+    replace_document("/ previous result\nnb+2","");document.select(0,document.length());evaluate();
+    expect(contents()=="/ previous result\nnb+2\n/ 7\n",__LINE__);
+    replace_document("nbf:{a:x+1\na*2}\nnbf[9]","");document.select(0,document.length());evaluate();
+    expect(contents()=="nbf:{a:x+1\na*2}\nnbf[9]\n/ 20\n",__LINE__);
+    replace_document("nb:3\nnb+\"abc\"\nnb:999","");document.select(0,document.length());evaluate();
+    {Value v(gui_eval("nb"));expect(v.v&&text(v.v)=="3"&&contents().find("/ Error:")!=string::npos,__LINE__);}
+    replace_document("  \\d","");evaluate();
+    expect(contents()=="  \\d\n/ .k\n",__LINE__);
+    // Native stdout and errors also become editable comments.
+    replace_document("` 0:\"hi\\n\"\n","");insert_position(1);evaluate();
+    expect(contents().find("/ hi")!=string::npos,__LINE__);
+    replace_document("nb_missing_variable+1","");evaluate();
+    expect(contents().find("/ Error:")!=string::npos,__LINE__);
+    // Async output must not erase a selection or move the caret.
+    replace_document("draft","");insert_position(2);document.select(1,3);
+    output(string("remote\nsecond\n"));
+    int a=0,b=0;
+    expect(document.selection_position(&a,&b)&&a==1&&b==3&&insert_position()==2&&
+        contents()=="draft\n/ remote\n/ second\n",__LINE__);
+    gui_set_console(nullptr,nullptr);notebook=nullptr;
+    if(!ok)fprintf(stderr,"Notebook line/selection/output test failed: %s\n",contents().c_str());
+    return ok;
 }
+bool Notebook::check_files(const string& base){
+    string path=base+"-\xc3\xa1rv\xc3\xad" "z.k";
+    FILE *existing=fl_fopen(path.c_str(),"rb");if(existing){fclose(existing);return false;}
+    replace_document("a:1\n/ result\n\xc3\xa9\n","");
+    document.append("a+2");if(!modified||!save_path(path)||modified)return false;
+    string expected=buffer_text(document,0,document.length());
+    document.append("\nchanged");if(!modified||!load_path(path)||modified||
+        buffer_text(document,0,document.length())!=expected)return false;
+    // Opening a failed or binary file never destroys current text.
+    if(load_path(path+".missing")||buffer_text(document,0,document.length())!=expected)return false;
+    if(!notebook_write(path,"a:2\n")||!load_path(path)||buffer_text(document,0,document.length())!="a:2\n")return false;
+    FILE *f=fl_fopen(path.c_str(),"wb");if(!f)return false;
+    bool ok=fwrite("bad\0",1,4,f)==4; if(fclose(f))ok=false;
+    if(!ok||load_path(path)||modified||buffer_text(document,0,document.length())!="a:2\n")return false;
+    f=fl_fopen(path.c_str(),"wb");if(!f)return false;
+    const char crlf[]="\xef\xbb\xbf""a:1\r\n/ text\r\n";
+    ok=fwrite(crlf,1,sizeof(crlf)-1,f)==sizeof(crlf)-1;if(fclose(f))ok=false;
+    if(!ok||!load_path(path)||buffer_text(document,0,document.length())!="a:1\n/ text\n")return false;
+    // Failed save preserves document and dirty state.
+    document.append("a");
+    if(save_path(path+"/invalid")||!modified)return false;
+    puts("Notebook UTF-8 save/open, overwrite, CRLF/BOM, failed I/O and dirty-state tests OK");
+    return true;
+}
+static void menu_new(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(0);}
+static void menu_open(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(1);}
+static void menu_save(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(2);}
+static void menu_save_as(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(3);}
+static void menu_close(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(4);}
+static void menu_run(Fl_Widget*,void *p){static_cast<Notebook*>(p)->evaluate();}
+
 static int layout_test(){
     const char *statements[]={"d.a:!10000000","d.b:1.0 2.0","d.c:\"abc\"",
         "flag:1","flag..c:`check","choice:`a","choice..o:`a`b","choice..c:`radio",
@@ -1281,13 +1496,13 @@ static int layout_test(){
     if(!duplicates.pane->plot || !duplicates.pane->plot->check_duplicates())return 1;
     Display gaps(".k.gaps");gaps.update();
     if(!gaps.pane->plot || !gaps.pane->plot->check_gaps())return 1;
-    {Value r(gui_eval("1 2 3"));if(preview(r.v)!="1 2 3")return 1;}
+    {Notebook book;if(!book.check())return 1;}
     // No X server is needed to verify binary output escaping and bounds.
     if(printable(string("a\0\xff",3))!="a\\x00\\xff" || printable("\xc3\xa9")!="\xc3\xa9")return 1;
     string large(300*1024,'x');console_output(large.data(),large.size());
     if(output_pending.size()!=256*1024||!output_truncated)return 1;
     flush_output();if(!output_pending.empty()||output_truncated)return 1;
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, sorted zoom, console preview/output bounds and bounded 10M-row viewport OK");return 0;
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, sorted zoom, notebook execution/output bounds and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){
@@ -1299,22 +1514,23 @@ extern "C" void gui_request(const char *path){queue_display(path,true);}
 extern "C" void gui_hide(const char *path){queue_display(path,false);}
 int main(int argc,char **argv){
     if(argc==2 && !strcmp(argv[1],"--gui-self-test")){gui_init(1,argv);return layout_test();}
+    if(argc==3 && !strcmp(argv[1],"--gui-notebook-file-test")){Notebook book;return book.check_files(argv[2])?0:1;}
     gui_init(argc,argv);
     Fl::scheme("gtk+");
-    Fl_Double_Window console(720,380,"Kona desktop");
-    CommandInput command(74,10,550,28,"K:");
-    Fl_Button run(632,10,78,28,"Run");
-    Fl_Input name(74,48,550,28,"Display:");
-    Fl_Button open(632,48,78,28,"Show");
-    Fl_Text_Buffer log;
-    Fl_Text_Display scrollback(10,86,700,245);scrollback.buffer(&log);scrollback.textfont(FL_COURIER);
-    transcript=&log;transcript_view=&scrollback;
-    Fl_Output result(74,342,636,28,"Result:");
-    status=&result;
-    command.when(FL_WHEN_ENTER_KEY_ALWAYS);command.callback(evaluate,&command);run.callback(evaluate,&command);
-    name.when(FL_WHEN_ENTER_KEY_ALWAYS);name.callback(open_display,&name);open.callback(open_display,&name);
-    console.resizable(scrollback);console.size_range(480,240);console.end();console.show();
+    Fl_Double_Window console(720,480,"Kona notebook");
+    Fl_Menu_Bar menu(0,0,720,28);
+    NotebookEditor editor(0,28,720,452);
+    Notebook book(&editor);editor.book=&book;notebook=&book;
+    menu.add("&File/&New",FL_COMMAND+'n',menu_new,&book);
+    menu.add("&File/&Open...",FL_COMMAND+'o',menu_open,&book);
+    menu.add("&File/&Save",FL_COMMAND+'s',menu_save,&book);
+    menu.add("&File/Save &As...",FL_COMMAND+FL_SHIFT+'s',menu_save_as,&book,FL_MENU_DIVIDER);
+    menu.add("&File/&Quit",FL_COMMAND+'q',menu_close,&book);
+    menu.add("&Notebook/&Evaluate line or selection",FL_CTRL+FL_Enter,menu_run,&book);
+    console.callback(menu_close,&book);
+    console.resizable(editor);console.size_range(480,240);console.end();console.show();editor.take_focus();
     gui_set_console(console_output,console_prompt);
     refresh();
-    int rc=Fl::run();Fl::remove_timeout(ipc_cb);gui_ipc_stop();gui_set_console(nullptr,nullptr);transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
+    int rc=Fl::run();pause_desktop();gui_ipc_stop();gui_set_console(nullptr,nullptr);notebook=nullptr;editor.book=nullptr;
+    for(auto *v:views)delete v;views.clear();return rc;
 }

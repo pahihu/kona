@@ -33,6 +33,7 @@ static int prompt_line(int mode,int depth,char *line,size_t capacity){
   require(mode==modes[answer_pos]&&depth==depths[answer_pos],"prompt mode and depth");
   // A nested event must not reset or execute the suspended console.
   require(!gui_eval("gui_reentered:1"),"reject nested GUI evaluation");
+  require(!gui_eval_notebook("gui_reentered:1"),"reject nested notebook evaluation");
   const char *answer=answers[answer_pos++];
   if(!answer)return 0;
   require(strlen(answer)<capacity,"test prompt fits");
@@ -85,6 +86,21 @@ static void console_test(void){
   script(0,0,0,0);run("\\s gui_step");
   script(cancel,sm,sd,1);require(!gui_eval("gui_step[2]"),"step cancel");
   script(0,0,0,0);result("2+3","5\n");
+  // Notebook selection uses the same native console/debugger hooks for
+  // each complete unit, preserving source and stopping at the first error.
+  script(0,0,0,0);
+  require(gui_eval_notebook("gui_nb:4\n/ old result\ngui_nb+2\ngui_nb*2\n"),"notebook units");
+  require(!strcmp(output,"6\n8\n"),"notebook native assignment suppression and outputs");
+  require(!gui_eval_notebook("gui_nb:5\ngui_nb+\"abc\"\ngui_nb:99"),"notebook stops on error");
+  check(".k.gui_nb",-1,"5");
+  require(!gui_eval_notebook("gui_nb:{x+1"),"incomplete notebook expression");
+  require(!strcmp(gui_error(),"open-in-next-line"),"native completeness diagnostic");
+  check(".k.gui_nb",-1,"5");
+  run("\\e 1");
+  script(replace,single,depth,1);
+  require(gui_eval_notebook("gui_f[4]\n2+3"),"notebook live debugger continuation");
+  require(answer_pos==1&&strstr(output,"20\n")&&strstr(output,"5\n"),"notebook continuation results");
+  run("\\e 0");
   gui_set_console(0,0);
 }
 int main(int argc,char **argv){

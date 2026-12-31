@@ -64,18 +64,44 @@ otool/codesign, or objdump); no packaging dependencies enter the interpreter.
 `make test-gui-package` checks all three archive layouts using fixtures
 without building or running foreign-platform executables.
 
-The desktop command field accepts K expressions and ordinary backslash
-commands. Up/Down navigate up to 200 commands (256 KiB history); the
-scrollback retains a bounded transcript of commands, errors, native K
-value printing (including assignment suppression), and explicit K stdout
-writes via `0:` and `6:`. Control bytes and malformed UTF-8 are escaped.
-Output is buffered up to 256 KiB per evaluation/refresh; excess output
-is marked as truncated. The Result field remains an abbreviated preview.
+## Notebook
+
+The main desktop window contains a single scrollable, editable text
+notebook. Type K directly; Enter inserts a newline. **Control+Enter**
+(Command+Enter also works on macOS) evaluates the current physical line
+or exactly the selected text. The Notebook menu offers the same action.
+Select multiple lines for a complete function or a sequence of commands:
+the native completeness scanner groups multiline constructs and each
+complete console unit executes in order, stopping at the first error.
+Native assignment suppression, backslash commands, debugger input and
+ordinary K result printing are preserved.
+
+Results, explicit K stdout (including `0:` and `6:`), diagnostics and
+display feedback appear as K comment lines beginning with `/ `, immediately
+below the executed line or the last line of the selection. Existing text
+is never replaced automatically. The caret advances past the new output.
+Re-evaluation adds new output; edit/delete old output normally. Output
+from timers, display actions or remote IPC outside notebook evaluation
+is appended at the end without moving the caret or deleting a selection.
+Control bytes and malformed UTF-8 output are escaped. Buffered native output
+remains limited to 256 KiB per evaluation/refresh (or explicit debugger
+prompt); excess output is marked as truncated. Notebook source is not
+automatically trimmed.
+
+File > New, Open, Save and Save As operate on plain UTF-8 text, including
+the displayed results. The window title shows the filename and an asterisk
+for edits; New, Open and Quit ask to save unsaved changes. Open does not
+execute source or reset the interpreter. Files up to 32 MiB can be opened
+and saved; CRLF and UTF-8 BOM input are normalized to UTF-8 with LF.
+Binary or invalid UTF-8 input is rejected without replacing the notebook.
+Save writes a sibling temporary file and replaces the target only after
+a successful write. Notebook files do not persist the live K workspace,
+display windows or IPC connections. Use ordinary K persistence for data.
+
 Startup script/option output before the window is created, arbitrary
 native-library/subprocess stdout, stderr, and output of worker threads
-are not redirected. The Show field opens an existing K-tree variable. K scripts can
-also use the literal symbols `` `show `` and `` `hide `` as the left
-argument of dyadic Form/Format (`$`):
+are not redirected. Use literal symbols `` `show `` and `` `hide `` as the
+left argument of dyadic Form/Format (`$`) to open/close displays:
 
     a:1 2 3
     `show$`a
@@ -257,7 +283,7 @@ metrics.
   double-click editing; Enter still starts the editor.
 - `..kl` and `..klr`: optional text labels for left/double and right
   click actions on table cells or plot points. Kona displays them in
-  the console's Result field as feedback (with coordinates for a plot).
+  the notebook as comment-line feedback (with coordinates for a plot).
   This is a practical interpretation of the K click-label attributes,
   not a claim of exact historical popup/menu behavior. The label
   does not change the event, indices or action expression.
@@ -296,7 +322,7 @@ The existing live-continuation
 debugger is available when a command is submitted in the console:
 `\e 1` enables error suspension, `\b s` enables Stop, and `\s name`
 arms function stepping. A small modal input dialog reads the native
-debugger prompt; diagnostics and inspected values appear in scrollback.
+debugger prompt; diagnostics and inspected values appear in the notebook.
 Enter an expression to inspect the suspended context, `:` to resume
 Stop, `:expr` to replace the failing value, or apostrophe to propagate
 an error. Cancel (or a single backslash) aborts the current suspension.
@@ -325,6 +351,7 @@ does not provide asynchronous interruption of running K operations.
     make test-gui-package # portable archive layout fixtures
     make kgui
     ./kgui --gui-self-test # construct widgets, assert bounded 10M-row page
+    make test-gui-notebook # both evaluator modes, notebook file roundtrip (no display)
 
 The first target tests both native and word evaluation, including
 aliases, dependencies/triggers, indexed edits, validation/update,
@@ -334,7 +361,7 @@ and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
 identity, matrix copy/paste, quoted TSV, dictionary buttons, display
 request order, coordinate sample cache/picking, independent series,
-graph styles, sorted zoom and gaps, and console preview/output bounds
+graph styles, sorted zoom and gaps, and notebook line/selection execution and output bounds
 without showing windows. Bridge tests also cover paste preflight,
 trigger-induced conflicts, native callbacks and partial completion, plus scripted
 console output, input, nested suspension, resume, stepping and abort. Actual interaction and
