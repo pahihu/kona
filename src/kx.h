@@ -59,3 +59,9 @@ extern KONA_TLS I irRawWarmHits,irTopHits,irWordDirectHits,irNumericWordHits,irB
 #endif
 
 K debugArm(S name);
+
+extern KONA_TLS I debugConsole,debugTrapDepth;
+I debugLive(void);
+K debugEval(S source,I display);
+void debugLocation(S label);
+I debugHasCaller(void);

@@ -68,6 +68,16 @@ K kdef(I n);
 Z S stepName=0,stepDirectory=0;
 Z I stepActive=0;
 Z I debugStepping(void){R stepName || stepActive;}
+/* Only the owning interactive console may suspend a live evaluator.
+ * The C stack itself is the continuation: no side effects are replayed. */
+typedef struct DebugFrame {struct DebugFrame *parent;K tree;K source;S directory;} DebugFrame;
+Z KONA_TLS DebugFrame *debugFrame=0;
+KONA_TLS I debugConsole=0,debugTrapDepth=0;
+Z KONA_TLS I debugInspecting=0;
+I debugLive(void){
+  R debugConsole && fError==1 && !debugTrapDepth && !debugInspecting && !parallelDepth && !inThreadTask();
+}
+
 K debugArm(S name){
   K *slot=denameS(d_,name,0);
   if(!slot || !*slot || (*slot)->t!=7 || (*slot)->n!=3)R kerr("step target");
@@ -462,7 +472,14 @@ Z I eachContext(V *p){
 
 //TODO: Try (?) and grow adverb results as vectors before devolving to 0-type
 //TODO: consider merging dv_ex with vf_ex
-K dv_ex(K a, V *p, K b)
+Z K dv_exImpl(K a,V *p,K b);
+K dv_ex(K a,V *p,K b){
+  K z=dv_exImpl(a,p,b);
+  if(!z && fer==2 && !signalError && !debugCancelled && debugLive())
+    R debugErrorWait("adverb/application");
+  R z;
+}
+Z K dv_exImpl(K a, V *p, K b)
 {
   if(!p || !*p) R 0; //TODO: ???
   VCHK(a);VCHK(b);
@@ -1935,7 +1952,7 @@ Z I irGlobalsReady(K ir,K f,K **globals){
 
 Z I irReady(K ir,K f,K tree,K **globals){
   if(reactiveEnabled || !KONA_IR || !ir || ir->t!=0 || ir->n!=4 || !irExecutableFrame(f,tree) || fsf || encp || cls || fer
-     || debugStepping() || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
+     || debugLive() || debugStepping() || fCheck || KONA_DEBUG || KONA_APL_DYAD || !strcmp(fBreak,"s"))R 0;
   K p=kV(f)[PARAMS];
   // Pure primitive chains and join-over may consume materialized nested arrays.
   // Check only the top-level type; native kernels own element validation.
@@ -4080,7 +4097,7 @@ Z K vfKnown(V q, K g,I known)
   //V w=(*(V*)q);
 
   if(!g)R 0; //??? R w converted to type7...or ?
-  K z=0;
+  K z=0;I braceBoundary=0;
   U(g=promote(g))
   I gn=g->n;
 
@@ -4230,6 +4247,7 @@ Z K vfKnown(V q, K g,I known)
       }
     )
     CS(3, //Executing a {} character function such as {1+1}, {x+y+z-1}, or {[a;b] a+b}
+      braceBoundary=1;
 
       if(irIsActive(f)){
         if(irCalls>=128){kerr("stack");GC;}
@@ -4320,7 +4338,12 @@ Z K vfKnown(V q, K g,I known)
       }
 
       stepping=debugEnter(f);
-      ci(fw); stk1++; z=ex(fw); stk1--;
+      if(debugConsole && !debugInspecting && !parallelDepth && !inThreadTask()){
+        DebugFrame frame;frame.parent=debugFrame;frame.tree=ci(tree);frame.source=ci(o);frame.directory=kV(f)[CONTeXT];
+        debugFrame=&frame;
+        ci(fw); stk1++; z=ex(fw); stk1--;
+        debugFrame=frame.parent;cd(frame.tree);cd(frame.source);
+      }else{ci(fw); stk1++; z=ex(fw); stk1--;}
 clear_args:
       if(stepping)stepActive=0;
       // pahihu: tree may be released here, we do not hold a reference on it !!!
@@ -4352,6 +4375,13 @@ clear_args:
       encp=1; } }
 
 cleanup:
+  if(debugLive() && fer==2){
+    if(signalError && z){cd(z);z=0;}
+    if(!z && !debugCancelled && (!signalError || braceBoundary)){
+      S label=(UI)q<DT_SIZE?DT[(L)q].text:braceBoundary?"function":"application";
+      z=debugErrorWait(label);
+    }
+  }
   cd(g);
   R z;
 }
@@ -4413,6 +4443,65 @@ K reactiveEval(K source,S directory){
   R result;
 }
 
+/* Evaluate debugger expressions against a fresh snapshot.  Never let a
+ * prompt assignment invalidate a suspended word list or activation.
+ * Data returned by : owns its references independently of the snapshot. */
+K debugEval(S source,I display){
+  extern KONA_TLS I fdc;
+  K root=KTREE,gs=KONA_GSET,ix=KONA_IDX;
+  K parent=prnt,grand=grnt,enclosing=encf,closure=cls;
+  I old[]={fer,fer1,fwh,stk,stk1,prj,prj2,fsf,encp,frg,fam,nfam,fom,fll,fbr,fbs,fdc,
+           fnci,signalError,debugCancelled,KONA_IR,reactiveEnabled};
+  V savedCalls[128];memcpy(savedCalls,fncp,sizeof(savedCalls));
+  C savedError[256];memcpy(savedError,errmsg,sizeof(savedError));
+  S dir=d_,a=lineA,b=lineB,primitive=fnc,breakMode=fBreak,armed=stepName;
+  I stepping=stepActive,errorMode=fError;
+  K result=0,snapshot=kcopy(root);
+  if(!snapshot){memcpy(errmsg,savedError,sizeof(savedError));fer=old[0];signalError=old[18];debugCancelled=old[19];R 0;}
+  debugInspecting++;
+  KTREE=snapshot;KONA_GSET=_n();KONA_IDX=_n();reactiveEnabled=0;KONA_IR=0;
+  prnt=grnt=encf=cls=0;
+  fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=nfam=fom=fll=fbr=fbs=fdc=fnci=0;
+  fam=1;fnc=lineA=lineB=0;stepName=0;stepActive=0;fBreak="n";
+  kerr("undescribed");
+  if(debugFrame){
+    d_=debugFrame->directory;
+    K *local=denameDirectory(&KTREE,d_,1);
+    K tree=debugFrame->tree;
+    if(!local)goto restore;
+    DO(tree->n,K entry=DI(tree,i);S name=*kS(kK(entry)[0]);
+      if(!*name || !simpleString(name) || DE(tree,name)!=entry)continue;
+      K *slot=denameD(local,name,1);
+      if(!slot)goto restore;
+      K value=EV(entry);K copy=value?kcopy(value):_n();if(!copy)goto restore;
+      KSET(*slot,copy))
+  }
+  if(*source=='\\'){kerr("debug command");goto restore;}
+  result=exTop(source,strlen(source));
+  if(fer==2){cd(result);result=0;}
+  if(result && display){show(result);cd(result);result=_n();}
+  else if(result && !parallelData(result,0)){cd(result);result=0;kerr("debug replacement type");}
+restore:
+  if(!result)oerr();
+  cd(prnt);cd(grnt);cd(encf);cd(cls);
+  cd(KONA_GSET);cd(KONA_IDX);cd(KTREE);
+  KTREE=root;KONA_GSET=gs;KONA_IDX=ix;
+  prnt=parent;grnt=grand;encf=enclosing;cls=closure;
+  fer=old[0];fer1=old[1];fwh=old[2];stk=old[3];stk1=old[4];prj=old[5];prj2=old[6];
+  fsf=old[7];encp=old[8];frg=old[9];fam=old[10];nfam=old[11];fom=old[12];fll=old[13];
+  fbr=old[14];fbs=old[15];fdc=old[16];fnci=old[17];signalError=old[18];debugCancelled=old[19];
+  KONA_IR=old[20];reactiveEnabled=old[21];d_=dir;lineA=a;lineB=b;fnc=primitive;
+  fBreak=breakMode;fError=errorMode;stepName=armed;stepActive=stepping;
+  memcpy(fncp,savedCalls,sizeof(savedCalls));memcpy(errmsg,savedError,sizeof(savedError));
+  debugInspecting--;R result;
+}
+void debugLocation(S label){
+  S source=debugFrame?kC(debugFrame->source):lineA;
+  if(source)O("%s\n",source);
+  if(label)O("at %s\n",label);
+}
+I debugHasCaller(void){R debugFrame!=0;}
+
 K builtin_script(S s)
 {
   // A lazily cached built-in is not a lexical child of its first caller.
@@ -4439,7 +4528,7 @@ KONA_TLS I irTopHits=0;
 // executes; NULL after execution is an error, never a fallback signal.
 Z I irTopEligible(){
   R !reactiveEnabled && KONA_IR && !nfam && !frg && !irActive && !prnt && !grnt && !encf && !fsf && !encp && !cls && !fer
-     && !debugStepping() && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
+     && !debugLive() && !debugStepping() && !fCheck && !KONA_DEBUG && !KONA_APL_DYAD && strcmp(fBreak,"s");
 }
 /* Persistent script tier. The in-memory record is
  * [normalized source; parser names; create flags; suppress result; program].
@@ -5003,7 +5092,14 @@ K ex1(V*w,K k,I*i,I n,I f)//convert verb pieces (eg 1+/) to seven-types, default
 
 I cva(V p){P(!KONA_APL_DYAD,sva(p)); U(p);UI q=(UI)p;R q<DT_SIZE?DT[q].arity:valence(p);}
 
-Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: conjunction?
+Z K ex2Impl(V*v,K k);
+Z K ex2(V*v,K k){
+  K z=ex2Impl(v,k);
+  if(!z && fer==2 && !signalError && !debugCancelled && debugLive())
+    R debugErrorWait("expression");
+  R z;
+}
+Z K ex2Impl(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: conjunction?
 {
   // O("\n%s:%d EX2(%p,%p)",__FILE__,__LINE__,v,k);fflush(stdout);
   VCHK(k);
@@ -5050,7 +5146,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
     if(1!=sva(v[1])){d=ex1(v+(offsetColon==v[1]?2:3),k,0,0,1); }   // oom -- except it's ok for d to be 0 elsewhere
     d=bk(d)?0:d;
 
-    if(fer>0) { cd(c); cd(d); cd(b); R fer==2 && signalError?0:_n(); }
+    if(fer>0) { cd(c); cd(d); cd(b); R fer==2 && (signalError || debugLive())?0:_n(); }
 
     if(KONA_DEBUG){
       O("-------------------\n");
@@ -5085,12 +5181,13 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
             //Not thread-safe. Adding ex_ result to LOCALS on 7-1 is probably better. See below
     v[1]=VA(t3)?t3:(V)&t3;
     // O("\n%s:%d v=%p *v=%p",__FILE__,__LINE__,v,*v);fflush(stdout);
-    t0=ex_(*v,1); if(fer>0 && (signalError || strcmp(errmsg,"undescribed"))){cd(t2); if(!VA(t3))cd(t3); R(t0);}
+    t0=ex_(*v,1); if(fer>0 && (signalError || strcmp(errmsg,"undescribed"))){v[1]=u;cd(t2); if(!VA(t3))cd(t3); R(t0);}
     dyadicContext(t0);
     if(!prnt && t0->t==7 && t0->n==3)prnt=ci(t0);
     if(*(v+1+i)==offsetDot && t0->t==7 && t0->n==1 && kK(kK(t0)[CODE])[1]==(V)offsetEach) {
       K p=kV(t0)[CODE]; I i=p->n-2;  V*q=(V*) kK(p)+i; e=bv_ex(q,t2); }
-    else{e= dv_ex(t0,v+1+i,t2); v[1]=u;}
+    else e= dv_ex(t0,v+1+i,t2);
+    v[1]=u;
     
     cd(t0); cd(t2); if(!VA(t3)) cd(t3);
     R e; }
@@ -5098,6 +5195,7 @@ Z K ex2(V*v, K k)  //execute words --- all returns must be Ks. v: word list, k: 
   //vn. case
   i=0; while(adverbClass(v[1+i])) i++; //ALT'Y: i=adverbClass(b)?i+1:0;
   t2=ex2(v+1+i,k); //oom. these cannot be placed into single function call b/c order of eval is unspecified
+  if(!t2 && fer==2 && (signalError || debugLive()))R 0;
   t3=ex_(*v,1);
   if(!t3 && fer==2){cd(t2);R 0;}
   if(t3>(K)DT_SIZE && t3->t==7 && t3->n==3){

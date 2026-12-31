@@ -90,4 +90,5 @@ I parallelSet(S s);
 I stepLines(FILE *f);
 I krStepLines(K records);
 I debugStepWait(void);
-I debugStopWait(void);
+K debugStopWait(K value);
+K debugErrorWait(S label);

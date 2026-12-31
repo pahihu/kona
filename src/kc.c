@@ -296,19 +296,45 @@ I debugStepWait(void){
     if(s[0]=='\n'||s[0]=='\r'||!s[0]){free(s);R 1;}
   }
 }
-/* Stop is a live continuation, unlike the legacy error monitor which
- * is entered after the evaluator unwinds. Do not reenter the evaluator
- * from this prompt: that would overwrite the suspended activation. */
-I debugStopWait(void){
+/* The suspended C activation remains live while prompt expressions run
+ * in a separate evaluator context.  No nested lineImpl resets its state. */
+Z K debugMonitor(K stop,S label){
   S s=0;I n=0,c;
+  if(!stop){oerr();debugLocation(label);}
   for(;;){
-    O(">  ");fflush(stdout);
+    prompt(1);
     c=getline_(&s,&n,stdin);
-    if(c<0 || (s[0]=='\\' && (s[1]=='\n'||s[1]=='\r'||!s[1]))){free(s);R 0;}
-    if(s[0]==':' && (s[1]=='\n'||s[1]=='\r'||!s[1])){free(s);R 1;}
-    O("enter : to resume or \\ to abort\n");
+    if(c<0){free(s);R debugCancel(stop?"stop abort":"abort");}
+    while(c>0 && (s[c-1]=='\n'||s[c-1]=='\r'))s[--c]=0;
+    S t=s;while(isspace((UC)*t))t++;
+    if(*t=='\\' && !t[1]){free(s);R debugCancel(stop?"stop abort":"abort");}
+    if(*t==':'){
+      t++;while(isspace((UC)*t))t++;
+      if(!*t){if(stop){free(s);R ci(stop);}O("resume with : expression\n");continue;}
+      K z=debugEval(t,0);
+      if(z){free(s);kerr("undescribed");fer=fer1=0;R z;}
+      continue;
+    }
+    if(*t=='\''){
+      t++;while(isspace((UC)*t))t++;
+      C message[256]="";
+      if(*t){
+        K z=debugEval(t,0);if(!z)continue;
+        if(z->t==4)snprintf(message,sizeof(message),"%s",*kS(z));
+        else if(z->t==-3)snprintf(message,sizeof(message),"%s",kC(z));
+        else if(z->t==3){message[0]=*kC(z);message[1]=0;}
+        else{cd(z);O("type error\n");continue;}
+        cd(z);
+      }
+      free(s);
+      if(debugHasCaller())R ksignal(message);
+      O("%s\n",message);R debugCancel("abort");
+    }
+    if(*t){K z=debugEval(t,1);cd(z);}
   }
 }
+K debugStopWait(K value){R debugMonitor(value,0);}
+K debugErrorWait(S label){R debugMonitor(0,label);}
 Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record,I step) {  //just starting or just executed: *a=*n=*p=0,  intermediate is non-zero
   S s=0; I b=0,c=0,m=0; K k; F d;
 
@@ -358,7 +384,9 @@ Z I lineImpl(FILE*f, S*a, I*n, PDA*p,K record,I step) {  //just starting or just
   }else fCmplt=0;
   if((*a)[0]=='\\')fbs=1; else fbs=0;
 
+  I oldConsole=debugConsole;debugConsole=o;
   RTIME(d,k=record?krExecuteEntry(record,*a):exTop(*a,*n))
+  debugConsole=oldConsole;
 
   #ifdef DEBUG
     if(o&&k)O("Elapsed: %.7f\n",d);

@@ -2,6 +2,7 @@
 
 #include "k.h"
 #include "kc.h"
+#include "kx.h"
 #include "km.h"
 #include "ko.h"
 #include "p.h"
@@ -284,7 +285,9 @@ K dot_tetradic(K a, K b, K c, K y)//Handles triadic and tetradic case
     K i = Ki(0);
     M(d,i)
     kK(d)[0] = i;
+    debugTrapDepth++;
     K z = vf_ex(&a,b);
+    debugTrapDepth--;
     kK(d)[1]=z;
     if(!z)
     {

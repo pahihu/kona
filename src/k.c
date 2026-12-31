@@ -92,7 +92,7 @@ K over(){R 0;} K scan(){R 0;} K each(){R 0;}
 K tr_st(K x){   //trace_stop
   if(inThreadTask())R kerr("parallel side effect");
   if(0==strcmp(fBreak,"t"))show(x);
-  if(0==strcmp(fBreak,"s")){O("stop\n"); if(lineA)O("%s\n",lineA); if(!debugStopWait())R debugCancel("stop abort");}
+  if(0==strcmp(fBreak,"s")){O("stop\n"); debugLocation(0); R debugStopWait(x);}
   R ci(x); }
 /* Keep the existing dispatch ABI: prefix each is recognized by ex1
  * as Signal, not added as a new ordinary primitive. */
