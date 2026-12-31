@@ -132,6 +132,13 @@ int main(int argc,char **argv){
   check(".k.desk.total",-1,"288");
   require(gui_action(".k.desk.controls.reset"),"dashboard reset");
   check(".k.desk.total",-1,"108");
+  before=requests;int hidden=hides;run("\\l misc/gui-events-demo.k");
+  require(requests==before+4,"events demo display requests");
+  require(!strcmp(gui_class(".k.commands"),"button"),"events demo button dictionary");
+  require(gui_action(".k.commands.close")&&hides==hidden+1&&!strcmp(requested,".k.table"),"button group hide");
+  require(gui_action(".k.commands.open")&&requests==before+5&&!strcmp(requested,".k.table"),"button group show");
+  require(gui_click(".k.table.values",-1,2,"f1"),"demo F1");check(".k.selected",-1,"2");
+  require(gui_click(".k.xy",1,1,"k"),"demo plot click");check(".k.selected",-1,"1");
   puts("GUI binding tests OK");
   return 0;
 }

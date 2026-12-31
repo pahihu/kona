@@ -24,14 +24,23 @@ static runtime option is incompatible with the installed FLTK library).
 Nothing installs automatically, and the headless target remains default.
 
 The desktop command field accepts K expressions and ordinary backslash
-commands. The Show field opens an existing K-tree variable. K scripts can
+commands. Up/Down navigate up to 200 commands (256 KiB history); the
+scrollback retains a bounded transcript of commands, errors and
+abbreviated value previews. It does not capture output that native K
+commands write directly to stdout or stderr. The Show field opens an existing K-tree variable. K scripts can
 also use the desktop-only binding `show`:
 
     a:1 2 3
     show$`a
     a[1]:99
+    hide$`a
+    show$`a
 
-The show request is queued until the evaluator returns. Relative names
+Show and hide requests are queued until the evaluator returns. A symbol
+or symbol vector names the window(s); the last request for a path wins
+within a refresh. Hiding an unopened path is a no-op; hiding a window
+cancels its editor and releases view snapshots without deleting K data.
+Relative names
 are resolved in the caller's directory. Multiple windows for different
 paths may be open simultaneously; showing an existing path raises its
 window. The desktop supports normal K startup scripts; listening flags
@@ -48,6 +57,19 @@ across pages). Ctrl+C / Command+C copies the current rectangular page
 selection as tab-separated text, quoting tabs, newlines and quotes.
 Column labels and row indices are not included. Selection/copy is
 limited to the current viewport and 1 MiB of text.
+
+Ctrl+V / Command+V pastes rectangular TSV starting at the selected cell.
+Quoted fields, embedded tabs/newlines, doubled quotes and CRLF are
+supported. Paste is limited to 1 MiB and 4096 cells; it can extend beyond
+the page into existing rows, but never into ragged holes or new columns.
+The bridge preflights all targets, static editable flags, and default
+typed conversions. It then applies ordinary native amendments in row-major
+order, with exactly one normal validation/update/trigger path per attempted
+cell. Function-valued editability and custom validators execute only
+during actual amendment. If a callback fails or a previous trigger changes
+a later cell, paste stops and reports the number of successful edits.
+This is not a transaction: completed writes remain, and a trigger error
+can occur after its own amendment was applied.
 
 ## Implemented tier
 
@@ -66,7 +88,10 @@ limited to the current viewport and 1 MiB of text.
   controls; indexed edits preserve the vector).
 - `radio`: symbol atom and symbol-vector `..o` options (up to 512).
 - `button`: execute a character-vector expression in the owner's
-  directory or invoke a K function.
+  directory or invoke a K function. A dictionary explicitly classified
+  as `button` creates a group of up to 512 buttons, one for each child
+  expression/function. Child `..l` labels affect presentation, never
+  the action path.
 - `chart`: line series plotted against their zero-based indices.
   `plot`: coordinate scatter series: first numeric column is X,
   subsequent columns are independent Y series sharing X. A single
@@ -74,15 +99,23 @@ limited to the current viewport and 1 MiB of text.
   are skipped; ragged X/Y pairs stop at the shorter column. Up to 32
   series. The axes show numeric bounds and the legend identifies series.
   Wheel zooms horizontally around the cursor; drag pans; double-click
-  resets the horizontal view. The range is reset on a change to the X
+  resets the horizontal view unless a selected point defines a double-
+  click action. Click near a point to mark it and report the original
+  index and coordinates. Picking examines representatives retained by
+  nearby pixel buckets (first, last, minimum, maximum), so a dense plot
+  does not promise the exact nearest hidden point. Click callbacks use
+  the Y series binding and actual source index. Static series-level
+  `..fg` overrides the palette. Dictionary `..l` labels name table
+  columns and plot series. The range is reset on a change to the X
   bounds. Dense samples retain per-pixel extrema and the indexed line
   does not connect across missing values. Ordinary repaint reuses
   bounded reduced samples; evaluation refresh recalculates bounds and
   prepares new samples. Zooming an arbitrary XY series may scan it
   again; indexed series reduce only the visible interval.
 - `form`: embedded recursive child displays. A dictionary defaults to
-  `form` if an immediate child has an explicit nonempty class or
-  recursively qualifies as a form, otherwise it is a column dictionary.
+  `form` if an immediate child has a non-data display class (including
+  one recursively inferred as a form); otherwise it is a column
+  dictionary. Explicit `data` alone does not force a form.
   Explicit `..c` overrides the inferred class. Forms default to a
   vertical arrangement in dictionary order; `..a` supplies nested
   symbols, with alternating vertical/horizontal groups. For example:
@@ -123,6 +156,10 @@ metrics.
 - `..fg`, `..bg`: foreground and background colors, as six decimal
   digits RR GG BB (each channel 00..99), either integers, indexed
   attributes, or niladic/monadic functions returning an integer.
+- `..ins`, `..del`, `..f1` through `..f12`, and `..ctrl_a` through
+  `..ctrl_z`: keyboard events on a selected grid cell. Explicit callbacks
+  take precedence over built-in keyboard shortcuts, including copy/paste.
+  No insertion/deletion occurs by default.
 - `..k`, `..kk`, `..kr`: K character-vector expressions executed
   in the owner's directory on a left click, double click, or right
   click respectively. A custom double-click action replaces default
@@ -140,8 +177,9 @@ read-only and inexpensive: the frontend evaluates them only while
 preparing visible cells, outside the FLTK paint routine. This tier does
 not enforce callback purity; mutations from a formatter may only appear
 on a subsequent refresh. Format failure is indicated in the cell;
-invalid colors fall back to defaults. Editability is checked before
-native mutation, not used to disable all controls at paint time.
+invalid colors fall back to defaults. A statically read-only grid cell
+will not start an editor; function-valued editability is evaluated only
+before actual native mutation.
 
 ## Ownership and refresh
 
@@ -178,9 +216,17 @@ read-only cells, ragged columns, strings, symbol options, matrix
 amendments, format/color/editability functions, clicks, automatic forms
 and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
-identity, matrix copy, and coordinate sample cache without showing windows. Actual interaction and
+identity, matrix copy/paste, quoted TSV, dictionary buttons, display
+request order, coordinate sample cache/picking and console preview
+without showing windows. Bridge tests also cover paste preflight,
+trigger-induced conflicts, native callbacks and partial completion. Actual interaction and
 the macOS and Windows backends require testing on the target systems.
 
-Next priorities: remaining K2 display classes and attribute semantics,
-full chart/plot styling and selection, richer grid clipboard/paste,
-interactive desktop error presentation and native packaging.
+See also `misc/gui-events-demo.k` for keyboard callbacks, point picking
+and a dictionary of show/hide buttons.
+
+Next priorities: remaining K2 attribute semantics (including click labels),
+more complete chart and plot data shapes/styling, richer console output
+and desktop debugger integration, and native packaging.
+
+Compatibility references: [K user manual, display classes](https://nsl.com/k/k2/k295/kusrlite.pdf#page=46) and [K graphical-display attribute overview](https://habr.com/en/articles/205844/).

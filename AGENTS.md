@@ -1118,3 +1118,16 @@ when their semantics and context are identical to the general application.
   on data or horizontal viewport changes; do not retain borrowed K
   storage. Test recursive layout and reuse, matrix copy and coordinate
   sample reduction in addition to the large viewport.
+- Queue show/hide together with last-request-wins semantics for a path.
+  An explicit data child alone does not infer a form. A dictionary
+  classified button uses each child path, not its label, for the action.
+  Keep keyboard and graph selection callbacks deferred.
+- Clipboard paste is bounded rectangular text with a full structural,
+  static editability and plain-conversion preflight. Never execute
+  validators or function-valued editable callbacks speculatively.
+  Recheck each target against its original scalar/string value before
+  its ordinary native amendment; stop on conflicts and errors. No
+  rollback of completed specifications or trigger side effects.
+  Plot picking uses original indices of nearby cached first/last/extreme
+  samples, not a rescan of the entire series. Console history and
+  scrollback must remain bounded and never retain K objects.

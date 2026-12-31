@@ -4,6 +4,8 @@
 #include <FL/Fl_Table.H>
 #include <FL/Fl_Input.H>
 #include <FL/Fl_Output.H>
+#include <FL/Fl_Text_Display.H>
+#include <FL/Fl_Text_Buffer.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Check_Button.H>
 #include <FL/Fl_Round_Button.H>
@@ -387,14 +389,14 @@ public:
 };
 
 class Plot : public Fl_Widget {
-    struct Series {size_t y,x;string label;};
+    struct Series {size_t y,x;string label;Fl_Color color;};
     struct Bucket {
         double lo=0,hi=0,first=0,last=0;
-        long long start=-1,end=-1;
+        long long start=-1,end=-1,lo_index=-1,hi_index=-1;
         bool contiguous=true;
         void add(double z,long long i){
-            if(start<0){lo=hi=first=z;start=i;}
-            else{lo=std::min(lo,z);hi=std::max(hi,z);if(i!=end+1)contiguous=false;}
+            if(start<0){lo=hi=first=z;start=lo_index=hi_index=i;}
+            else{if(z<lo){lo=z;lo_index=i;}if(z>hi){hi=z;hi_index=i;}if(i!=end+1)contiguous=false;}
             last=z;end=i;
         }
     };
@@ -402,6 +404,9 @@ class Plot : public Fl_Widget {
     vector<Series> series;
     vector<vector<Bucket>> samples;
     bool chart,valid=false,drag=false;
+    int drag_y=0;
+    size_t selected=size_t(-1);long long selected_index=-1;
+    string selected_path;long long selected_outer=-1;
     double xmin=0,xmax=1,ymin=0,ymax=1,left=0,right=1,drag_left=0,drag_right=1;
     int sample_width=0,drag_x=0;
     static constexpr size_t no_x=size_t(-1);
@@ -442,9 +447,55 @@ class Plot : public Fl_Widget {
             }
         }
     }
+    struct Area {int L,R,T,B;};
+    Area area()const {return {x()+65,x()+w()-15,y()+28,y()+h()-35};}
+    bool pixel(const Series& s,long long i,const Area& a,int& X,int& Y)const{
+        double q,z;if(!point(s,i,q,z))return false;
+        double f=fraction(q,xmin,xmax);if(f<left||f>right)return false;
+        X=a.L+(int)((f-left)/(right-left)*std::max(0,a.R-a.L-1));
+        Y=a.B-(int)(fraction(z,ymin,ymax)*(a.B-a.T));return true;
+    }
+    bool pick(int X,int Y,const char *event,bool notify=true){
+        Area a=area();if(!valid||a.R<=a.L||a.B<=a.T||X<a.L-4||X>a.R+4||Y<a.T-4||Y>a.B+4)return false;
+        reduce(a.R-a.L);
+        int px=(int)((long long)(X-a.L)*sample_width/std::max(1,a.R-a.L));
+        int radius=2+(int)((long long)12*sample_width/std::max(1,a.R-a.L));
+        int best=12*12+1;size_t chosen=size_t(-1);long long index=-1;
+        for(size_t c=0;c<samples.size();c++){
+            for(int j=std::max(0,px-radius);j<std::min(sample_width,px+radius+1);j++){
+                const auto& b=samples[c][j];if(b.start<0)continue;
+                for(long long i:{b.start,b.end,b.lo_index,b.hi_index}){
+                    int q,z;if(!pixel(series[c],i,a,q,z))continue;
+                    int dx=X-q,dy=Y-z;if(std::abs(dx)>12||std::abs(dy)>12)continue;
+                    int distance=dx*dx+dy*dy;
+                    if(distance<best){best=distance;chosen=c;index=i;}
+                }
+            }
+        }
+        if(chosen==size_t(-1)){selected=size_t(-1);selected_index=-1;selected_path.clear();redraw();return false;}
+        selected=chosen;selected_index=index;
+        const auto& col=columns[series[chosen].y];selected_path=col.path;selected_outer=col.outer;
+        double q,z;point(series[chosen],index,q,z);
+        char b[160];snprintf(b,sizeof b,"[%lld] x=%.8g y=%.8g",index,q,z);
+        if(notify)report(series[chosen].label+" "+b);
+        redraw();
+        if(notify && event && has_attribute(col.path,event)){
+            clicks.push_back({col.path,event,col.outer,col.index(index)});refresh_later();return true;
+        }
+        return false;
+    }
+    void add_series(size_t y,size_t x){
+        const Fl_Color colors[]={FL_BLUE,FL_RED,FL_DARK_GREEN,FL_MAGENTA,FL_DARK_CYAN};
+        auto& c=columns[y];Fl_Color color=colors[series.size()%5];
+        Value fg(gui_attr(c.path.c_str(),"fg"));unsigned rgb;
+        if(fg.v && gui_type(fg.v)!=7 && gui_color(c.path.c_str(),c.outer,-1,c.value.v,"fg",&rgb))color=color_rgb(rgb);
+        series.push_back({y,x,c.label,color});
+    }
     void viewport(double l,double r){
         double span=std::max(1.e-9,std::min(1.,r-l));
-        left=std::max(0.,std::min(1.-span,l));right=left+span;sample_width=0;redraw();
+        double next=std::max(0.,std::min(1.-span,l)),end=next+span;
+        if(left==next && right==end)return;
+        left=next;right=end;sample_width=0;redraw();
     }
 public:
     Plot(int X,int Y,int W,int H,bool c):Fl_Widget(X,Y,W,H),chart(c){}
@@ -454,14 +505,20 @@ public:
         columns=std::move(c);series.clear();valid=false;sample_width=0;
         if(!chart && columns.size()>=2){
             // (x;y) or (x;y1;y2;...) and dictionary columns in the same order.
-            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)series.push_back({i,0,columns[i].label});
-        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)series.push_back({i,no_x,columns[i].label});
+            for(size_t i=1;i<std::min<size_t>(columns.size(),33);i++)add_series(i,0);
+        }else for(size_t i=0;i<std::min<size_t>(columns.size(),32);i++)add_series(i,no_x);
         for(auto& s:series)for(long long i=0,n=length(s);i<n;i++){
             double a,b;if(!point(s,i,a,b))continue;
             if(!valid){xmin=xmax=a;ymin=ymax=b;valid=true;}
             else{xmin=std::min(xmin,a);xmax=std::max(xmax,a);ymin=std::min(ymin,b);ymax=std::max(ymax,b);}
         }
         if(!old_valid || old_min!=xmin || old_max!=xmax){left=0;right=1;}
+        selected=size_t(-1);
+        for(size_t i=0;i<series.size();i++){
+            auto& col=columns[series[i].y];
+            double a,b;if(col.path==selected_path && col.outer==selected_outer && point(series[i],selected_index,a,b)){selected=i;break;}
+        }
+        if(selected==size_t(-1)){selected_path.clear();selected_index=-1;}
         redraw();
     }
     bool check_cache(){
@@ -472,7 +529,10 @@ public:
         if(used!=3)return false;
         // A second paint at the same width must reuse the reduced samples.
         auto *p=samples[0].data();reduce(40);
-        return p==samples[0].data();
+        if(p!=samples[0].data())return false;
+        Area a=area();int X,Y;
+        if(!pixel(series[0],1,a,X,Y))return false;
+        pick(X,Y,nullptr,false);return selected==0 && selected_index==1;
     }
     int handle(int ev) override{
         if(!valid)return Fl_Widget::handle(ev);
@@ -483,15 +543,28 @@ public:
             double span=std::max(1.e-9,std::min(1.,(right-left)*std::pow(1.25,Fl::event_dy())));
             viewport(anchor-span*f,anchor+span*(1-f));return 1;
         }
+        if(ev==FL_PUSH && Fl::event_button()==FL_RIGHT_MOUSE){
+            pick(Fl::event_x(),Fl::event_y(),"kr");return 1;
+        }
         if(ev==FL_PUSH && Fl::event_button()==FL_LEFT_MOUSE){
-            if(Fl::event_clicks()){viewport(0,1);return 1;}
-            drag=true;drag_x=Fl::event_x();drag_left=left;drag_right=right;return 1;
+            if(Fl::event_clicks()){
+                if(!pick(Fl::event_x(),Fl::event_y(),"kk"))viewport(0,1);
+                return 1;
+            }
+            drag=true;drag_x=Fl::event_x();drag_y=Fl::event_y();drag_left=left;drag_right=right;return 1;
         }
         if(ev==FL_DRAG && drag){
+            if(std::abs(drag_x-Fl::event_x())<=4 && std::abs(drag_y-Fl::event_y())<=4)return 1;
             double shift=(drag_x-Fl::event_x())*(drag_right-drag_left)/W;
             viewport(drag_left+shift,drag_right+shift);return 1;
         }
-        if(ev==FL_RELEASE && drag){drag=false;return 1;}
+        if(ev==FL_RELEASE && drag){
+            drag=false;
+            if(std::abs(drag_x-Fl::event_x())<=4 && std::abs(drag_y-Fl::event_y())<=4){
+                viewport(drag_left,drag_right);pick(Fl::event_x(),Fl::event_y(),"k");
+            }
+            return 1;
+        }
         return Fl_Widget::handle(ev);
     }
     void draw() override {
@@ -507,10 +580,9 @@ public:
         snprintf(label,sizeof label,"%.5g",ymin);fl_draw(label,x()+4,B);
         snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,left));fl_draw(label,L,B+18);
         snprintf(label,sizeof label,"%.5g",interpolate(xmin,xmax,right));fl_draw(label,R-(int)fl_width(label),B+18);
-        const Fl_Color colors[]={FL_BLUE,FL_RED,FL_DARK_GREEN,FL_MAGENTA,FL_DARK_CYAN};
         int legend=L;
         for(size_t c=0;c<samples.size();c++){
-            fl_color(colors[c%5]);
+            fl_color(series[c].color);
             if(legend<R-20){fl_draw(series[c].label.c_str(),legend,y()+16);legend+=(int)fl_width(series[c].label.c_str())+18;}
             int lastx=0,lasty=0;long long last=-2;
             for(int px=0;px<sample_width;px++){
@@ -522,6 +594,12 @@ public:
                 // Arbitrarily ordered real X values are rendered as scatter.
                 if(series[c].x==no_x && last+1==b.start)fl_line(lastx,lasty,X,py(b.first));
                 last=b.contiguous?b.end:-2;lastx=X;lasty=Y;
+            }
+        }
+        if(selected<series.size()){
+            int X,Y;if(pixel(series[selected],selected_index,area(),X,Y)){
+                fl_color(FL_BLACK);fl_rect(X-5,Y-5,11,11);
+                fl_color(series[selected].color);fl_rectf(X-2,Y-2,5,5);
             }
         }
         fl_pop_clip();
@@ -620,7 +698,8 @@ class Pane : public Fl_Group {
             for(long long i=0;i<std::min(4096LL,gui_count(root));i++){
                 const char *k=gui_key(root,i);if(!k)continue;
                 string p=path+"."+k;
-                result.emplace_back(p,k,gui_read(p.c_str()));
+                string label=attribute(p,"l");
+                result.emplace_back(p,label.empty()?k:label,gui_read(p.c_str()));
             }
         }else if(gui_type(root)==0){
             bool matrix=false;
@@ -829,14 +908,74 @@ static void edit(const string& path,long long outer,long long index,const string
 static void action(const string& path){
     release_all();int ok=gui_action(path.c_str());report(ok?"Executed":gui_error());refresh_later();
 }
+class CommandInput : public Fl_Input {
+    vector<string> history;
+    size_t cursor=0,bytes=0;
+    string draft;
+public:
+    CommandInput(int X,int Y,int W,int H,const char *l):Fl_Input(X,Y,W,H,l){}
+    void remember(const string& s){
+        if(!s.empty() && s.size()<=256*1024 && (history.empty()||history.back()!=s)){
+            while(!history.empty() && (history.size()>=200 || bytes+s.size()>256*1024)){
+                bytes-=history.front().size();history.erase(history.begin());
+            }
+            history.push_back(s);bytes+=s.size();
+        }
+        cursor=history.size();draft.clear();
+    }
+    int handle(int ev)override{
+        if(ev==FL_KEYDOWN && !history.empty() && (Fl::event_key()==FL_Up||Fl::event_key()==FL_Down)){
+            if(Fl::event_key()==FL_Up && cursor>0){if(cursor==history.size())draft=value();--cursor;}
+            else if(Fl::event_key()==FL_Down && cursor<history.size())++cursor;
+            else return 1;
+            value(cursor==history.size()?draft.c_str():history[cursor].c_str());position(size());return 1;
+        }
+        return Fl_Input::handle(ev);
+    }
+};
+static Fl_Text_Buffer *transcript=nullptr;
+static Fl_Text_Display *transcript_view=nullptr;
+static void append_log(const string& s){
+    if(!transcript)return;
+    transcript->append(s.c_str());
+    if(transcript->length()>256*1024){
+        int keep=transcript->line_end(transcript->length()-192*1024);
+        transcript->remove(0,std::min(transcript->length(),keep+1));
+    }
+    transcript_view->insert_position(transcript->length());transcript_view->show_insert_position();
+}
+static string preview(GuiValue v,int depth=0){
+    if(!v)return "<unavailable>";
+    long long t=gui_type(v),n=gui_count(v);
+    if(t==6)return "";
+    if(t==4)return "`"+text(v);
+    if(t==3||t==-3){string s=text(v);return "\""+(n>160?s.substr(0,160)+"...":s)+"\"";}
+    if(t==1||t==2)return text(v);
+    if(t==7)return "[function]";
+    if(depth>=2)return "[nested]";
+    if(t==5){
+        string out="{";
+        for(long long i=0;i<std::min(16LL,n);i++){
+            if(i)out+=", ";const char *key=gui_key(v,i);if(key)out+=key;
+        }
+        if(n>16)out+=", ...";return out+"} ("+std::to_string(n)+" entries)";
+    }
+    string out;
+    for(long long i=0;i<std::min(16LL,n);i++){
+        if(i)out+=" ";
+        Value item(gui_item(v,i));out+=preview(item.v,depth+1);
+        if(out.size()>2048){out.resize(2048);out+="...";break;}
+    }
+    if(n>16)out+=" ... ("+std::to_string(n)+" items)";
+    return out;
+}
 static void evaluate(Fl_Widget*,void *p){
-    auto *input=static_cast<Fl_Input*>(p);string source=input->value();
+    auto *input=static_cast<CommandInput*>(p);string source=input->value();
+    input->remember(source);append_log("  "+source+"\n");
     release_all();Value result(gui_eval(source.c_str()));
-    if(!result.v)report(gui_error());
-    else if(gui_type(result.v)<=0 && gui_type(result.v)!=-3)
-        report("Result: "+std::to_string(gui_count(result.v))+" items");
-    else report(text(result.v));
-    result=Value();refresh_later();
+    if(!result.v){string err=gui_error();report(err);append_log("Error: "+err+"\n");}
+    else {string output=preview(result.v);report(output);if(!output.empty())append_log(output+"\n");}
+    result=Value();input->value("");input->take_focus();refresh_later();
 }
 static void open_display(Fl_Widget*,void *p){
     auto *input=static_cast<Fl_Input*>(p);const char *name=gui_path(input->value());
@@ -887,7 +1026,8 @@ static int layout_test(){
     if(!graph.pane->plot || !graph.pane->plot->check_cache()){
         fprintf(stderr,"GUI coordinate/cache test failed\n");return 1;
     }
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache and bounded 10M-row viewport OK");return 0;
+    {Value r(gui_eval("1 2 3"));if(preview(r.v)!="1 2 3")return 1;}
+    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, console preview and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){
@@ -901,16 +1041,19 @@ int main(int argc,char **argv){
     if(argc==2 && !strcmp(argv[1],"--gui-self-test")){gui_init(1,argv);return layout_test();}
     gui_init(argc,argv);
     Fl::scheme("gtk+");
-    Fl_Double_Window console(720,126,"Kona desktop");
-    Fl_Input command(74,10,550,28,"K:");
+    Fl_Double_Window console(720,380,"Kona desktop");
+    CommandInput command(74,10,550,28,"K:");
     Fl_Button run(632,10,78,28,"Run");
     Fl_Input name(74,48,550,28,"Display:");
     Fl_Button open(632,48,78,28,"Show");
-    Fl_Output result(74,86,636,28,"Result:");
+    Fl_Text_Buffer log;
+    Fl_Text_Display scrollback(10,86,700,245);scrollback.buffer(&log);scrollback.textfont(FL_COURIER);
+    transcript=&log;transcript_view=&scrollback;
+    Fl_Output result(74,342,636,28,"Result:");
     status=&result;
     command.when(FL_WHEN_ENTER_KEY_ALWAYS);command.callback(evaluate,&command);run.callback(evaluate,&command);
     name.when(FL_WHEN_ENTER_KEY_ALWAYS);name.callback(open_display,&name);open.callback(open_display,&name);
-    console.resizable(command);console.end();console.show();
+    console.resizable(scrollback);console.size_range(480,240);console.end();console.show();
     refresh();
-    int rc=Fl::run();for(auto *v:views)delete v;views.clear();return rc;
+    int rc=Fl::run();transcript=nullptr;transcript_view=nullptr;scrollback.buffer(nullptr);for(auto *v:views)delete v;views.clear();return rc;
 }
