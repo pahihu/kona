@@ -20,7 +20,13 @@
 / Validate a schema and physical columns before returning a table.
 .db.domain:{[dm] .db.need[-4=4:dm;"db enum domain"];.db.need[(#dm)=#?dm;"db enum domain"];.db.need[~` _in dm;"db enum domain"];dm}
 .db.checkenum:{[at;cl] dm:.db.domain .db.attr[at;`E;0#`];ix:cl@&~.db.isnull[`enum;cl];.db.need[&/(~ix<0)&ix<#dm;"db enum code"]}
-.db.checkcol:{[at;cl;nr] .db.need[5=4:at;"db schema"];ty:.db.attr[at;`T;`];.db.need[.db.typeok[ty;cl];"db column type"];.db.need[nr=#cl;"db column length"];nn:.db.attr[at;`N;1];kk:.db.attr[at;`K;0];ss:.db.attr[at;`S;0];.db.need[(.db.flag nn)&(.db.flag kk)&.db.flag ss;"db flag"];if[(0=nn)|kk;.db.need[~|/.db.isnull[ty;cl];"db null"]];if[kk;.db.need[ty _in `int`varchar`date`day`month`enum;"db key type"]];if[ss;.db.need[(!nr)~<cl;"db sorted"]];if[ty=`time;tm:cl@&~.db.isnull[ty;cl];.db.need[&/(~tm<0)&tm<86400;"db time value"]];if[ty=`enum;.db.checkenum[at;cl]];1}
+.db.checkdata:{[at;cl;nr] .db.need[5=4:at;"db schema"];ty:.db.attr[at;`T;`];.db.need[.db.typeok[ty;cl];"db column type"];.db.need[nr=#cl;"db column length"];nn:.db.attr[at;`N;1];kk:.db.attr[at;`K;0];ss:.db.attr[at;`S;0];.db.need[(.db.flag nn)&(.db.flag kk)&.db.flag ss;"db flag"];if[(0=nn)|kk;.db.need[~|/.db.isnull[ty;cl];"db null"]];if[kk;.db.need[ty _in `int`varchar`date`day`month`enum;"db key type"]];if[ss;.db.need[(!nr)~<cl;"db sorted"]];if[ty=`time;tm:cl@&~.db.isnull[ty;cl];.db.need[&/(~tm<0)&tm<86400;"db time value"]];if[ty=`enum;.db.checkenum[at;cl]];1}
+.db.fill:{[at;nr] ty:at@`T;v:.db.attr[at;`D;.db.null ty];if[ty=`varbinary;if[3=4:v;v:,v];:nr#,v];nr#v}
+.db.checkdefault:{[at]
+ v:at@`D;ty:at@`T
+ .db.need[ :[ty=`varbinary;(4:v) _in -3 3 6;0<4:v];"db default type"]
+ .db.checkdata[at;.db.fill[at;1];1]}
+.db.checkcol:{[at;cl;nr] .db.checkdata[at;cl;nr];if[`D _in !at;.db.checkdefault at];1}
 .db.validate:{[t] .db.need[5=4:t;"db table"];n:!t;.db.need[0<#n;"db columns"];.db.need[(#n)=#?n;"db duplicate column"];.db.need[~` _in n;"db column name"];c:.db.cols t;a:.db.schema t;nr:#*c;i:0;do[#n;.db.checkcol[a@i;c@i;nr];i+:1];k:.db.keycols a;if[#k; .db.need[nr=#?.db.keys[c;k];"db duplicate key"]];t}
 
 .db.make:{[n;c;a] .db.need[-4=4:n;"db column names"];.db.need[0=4:c;"db column list"];.db.need[(#n)=#c;"db column count"];.db.need[0=4:a;"db schema list"];.db.need[(#n)=#a;"db schema count"];.db.need[(#n)=#?n;"db duplicate column"];r:();i:0;do[#n;r,:,(n@i;c@i;a@i);i+:1];.db.validate[. r]}
@@ -32,7 +38,7 @@
 .db.where:{[t;f] m:f t;.db.need[-1=4:m;"db predicate"];.db.need[(#m)=.db.rows t;"db predicate length"];.db.need[&/m _lin 0 1;"db predicate"];.db.take[t;&m]}
 .db.delete:{[t;i] .db.need[-1=4:i;"db indices"];.db.need[&/(~i<0)&i<.db.rows t;"db index"];.db.take[t;(!.db.rows t) _hat i]}
 / Batch dictionaries need only include supplied columns; omitted columns get defaults.
-.db.insert:{[t;b] .db.need[5=4:b;"db batch"];.db.need[&/(!b) _lin !t;"db unknown column"];.db.need[0<#b;"db empty batch schema"];nr:#*.db.cols b;r:. t;i:0;do[#r;at:r[i;2];n:r[i;0];ty:at@`T;v: :[n _in !b;b@n;nr#.db.attr[at;`D;.db.null ty]];.db.need[.db.typeok[ty;v];"db column type"];.db.need[nr=#v;"db column length"];r[i;1]:r[i;1],v;i+:1];.db.validate[. r]}
+.db.insert:{[t;b] .db.need[5=4:b;"db batch"];.db.need[&/(!b) _lin !t;"db unknown column"];.db.need[0<#b;"db empty batch schema"];nr:#*.db.cols b;r:. t;i:0;do[#r;at:r[i;2];n:r[i;0];ty:at@`T;v: :[n _in !b;b@n;.db.fill[at;nr]];.db.need[.db.typeok[ty;v];"db column type"];.db.need[nr=#v;"db column length"];r[i;1]:r[i;1],v;i+:1];.db.validate[. r]}
 .db.update:{[t;i;b] .db.need[-1=4:i;"db indices"];.db.need[&/(~i<0)&i<.db.rows t;"db index"];.db.need[(#i)=#?i;"db duplicate index"];.db.need[5=4:b;"db batch"];.db.need[&/(!b) _lin !t;"db unknown column"];r:. t;n:!b;j:0;do[#n;p:(!t)?n@j;v:b@n@j;.db.need[.db.typeok[r[p;2;`T];v];"db column type"];.db.need[(#i)=#v;"db column length"];r[p;1;i]:v;j+:1];.db.validate[. r]}
 .db.enum:{[domain;v] .db.need[(-4=4:domain)&-4=4:v;"db enum type"];.db.domain domain;i:.db.hfind[domain;v];.db.need[&/(v=`)|i<#domain;"db enum value"];i[&v=`]:0N;i}
 .db.decode:{[domain;i] .db.need[-1=4:i;"db enum type"];.db.domain domain;j:&~i=0N;.db.need[&/(~(i@j)<0)&(i@j)<#domain;"db enum code"];r:(#i)#`;r[j]:domain@i@j;r}
@@ -52,3 +58,100 @@
 .db.agg:{[t;keys;col;f] g:.db.groups[t;keys];v:.db.col[t;col];ix:!0;out:();i:0;do[#g;ix,:*g@i;out,:,(f v@g@i);i+:1];c:(.db.cols t)@.db.find[!t;keys];res:();i:0;do[#c;res,:,(c@i)@ix;i+:1];(res;out)}
 .db.keylookup:{[t;values] k:.db.keycols .db.schema t;.db.need[0<#k;"db no key"];.db.need[(#k)=#values;"db key count"];c:(.db.cols t)@k;i:0;nr:#*values;do[#k;.db.need[(4:c@i)=4:values@i;"db key type"];.db.need[nr=#values@i;"db key length"];i+:1];a:.db.keys[c;!#k];b:.db.keys[values;!#k];ix:.db.hfind[a;b];.db.need[&/ix<#a;"db foreign key"];ix}
 .db.month:{[d] y:.db.ymd d;(12*((y%10000)-2035))+(((y%100)!100)-1)}
+
+/ Catalog entries are tables (dictionaries) or named enum domains (symbol vectors).
+/ U names a shared domain; E retains the physical domain snapshot.
+/ F is a list of (parent table;child columns;parent columns) descriptors
+/ anchored on the first child column. MATCH SIMPLE: any null skips the row.
+.db.catitem:{[cat;n] .db.need[n _in !cat;"db catalog name"];cat@n}
+.db.cattable:{[cat;n] t:.db.catitem[cat;n];.db.need[5=4:t;"db catalog table"];t}
+.db.catdomain:{[cat;n] .db.domain[.db.catitem[cat;n]]}
+.db.catnames:{[n] .db.need[(-4=4:n)&0<#n;"db column names"];.db.need[(#n)=#?n;"db duplicate column"];n}
+.db.attributes:{[t;n] .db.need[n _in !t;"db unknown column"];(.db.schema t)@(!t)?n}
+.db.foreign:{[t;parent;child;pk]
+ .db.catnames child;.db.catnames pk
+ .db.need[(4=4:parent)&~parent=`;"db foreign table"]
+ .db.need[(#child)=#pk;"db foreign arity"]
+ .db.need[&/child _lin !t;"db unknown column"]
+ r:. t;j:(!t)?*child;f:.db.attr[r[j;2];`F;()]
+ .db.need[~(parent;child;pk) _in f;"db duplicate foreign key"]
+ r[j;2;`F]:f,,(parent;child;pk);.db.validate[. r]}
+.db.fkvalues:{[t;n]
+ at:.db.attributes[t;n];v:t@n
+ :[at[`T]=`enum;.db.decode[at[`E];v];v]}
+.db.fktype:{[at] :[at[`T]=`enum;`varchar;at[`T]]}
+.db.fkmatch:{[cat;t;anchor;ref]
+ .db.need[(0=4:ref)&3=#ref;"db foreign descriptor"]
+ dest:ref@0;cn:.db.catnames ref@1;pn:.db.catnames ref@2
+ .db.need[(4=4:dest)&~dest=`;"db foreign table"]
+ .db.need[anchor=*cn;"db foreign anchor"];.db.need[(#cn)=#pn;"db foreign arity"]
+ .db.need[&/cn _lin !t;"db unknown column"]
+ par:.db.cattable[cat;dest];pkey:(!par)@.db.keycols .db.schema par
+ .db.need[(0<#pkey)&pn~pkey;"db foreign parent key"]
+ typ:.db.fktype' .db.attributes[t;]'cn;ptyp:.db.fktype' .db.attributes[par;]'pn
+ .db.need[typ~ptyp;"db foreign type"]
+ c:.db.fkvalues[t;]'cn;p:.db.fkvalues[par;]'pn
+ masks:{[ty;v].db.isnull[ty;v]}'[typ;c]
+ rows:&~|/masks
+ c:{x@y}[;rows]'c
+ a:.db.keys[p;!#pn];b:.db.keys[c;!#cn]
+ hits:.db.hfind[a;b];.db.need[&/hits<#a;"db foreign key"];(rows;hits)}
+.db.checkfk:{[cat;t;anchor;ref].db.fkmatch[cat;t;anchor;ref];1}
+/ Explicitly trap each check so errors cannot be lost in a loop/adverb.
+.db.assertresults:{[res]
+ bad:&{*x}'res
+ if[#bad;'(res@*bad)@1];1}
+.db.shape:{[v]:[-4=4:v;.db.domain v;.db.validate v]}
+.db.shaperesult:{[v].[.db.shape;,v;:]}
+.db.entryresult:{[cat;n].[.db.checkentry;(cat;n);:]}
+.db.checklinks:{[cat;t;n]
+ at:.db.attributes[t;n];u:.db.attr[at;`U;`]
+ if[~u=`;.db.need[(4=4:u)&at[`T]=`enum;"db shared domain"];.db.need[at[`E]~.db.catdomain[cat;u];"db shared domain mismatch"]]
+ refs:.db.attr[at;`F;()];.db.need[0=4:refs;"db foreign descriptors"]
+ :[0=#refs;1;&/.db.checkfk[cat;t;n;]'refs]}
+.db.checkentry:{[cat;n]
+ v:cat@n
+ if[-4=4:v;.db.domain v;:1]
+ &/.db.checklinks[cat;v;]'!v}
+.db.catvalidate:{[cat]
+ .db.need[5=4:cat;"db catalog"];n:!cat
+ .db.need[(#n)=#?n;"db duplicate catalog name"];.db.need[~` _in n;"db catalog name"]
+ / Validate all table/domain shapes before reading parent columns.
+ .db.assertresults[.db.shaperesult'(. cat)[;1]]
+ .db.assertresults[.db.entryresult[cat;]'n];cat}
+.db.catput:{[cat;n;v]
+ .db.need[5=4:cat;"db catalog"];.db.need[(4=4:n)&~n=`;"db catalog name"]
+ cat[n]:v;.db.catvalidate cat}
+.db.catcreate:{[cat;n;v]
+ .db.need[~n _in !cat;"db catalog exists"];.db.catput[cat;n;v]}
+.db.catdrop:{[cat;n]
+ .db.catitem[cat;n];r:(. cat)@&~(!cat)=n;.db.catvalidate[. r]}
+.db.addcol:{[t;n;at]
+ .db.need[~n _in !t;"db column exists"];r:. t
+ r,: ,(n;.db.fill[at;.db.rows t];at);.db.validate[. r]}
+.db.dropcol:{[t;n]
+ .db.need[n _in !t;"db unknown column"]
+ / Do not silently drop a local relationship when its anchor disappears.
+ refs:,/.db.attr[;`F;()]' .db.schema t
+ .db.need[~|/{[n;r]n _in r@1}[n;]'refs;"db foreign column"]
+ .db.need[~.db.attr[.db.attributes[t;n];`K;0];"db key column"]
+ .db.project[t;(!t) _hat ,n]}
+/ Domain codes are stable: only append distinct new symbols, then update
+/ E on every dependent column in the same candidate catalog.
+.db.extendtable:{[tab;n;dm]
+ if[~5=4:tab;:tab]
+ r:. tab;j:0
+ do[#r;if[n=.db.attr[r[j;2];`U;`];r[j;2;`E]:dm];j+:1];. r}
+.db.extdomain:{[cat;n;extra]
+ old:.db.catdomain[cat;n];.db.domain extra
+ .db.need[~|/extra _lin old;"db enum domain"]
+ dm:old,extra;r:. cat;j:0
+ do[#r;if[n=r[j;0];r[j;1]:dm];if[~n=r[j;0];r[j;1]:.db.extendtable[r[j;1];n;dm]];j+:1]
+ .db.catvalidate[. r]}
+
+/ Follow one declared relationship via vector hash lookup; null child keys
+/ produce the physical null of the requested parent column.
+.db.follow:{[cat;t;anchor;ref;col]
+ par:.db.validate[.db.cattable[cat;ref@0]];at:.db.attributes[par;col]
+ ix:.db.fkmatch[cat;t;anchor;ref]
+ r:.db.fill[.,(`T;at@`T);.db.rows t];r[*ix]:(par@col)@ix@1;r}
