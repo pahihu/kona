@@ -120,7 +120,10 @@ test-kr: k
 test-compiled: k
 	python3 tests/compiled.py ./k
 
-.PHONY: test-kapi test-manual test-compat test-compat-harness
+.PHONY: test-database test-kapi test-manual test-compat test-compat-harness
+test-database: k
+	python3 tests/database.py ./k
+
 test-kapi: kapi-test
 	./kapi-test
 	KONA_NO_IR=1 ./kapi-test

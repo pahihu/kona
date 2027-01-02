@@ -1216,3 +1216,14 @@ when their semantics and context are identical to the general application.
   on update and resize without replacing existing input widgets. Empty
   labels reserve the shared column; nested forms align independently.
   Include actual field geometry in the FLTK construction self-test.
+
+## Optional database subsystem
+
+- Keep tables as column dictionaries with schema attributes. Implement the
+  KSQL parser in K, translating statements into K functions/expressions.
+  Keep the database optional; native IPC need not match KDBC wire bytes.
+  JDBC and ODBC integration should use the FFI, not built-in driver stacks.
+- `lib/db.k` is the first in-memory stage. Mutations construct validated
+  replacement values; do not imply multi-table transaction guarantees.
+  Preserve schema and typed empty columns, exact key lookup and row order.
+  Run `make test-database test-kapi` for both evaluator modes.
