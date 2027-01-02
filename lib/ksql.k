@@ -51,7 +51,7 @@
    v:.ks.val[t;i];b:_f[t;i+1;d+1;0];i:b@1;a:(`bin;v;a;*b)]
   :(a;i)]
  k:.ks.kind[t;i];v:.ks.val[t;i];p:.ks.pos[t;i]
- if[k _in `lit`param;:((k;v);i+1)]
+ if[k _in `lit`param`subquery;:((k;v);i+1)]
  if[.ks.is[t;i;`$"("];
   a:_f[t;i+1;d+1;0];i:a@1;a:*a
   if[.ks.is[t;i;`$","];l:,a;while[.ks.is[t;i;`$","];b:_f[t;i+1;d+1;0];l,: ,*b;i:b@1];a:(`list;l)]
@@ -75,35 +75,82 @@
  ((`col;v);i)}
 .ks.expr:{[t;i;d].ks.readexpr[t;i;d;0]}
 / A phrase is a general list of (explicit alias or empty symbol;expression).
-.ks.phrase:{[t;i]
+.ks.phrase:{[t;i].ks.phraseat[t;i;0]}
+.ks.phraseat:{[t;i;d]
  r:();more:1
  while[more;
   .ks.require[~.ks.stop[t;i];.ks.pos[t;i];"expression expected"]
   n:`;if[(`word=.ks.kind[t;i])&.ks.is[t;i+1;`$":"];n:.ks.ident[t;i];i+:2]
-  a:.ks.expr[t;i;0];r,: ,(n;*a);i:a@1
+  a:.ks.expr[t;i;d];r,: ,(n;*a);i:a@1
   more:.ks.is[t;i;`$","];if[more;i+:1]
  ];(r;i)}
 .ks.stop:{[t;i] .ks.kind[t;i]=`end}
 .ks.parse:{[s]
- t:.ks.lex s;i:0;o:.ks.val[t;i]
+ t:.ks.lex s;o:.ks.val[t;0]
  if[1<#t;if[.ks.is[t;1;`insert];:.ks.parseinsert[t]]]
  if[(.ks.kind[t;0]=`word)&o _in `create`drop`alter;:.ks.parseddl[t]]
  if[.ks.is[t;0;`insert];:.ks.parsenamedinsert[t]]
- .ks.require[(`word=.ks.kind[t;i])&o _in `select`update`delete;.ks.pos[t;i];"select, update or delete expected"]
- i+:1;a:();b:();w:();wb:()
- if[~(.ks.is[t;i;`from])|.ks.is[t;i;`by];q:.ks.phrase[t;i];a:*q;i:q@1]
- if[.ks.is[t;i;`by];q:.ks.phrase[t;i+1];b:*q;i:q@1]
- i:.ks.expect[t;i;`from];k:.ks.kind[t;i];v:.ks.val[t;i]
- .ks.require[k _in `word`lit`param;.ks.pos[t;i];"table expected"]
- if[k=`word;v:.ks.ident[t;i]]
- if[k=`lit;.ks.require[4=4:v;.ks.pos[t;i];"table name expected"]]
- src:(k;v);i+:1
- if[.ks.is[t;i;`where];q:.ks.phrase[t;i+1];w:*q;i:q@1;.ks.require[&/w[;0]=`;.ks.pos[t;i];"where alias"]]
- if[.ks.is[t;i;`by];.ks.require[0<#w;.ks.pos[t;i];"where required before trailing by"];q:.ks.phrase[t;i+1];wb:*q;i:q@1]
+ params:+/t[;0]=`param
+ c:.ks.collapse[t];t:*c;q:.ks.readquery[t;0;0];i:q@1
  if[.ks.is[t;i;`$";"];i+:1]
  .ks.require[.ks.stop[t;i];.ks.pos[t;i];"unexpected token"]
- (o;src;a;b;w;+/t[;0]=`param;wb)}
-
+ plan:*q;plan[5]:params;plan,,c@1}
+/ Collapse innermost parenthesized SELECTs to typed subquery tokens.
+/ The token stream retains original offsets and lexical parameter indices.
+.ks.findsub:{[t]
+ i:(#t)-2
+ while[i>-1;if[(.ks.is[t;i;`$"("])&.ks.is[t;i+1;`select];:i];i-:1];-1}
+.ks.subend:{[t;i]
+ depth:1;j:i+1
+ while[(j<#t)&depth>0;
+  if[.ks.is[t;j;`$"("];depth+:1]
+  if[.ks.is[t;j;`$")"];depth-:1];j+:1]
+ .ks.require[0=depth;.ks.pos[t;i];"unterminated subquery"];j-1}
+.ks.collapse:{[t]
+ plans:();i:.ks.findsub t
+ while[i>-1;
+  .ks.require[(#plans)<64;.ks.pos[t;i];"subquery limit"]
+  j:.ks.subend[t;i];body:(t@(i+1)+!(j-(i+1))),,(`end;`;.ks.pos[t;j])
+  q:.ks.readquery[body;0;0]
+  .ks.require[.ks.stop[body;q@1];.ks.pos[body;q@1];"unexpected subquery token"]
+  t:(i#t),(,(`subquery;#plans;.ks.pos[t;i])),(j+1) _ t
+  plans,:,*q;i:.ks.findsub t
+ ];(t;plans)}
+.ks.readquery:{[t;i;d]
+ .ks.require[d<64;.ks.pos[t;i];"expression nesting"]
+ o:.ks.val[t;i]
+ .ks.require[(`word=.ks.kind[t;i])&o _in `select`update`delete;.ks.pos[t;i];"select, update or delete expected"]
+ i+:1;a:();b:();w:();wb:()
+ if[~(.ks.is[t;i;`from])|.ks.is[t;i;`by];q:.ks.phraseat[t;i;d];a:*q;i:q@1]
+ if[.ks.is[t;i;`by];q:.ks.phraseat[t;i+1;d];b:*q;i:q@1]
+ i:.ks.expect[t;i;`from];q:.ks.readsource[t;i;d];src:*q;i:q@1
+ if[.ks.is[t;i;`where];q:.ks.phraseat[t;i+1;d];w:*q;i:q@1;.ks.require[&/w[;0]=`;.ks.pos[t;i];"where alias"]]
+ if[.ks.is[t;i;`by];.ks.require[0<#w;.ks.pos[t;i];"where required before trailing by"];q:.ks.phraseat[t;i+1;d];wb:*q;i:q@1]
+ ((o;src;a;b;w;+/t[;0]=`param;wb);i)}
+/ Source syntax: catalog/parameter, read-only subquery, optional key
+/ selection, then zero or more equijoins. Right sources use the same
+/ atomic syntax; parenthesized SELECT permits explicit nesting.
+.ks.readplain:{[t;i]
+ k:.ks.kind[t;i];v:.ks.val[t;i]
+ .ks.require[k _in `word`lit`param`subquery;.ks.pos[t;i];"table expected"]
+ if[k=`word;v:.ks.ident[t;i]]
+ if[k=`lit;.ks.require[4=4:v;.ks.pos[t;i];"table name expected"]]
+ ((k;v);i+1)}
+.ks.readsourceatom:{[t;i;d]
+ q:.ks.readplain[t;i];src:*q;i:q@1
+ if[.ks.is[t;i;`$"["];q:.ks.expr[t;i+1;d+1];src:(`keysource;src;*q);i:.ks.expect[t;q@1;`$"]"]]
+ (src;i)}
+.ks.readsource:{[t;i;d]
+ q:.ks.readsourceatom[t;i;d];src:*q;i:q@1;count:0
+ while[(.ks.kind[t;i]=`word)&(.ks.val[t;i]) _in `join`inner`left;
+  count+:1;.ks.require[count<64;.ks.pos[t;i];"join depth"]
+  kw:.ks.val[t;i];i+:1
+  if[kw=`left;if[.ks.is[t;i;`outer];i+:1]]
+  if[~kw=`join;i:.ks.expect[t;i;`join]]
+  q:.ks.readsourceatom[t;i;d];right:*q;i:q@1
+  i:.ks.expect[t;i;`using];q:.ks.readnames[t;i];names:*q;i:q@1
+  src:(`join;src;right;names;kw=`left)
+ ];(src;i)}
 .ks.parseinsert:{[t]
  k:.ks.kind[t;0];v:.ks.val[t;0]
  .ks.require[k _in `word`lit`param;.ks.pos[t;0];"table expected"]
@@ -140,7 +187,7 @@
 .ks.table:{[c;n].db.need[n _in !c;"ksql unknown table"];.db.validate[c@n]}
 .ks.eval:{[a;c]
  k:*a;v:a@1
- :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.ks.qualvalue[c;v;a@2];k=`path;.ks.pathvalue[c;v;.ks.pathattr[c;v]];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
+ :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.ks.qualvalue[c;v;a@2];k=`path;.ks.pathvalue[c;v;.ks.pathattr[c;v]];k=`subquery;.ks.subvalue[(c@4)@v];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
 / Convert scalar results to a column, without coercing vectors or boxing rows.
 .ks.evalresult:{[a;c].[.ks.eval;(a;c);:]}
 .ks.checked:{[a;c]r:.ks.evalresult[a;c];if[*r;'r@1];r@1}
@@ -179,10 +226,20 @@
  if[0=#groups;:.ks.filter[ctx;w]]
  ix:,/.ks.getresults[.ks.filtergroupresult[ctx;w;]'groups]
  ctx[1]:ix@<ix;ctx}
-.ks.source:{[src;catalog;p]
+.ks.subvalue:{[tab]
+ .db.need[1=#!tab;"ksql subquery column count"];tab@*!tab}
+.ks.keypart:{[t;n;v]
+ v:.ks.enumvalue[.db.attributes[t;n];v];if[0<4:v;v:,v];v}
+.ks.keysource:{[tab;expr;p]
+ names:(!tab)@.db.keycols .db.schema tab
+ .db.need[0<#names;"db no key"]
+ v:.ks.ddlvalue[expr;p]
+ if[1=#names;v:,v]
+ .db.need[(#names)=#v;"db key count"]
+ .db.keyrows[tab;.ks.keypart[tab;;]'[names;v]]}
+.ks.source:{[src;catalog;p;subs]
  k:*src;v:src@1
- if[k=`param;t:.ks.param[p;v];:.db.validate[t]]
- .ks.table[catalog;v]}
+ :[k=`param;.db.validate[.ks.param[p;v]];k=`subquery;subs@v;k=`keysource;.ks.keysource[_f[v;catalog;p;subs];src@2;p];k=`join;.db.join[_f[v;catalog;p;subs];_f[src@2;catalog;p;subs];src@3;src@3;src@4];.ks.table[catalog;v]]}
 / Evaluate select fields over vectors. A result containing only scalar
 / expressions has one row; mixed scalar/vector expressions broadcast.
 .ks.checkexpr:{[node;ctx]
@@ -214,11 +271,18 @@
  .db.update[t;c@1;b]}
 .ks.execute:{[plan;catalog;stmtparams]
  .db.need[5=4:catalog;"ksql catalog"];.db.need[(4:stmtparams) _in 0 -1 -2 -3 -4;"ksql parameters"]
- stmtop:plan@0;.db.need[stmtop _in `select`update`delete`insert;"ksql catalog change required"];stmtsrc:plan@1;stmtfields:plan@2;stmtgroups:plan@3;stmtwhere:plan@4
  .db.need[(#stmtparams)=plan@5;"ksql parameter count"]
+ subplans: :[7<#plan;plan@7;()]
+ subs:.ks.execsubs[subplans;catalog;stmtparams;()]
+ .ks.executeone[plan;catalog;stmtparams;subs]}
+.ks.execsubs:{[ps;cat;p;subs]
+ :[0=#ps;subs;_f[1 _ ps;cat;p;subs,,.ks.executeone[*ps;cat;p;subs]]]}
+.ks.executeone:{[plan;catalog;stmtparams;subs]
+ stmtop:plan@0;.db.need[stmtop _in `select`update`delete`insert;"ksql catalog change required"];stmtsrc:plan@1;stmtfields:plan@2;stmtgroups:plan@3;stmtwhere:plan@4
  .db.need[(stmtop _in `select`update)|0=#stmtgroups;"ksql grouped mutation not yet supported"]
  .db.need[~((stmtop _in `update`delete`insert)&(`lit=*stmtsrc));"ksql in-place mutation not yet supported"]
- stmttable:.ks.source[stmtsrc;catalog;stmtparams];stmtctx:(stmttable;!.db.rows stmttable;catalog;stmtparams)
+ .db.need[(stmtop=`select)|(*stmtsrc) _in `word`param;"ksql derived mutation source"]
+ stmttable:.ks.source[stmtsrc;catalog;stmtparams;subs];stmtctx:(stmttable;!.db.rows stmttable;catalog;stmtparams;subs)
  if[stmtop=`insert;.ks.checkexpr[stmtfields;stmtctx]]
  if[~stmtop=`insert;.ks.checkfields[stmtfields;stmtctx]]
  .ks.checkfields[stmtgroups;stmtctx];.ks.checkfields[stmtwhere;stmtctx]

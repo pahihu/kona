@@ -158,5 +158,24 @@ val('temporal defaults', TEMP + 'c:' + apply('insert into t (id) values (1)') + 
 val('temporal named insert', TEMP + 'c:' + apply('insert into t (id,d) values (1,date[20350103])') + ';(c@`t)@`d', ',2')
 bad('invalid temporal default', 'c:.();', 'create table t (d date default date[20240230])', 'db date value')
 bad('temporal constructor does not permit arbitrary DDL expression', TEMP, 'insert into t (id,d) values (1,date[20350101+1])', 'ksql DDL value expected')
+JI = seq("create table a (k int, s varchar, v int)",
+         "insert into a (k,s,v) values ((1,1,2),('x','y','x'),(10,20,30))",
+         "create table b (k int, s varchar, n varchar)",
+         "insert into b (k,s,n) values ((1,2,1),('x','x','x'),('red','blue','green'))")
+val('composite join', JI + '.ks.run["select v,n from a join b using (k,s)";c;()][]', '(10 10 30;`red`green`blue)')
+val('composite left join', JI + '.ks.run["select v,n from a left join b using (k,s)";c;()][]', '(10 10 20 30;`red`green``blue)')
+val('join null keys do not match', JI + 'c:' + apply('insert into a (v) values (40)') + ';c:' + apply("insert into b (n) values ('nullkey')") + ';.ks.run["select v,n from a left join b using (k,s)";c;()][]', '(10 10 20 30 40;`red`green``blue`)')
+EJOIN = seq("create domain d as ('x','y')", "create table a (s enum d, v int)", "insert into a (s,v) values (('x','y'),(1,2))",
+            "create table b (s varchar, n varchar)", "insert into b (s,n) values (('y','x'),('yes','no'))")
+val('join decoded enum labels', EJOIN + '.ks.run["select v,n from a join b using (s)";c;()][]', '(1 2;`no`yes)')
+KEY = seq('create table t (a int,b varchar,v int,primary key (a,b))',
+          "insert into t (a,b,v) values ((1,1,2),('x','y','x'),(10,20,30))")
+val('key source composite', KEY + '.ks.run["select v from t[(2,\'x\')]";c;()][]', ',30')
+val('key source composite batch', KEY + '.ks.run["select v from t[((2,1),(\'x\',\'y\'))]";c;()][]', '30 20')
+KEYFK = seq('create table p (id int primary key,n varchar)',
+            "insert into p (id,n) values ((1,2),('x','y'))",
+            'create table q (id int primary key,pid int references p (id))',
+            'insert into q (id,pid) values ((10,20),(1,2))')
+val('indexed relationship path', KEYFK + '.ks.run["select pid.n from q[(20,10,20)]";c;()][]', '`y`x`y')
 if __name__ == '__main__':
     sys.exit(bool(check(str(Path(sys.argv[1] if len(sys.argv)>1 else './k').resolve()), CASES, 'Catalog DDL')))

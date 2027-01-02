@@ -1273,9 +1273,11 @@ differences rather than promising unsupported historical compatibility.
 4. **Query execution — advanced ordered core implemented (partial).**
    SELECT, cascading WHERE and trailing WHERE BY, grouped reduction and
    grouped UPDATE, weighted aggregates, running scans, temporal bracket
-   constructors and multi-hop nullable/composite foreign-key navigation.
-   Next: historical literal spellings, keyed table indexing, joins,
-   subqueries, additional uniform functions, and a separate ANSI SQL
+   constructors and multi-hop nullable/composite foreign-key navigation;
+   read-only primary-key indexing, exact inner/left equijoins (USING),
+   and uncorrelated nested SELECTs resolved once per statement.
+   Next: historical literal spellings, correlated subqueries, broader join
+   forms, additional uniform functions, and a separate ANSI SQL
    GROUP BY/HAVING/ORDER BY dialect. Do not claim complete KSQL coverage.
    Use native grouping, vector predicates, gather/scatter and keyed
    lookups; avoid materializing per-row dictionaries. Preserve documented

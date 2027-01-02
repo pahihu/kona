@@ -125,6 +125,71 @@ infers the physical type. Use typed bound nulls rather than null inputs
 to temporal constructors. Historical literal spellings are not yet
 implemented.
 
+## Keyed sources, equijoins and subqueries
+
+Read-only table sources may be indexed by their declared primary key:
+
+```sql
+select from trade[1001]
+select qty from trade[(1003,1001,1003)]
+select from trade[?]
+select from positions[(1001,'IBM')]
+```
+
+A single-key table accepts a scalar or vector of key values. A composite
+key takes a tuple in physical primary-key column order (one scalar or
+equal-length vectors per component). Use literal/bound data, including
+temporal constructors; enum key labels are accepted and encoded as for
+INSERT. Every requested key must exist; missing keys are errors, not null
+rows. The result retains request order and duplicates but drops uniqueness
+and sorted promises. Declared child relationships remain available.
+
+The ordered front end now accepts explicit equijoins:
+
+```sql
+select qty, name from trade join security using (sym)
+select sum qty by name from trade left join security using (sym)
+select from positions inner join limits using (account,sym)
+```
+
+`join` and `inner join` keep matching pairs; `left join` or
+`left outer join` also retain unmatched left rows. Matching is exact on
+integer, varchar and integer-backed date/day/month keys; enum keys compare
+decoded labels (also against varchar). A null in any key component does
+not match, even another null. Many-to-many matches are emitted in left
+source order, then original right source order for each left row. Right
+join columns are omitted; other column names must be distinct. Unmatched
+right values are typed nulls. The join result strips key, sorted and
+relationship promises; right columns become nullable when unmatched.
+Chains of joins are left-associative. A joined source may itself be
+a parameter, indexed table or parenthesized SELECT.
+
+This is a KSQL-style ordered source extension, not full ANSI SQL.
+Use unqualified output column names; the existing `table.column`
+qualifier refers to the full named catalog table, not a joined row alias.
+SQL aliases, ON expressions, right/full/cross/as-of joins are deferred.
+For differently named key columns, use the direct K `.db.join` API
+or alias the columns in a subquery.
+
+```sql
+select id from (select id,qty from trade where qty>?)
+select id from trade where id in (select id from trade where qty>?)
+select id from trade where id in (select id from trade where qty>?)
+                      , id in (select id from trade where qty<?)
+```
+
+Parenthesized SELECTs in FROM or expressions are uncorrelated read-only
+subqueries. A FROM subquery returns a table; an expression subquery must
+return one column and yields its vector (use `first` explicitly when a
+scalar is needed). Nested subqueries are parsed from the original token
+stream, preserving source offsets and lexical question-mark numbering.
+Each subquery is evaluated once per statement in dependency order using
+the same input catalog and bound arguments. No correlated references,
+arbitrary K evaluation, or mutations through derived sources are allowed.
+The parser limits a statement to 64 subqueries and a join chain to 63
+joins. Parameters and catalog contents are resolved anew on each plan
+execution.
+
 ## Candidate catalogs and mutations
 
 An unquoted update, delete or insert returns a validated replacement
@@ -254,8 +319,8 @@ and existing `.db` types except for explicitly adapted operations.
 ## Next stages
 
 Extend expression and query execution with historical temporal and
-varbinary literal spellings, keyed table indexing, subqueries, additional
-uniform functions, and ANSI SQL syntax as a separate dialect (including
+varbinary literal spellings, correlated subqueries, additional join forms,
+additional uniform functions, and ANSI SQL syntax as a separate dialect (including
 its precedence, GROUP BY/HAVING, joins and ORDER BY). Add KSQL script
 loading and views, then serialized transactions and durable recovery.
 Do not claim compatibility with the archived native database or KDBC
