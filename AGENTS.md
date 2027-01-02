@@ -1227,3 +1227,107 @@ when their semantics and context are identical to the general application.
   replacement values; do not imply multi-table transaction guarantees.
   Preserve schema and typed empty columns, exact key lookup and row order.
   Run `make test-database test-kapi` for both evaluator modes.
+
+### Database implementation roadmap
+
+The database is an optional K library on top of the interpreter and its
+array primitives, not a separate execution engine. Prefer K operations
+whenever feasible: vector indexing and amendment, dictionary operations,
+grade, group, find, hash lookup, reductions and adverbs. Compose these
+operations rather than implementing row-by-row loops or duplicating them
+in C. Introduce C primitives only for demonstrated missing capabilities
+or measured bottlenecks, with equivalent semantics in both evaluators.
+
+Complete several related steps per development batch; update milestone
+status, documentation and tests with each patch series. Treat the KSQL
+manual as the feature/semantics reference, documenting intentional Kona
+differences rather than promising unsupported historical compatibility.
+
+1. **Foundation — implemented.** Optional `lib/db.k` with typed column
+   dictionaries, attributes, typed empty tables, validated bulk mutations,
+   primary/composite keys, grouping, aggregate functions, enumerations
+   and foreign-key lookup. C API and shared FFI support. Preserve the
+   existing API and regression suite.
+2. **KSQL front end — next.** Add `lib/ksql.k`; tokenize and parse in K,
+   producing structured statements and expressions with useful syntax
+   diagnostics. Translate them into K functions/expressions over the
+   database API and native array operations; execute with explicit name
+   resolution and bound literal/parameter values. Do not interpolate
+   untrusted input into executable K source or add a C SQL interpreter.
+   Test quoting, comments, precedence, ambiguous names, errors and
+   repeated execution of translated functions.
+3. **Catalog and DDL/DML.** Add a K dictionary catalog of named tables
+   and metadata, including shared enum domains and relationships where
+   necessary. Implement CREATE/DROP/ALTER TABLE and INSERT/UPDATE/DELETE
+   as documented; enforce types, keys, defaults, nullability and
+   referential integrity against candidate catalog changes before
+   publication. Keep the table representation compatible with ordinary K.
+4. **Query execution.** SELECT, WHERE, projections and aliases, derived
+   expressions, GROUP BY, HAVING, ORDER BY and aggregate functions.
+   Continue with joins, subqueries and other documented query forms.
+   Use native grouping, vector predicates, gather/scatter and keyed
+   lookups; avoid materializing per-row dictionaries. Preserve documented
+   null, duplicate, ordering and empty-result semantics. Test against
+   equivalent direct K expressions and manual examples in both modes.
+5. **Transactions and persistence.** Implement the serialized transaction
+   model below, first in memory, then with durable commit/recovery.
+   Use existing K binary serialization, mapped vectors and filesystem
+   operations when suitable. Add explicit schema/catalog persistence,
+   reopen/recovery, and only then persistent indexes or partitioning
+   where justified. Never overwrite/truncate files with live mappings.
+6. **Database server and adapters.** Run database requests on the
+   existing serialized native IPC evaluator, rather than recreating the
+   KDBC wire protocol. Add explicit request/session boundaries, parameter
+   binding, result and error transport, catalog access and transaction
+   lifecycle. JDBC/ODBC support uses external adapters through the C
+   API/FFI; no built-in driver stacks. Preserve the existing IPC trust
+   model and clearly document deployment limitations.
+7. **Qualification and optimization.** Maintain executable manual
+   examples, feature coverage and intentional differences in doc/.
+   Benchmark representative large-table filters, joins, grouping,
+   updates and persistence against ordinary K operations. Profile before
+   adding specialized native kernels, caching or indexes. Exercise
+   default and KONA_NO_IR=1 modes, core regressions, FFI and IPC, plus
+   native platform builds when available.
+
+### Serialized database concurrency and transactions
+
+- The interpreter already serializes normal evaluation. Take advantage
+  of that design: use one database owner/evaluator, execute each request
+  or statement to completion and publish changes only at an explicit
+  boundary. Reuse existing evaluator synchronization; do not introduce
+  row/table locks, lock managers, deadlock detection, MVCC, concurrent
+  writers or a separate database scheduler without a demonstrated need.
+- K's value semantics and copy-on-write are the first choice for atomic
+  changes. Build and validate a replacement catalog/table value, retain
+  the previously committed root, and publish by a single ordinary K
+  assignment. Errors, cancellation and rollback discard the candidate
+  and preserve the original root. Validate cross-table constraints
+  against the complete candidate. Avoid deep-copying unchanged vectors.
+- Start with autocommit. Provide explicit multi-statement transactions
+  using a retained committed root and a private working root; begin,
+  commit and rollback should be simple K-level operations. Serialize
+  transactions across requests: at most one explicit writer transaction
+  owns the catalog, and other sessions must not observe its uncommitted
+  state or interleave writes. Reject conflicting requests with a clear
+  busy error (rather than blocking the evaluator); release transaction
+  ownership on rollback, disconnect or failure according to the
+  documented semantics. Do not block unrelated read-only work on the
+  committed root if it can be served safely.
+- Serialization alone does not ensure atomicity: prevent reentrant
+  callbacks, timers, triggers, debugger evaluations and IPC/FFI calls
+  from publishing partial changes. Keep database mutation on the owner
+  evaluator; parallel adverbs may compute read-only results only from
+  stable values. Restrict or document arbitrary K/FFI side effects:
+  rolling back database values cannot undo external I/O or independently
+  mutated globals. Test failure and cancellation before publication,
+  disconnect, session ownership and absence of dirty reads.
+- Distinguish in-memory atomic visibility from crash durability. For
+  durable commits, prefer immutable generation files plus a small
+  atomically published catalog/manifest, or a simple serialized journal
+  if required. Flush relevant data and metadata before acknowledging a
+  durable commit, recover only complete committed generations, and
+  preserve the previous consistent generation on failed publication.
+  Cover crash/reopen and incomplete-write scenarios before claiming
+  durability. Multiple processes must not write the same store unless
+  a separate safe ownership protocol is implemented.
