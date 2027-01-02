@@ -3,7 +3,7 @@
 
 Labels refer to printed manual pages. Expected values are independently
 reviewed literals (or simple constructors), not recorded interpreter output.
-See k2-reference.md for dialect differences and review scope.
+See doc/tests/k2-reference.md for dialect differences and review scope.
 """
 import os
 import sys

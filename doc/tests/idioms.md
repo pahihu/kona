@@ -3,7 +3,7 @@
 The original `kidioms.txt` describes K2; the revised idiom book describes
 K3 and includes updated expressions. Kona is a related dialect, not an
 exact implementation of either. The historical corpus and screening tools
-are frozen in [kona-k3-idioms-compatibility.zip](kona-k3-idioms-compatibility.zip).
+are frozen in [kona-k3-idioms-compatibility.zip](../../tests/kona-k3-idioms-compatibility.zip).
 The archive records observations on commit 4a705d7; its results are not
 the current test oracle.
 
@@ -117,7 +117,7 @@ reviewed, deterministic cases into the permanent suite.
 
 ## Second-pass review
 
-[idiom-audit.csv](idiom-audit.csv) records a separate disposition and
+[idiom-audit.csv](../../tests/idiom-audit.csv) records a separate disposition and
 reason for each of the 165 nonmatches and 11 diagnostic observations
 reproduced on 8950f45. Observation numbers are one-based indices into the
 archived cases.json (not idiom numbers, which can repeat). Each record

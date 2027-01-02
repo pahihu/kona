@@ -343,7 +343,7 @@ when their semantics and context are identical to the general application.
   compiled and executes warm with CACHE_WD removed; a differential test
   alone could silently exercise fallback. Cover rebinding, errors,
   aliases, noneligible arguments, cold/warm caches, and reference release.
-  Update tests/compiled.md and this roadmap with actual coverage and
+  Update doc/tests/compiled.md and this roadmap with actual coverage and
   remaining fallback cases. Deliver a numbered git-am patch and test log.
 
 ### Independent callable templates and single-index application
@@ -761,7 +761,7 @@ when their semantics and context are identical to the general application.
 - Run `make test-compat` when changing the compiler, parser, adverbs,
   array primitives or call context. This is a deterministic expected-value
   suite in both engines, separate from the historical K2/K3 screening
-  archive. Consult tests/idioms.md before changing dialect behavior.
+  archive. Consult doc/tests/idioms.md before changing dialect behavior.
   The combined gate includes K2 manual suites and oracle self-tests;
   keep separately labeled Kona dialect contracts and historical K2
   oracles. Use the shared isolated process helper; do not compare only
@@ -978,7 +978,7 @@ when their semantics and context are identical to the general application.
 - Never retry a failed snapshot or execution on the parent. Keep the
   console/timer/IPC evaluation gate held while workers are live.
   The private certification compiler may run even when ordinary IR
-  dispatch is disabled. See EACH-PARALLEL.md for the precise semantics.
+  dispatch is disabled. See doc/EACH-PARALLEL.md for the precise semantics.
 - Process jobs inherit a snapshot and return only native serialized data
   from contiguous ranges through private temporary files. Reap all child
   PIDs on every exit and preserve input order, ordinary demotion and the
@@ -1047,7 +1047,7 @@ when their semantics and context are identical to the general application.
   formulas or confusing runtime/transitive edges with direct references.
 - Preserve compiler and independent parallel fast paths when possible.
   General thread snapshots must not claim reactive semantics until their
-  private dependency cache is faithfully transferred. See REACTIVE.md.
+  private dependency cache is faithfully transferred. See doc/REACTIVE.md.
 
 ### Persistent scripts
 
@@ -1062,7 +1062,7 @@ when their semantics and context are identical to the general application.
   serialization to implement this separate format.
 - Publish a complete artifact atomically. Explicit .k bypasses .kr;
   extensionless load prefers .kr even if the source is newer. Document
-  any newly compiled or fallback constructs in KR.md. Run make test-kr
+  any newly compiled or fallback constructs in doc/KR.md. Run make test-kr
   in addition to the normal debug, compiled, idiom, parallel and reactive
   regressions.
 
@@ -1108,7 +1108,7 @@ when their semantics and context are identical to the general application.
   must expose a bounded viewport with an independent absolute scroll
   position and a single reusable editor. Do not create per-element
   widgets or copy whole vectors to render a cell.
-- See GUI.md for the current tier and limitations. Run `make test-gui`
+- See doc/GUI.md for the current tier and limitations. Run `make test-gui`
   in both evaluator modes (the target does both) and the FLTK
   construction self-test; qualify actual interactive behavior separately.
 - Embed forms recursively using immediate child paths and alternating

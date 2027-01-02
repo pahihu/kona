@@ -93,8 +93,8 @@ def examples(directory):
 
 def docs(directory, fltk_license):
     directory.mkdir(parents=True, exist_ok=True)
-    for name in ("GUI.md", "LICENSE"):
-        shutil.copy2(ROOT / name, directory / name)
+    for source in (ROOT / "doc/GUI.md", ROOT / "LICENSE"):
+        shutil.copy2(source, directory / source.name)
     if fltk_license:
         shutil.copy2(fltk_license, directory / "FLTK-COPYING.txt")
     (directory / "README-package.txt").write_text(

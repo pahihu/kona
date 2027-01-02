@@ -70,6 +70,6 @@ an inner index error, pops it with one backslash, and supplies a replacement
 to the outer failed primitive; the original pending reshape then completes.
 Additional tests in `tests/debugger.py` cover nested resume, Signal,
 snapshot isolation, parse errors and deeper nesting. Exact token carets
-are still replaced by operation labels as documented in DEBUGGER.md.
+are still replaced by operation labels as documented in [DEBUGGER.md](../DEBUGGER.md).
 
 The suite is selective, not proof of complete K2 conformance.

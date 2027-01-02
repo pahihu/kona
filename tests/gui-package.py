@@ -44,6 +44,7 @@ with tempfile.TemporaryDirectory() as td:
         assert executable.read_bytes() == binary.read_bytes()
         if os.name!="nt":
             assert executable.stat().st_mode & stat.S_IXUSR
+        assert (docs / "GUI.md").read_bytes() == (root / "doc/GUI.md").read_bytes()
         assert (docs / "LICENSE").is_file() and (docs / "FLTK-COPYING.txt").is_file()
         assert (examples / "gui-plot-demo.k").read_bytes() == (root / "misc/gui-plot-demo.k").read_bytes()
         archive = tmp / (system + (".tar.gz" if system == "linux" else ".zip"))

@@ -187,7 +187,7 @@ install-gui: $(GUI_BIN)
 	install -d "$(DESTDIR)$(PREFIX)/bin" "$(DESTDIR)$(PREFIX)/share/applications" "$(DESTDIR)$(PREFIX)/share/doc/kona" "$(DESTDIR)$(PREFIX)/share/kona/examples"
 	install -m 755 "$(GUI_BIN)" "$(DESTDIR)$(PREFIX)/bin/kgui"
 	install -m 644 misc/org.kona.kgui.desktop "$(DESTDIR)$(PREFIX)/share/applications/"
-	install -m 644 GUI.md LICENSE "$(DESTDIR)$(PREFIX)/share/doc/kona/"
+	install -m 644 doc/GUI.md LICENSE "$(DESTDIR)$(PREFIX)/share/doc/kona/"
 	install -m 644 misc/gui-*.k "$(DESTDIR)$(PREFIX)/share/kona/examples/"
 
 test-gui-package:

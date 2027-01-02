@@ -29,7 +29,7 @@ separately. No case is expected to fail. The dialect cases pin the documented Ko
 | 4, 47–120 | Repeated-index amendment order, whole vs nil-selector amendment, Cartesian paths, handles/dictionary construction, attributes, type/length/index errors, first prototypes, grade/group/range, reshape and irregular shape, rotation/modulus, numeric inverse, formatting/form and where. See differences below. |
 | 5, 121–140 | Each, each-left/right/pair, multivalent folds and scans, fixed-point/count/predicate iteration, deep flattening, empty reduction identities. Existing Kona unary `':` extension remains distinct from dyadic each-pair. |
 | 6–7, 141–158 | Assignment result vs full binding, repeat calls and retained input, projections, fixed-argument capture, niladic/explicit argument lists, snapshot of an enclosing local. |
-| 8–10, 159–175 | Dependency and trigger attributes; lazy conditionals, do/if/while, return and trapped diagnostics. GUI display attributes not imported; see DEBUGGER.md and the separate debugger suite. |
+| 8–10, 159–175 | Dependency and trigger attributes; lazy conditionals, do/if/while, return and trapped diagnostics. GUI display attributes not imported; see [DEBUGGER.md](../DEBUGGER.md) and the separate debugger suite. |
 | 11, 177–195 | Text line roundtrip (including trailing blanks and empty line), native K data save, mapped/copy read, type tags and executable form. Existing native file layout and network suite remain authoritative; no historical proprietary binary format assumed. |
 | 12–13, 197–205 | `\i` invalid/dependent variable inspection; `_n`, `_f` recursion and calendar epoch checked; no live timing, environment or remote host tests. |
 | 14, 207–227 | Binary interval search, delete indices/values, character code conversion, leap-day conversion, dot/matrix/least-squares calculations, membership, radices, wildcard and nonoverlapping search, word/substr replacement. |
@@ -56,11 +56,11 @@ This was the most relevant mismatch in the initial review. The manual's dependen
 35–36 is consistent with the new implementation: last computed value until
 read, manual override until input changes, relative names in the owner's
 directory. Its printed last vector on page 36 is inconsistent with `b[1]:25`;
-the correct recomputation is `110 125 130`, also used in `REACTIVE.md`.
+the correct recomputation is `110 125 130`, also used in [REACTIVE.md](../REACTIVE.md).
 
 Page 164 excludes dependency-result installation from trigger execution,
 and says a trigger that writes its own variable is not invoked recursively.
-Kona now follows these rules (see `REACTIVE.md` and `testsReactive`):
+Kona now follows these rules (see [REACTIVE.md](../REACTIVE.md) and `testsReactive`):
 
 ```k
 / c remains 0
@@ -71,7 +71,7 @@ Kona now follows these rules (see `REACTIVE.md` and `testsReactive`):
 
 The `\i [name]` invalid/dependent variable command (page 200) is now
 implemented, including cold definitions, namespace qualification, direct
-source references and transitive invalidation state. See `REACTIVE.md`.
+source references and transitive invalidation state. See [REACTIVE.md](../REACTIVE.md).
 The `_d`, `_v`, `_i` callback context described on pages 203–204 still merits
 a dedicated audit if full K2 reactive compatibility becomes a goal.
 
