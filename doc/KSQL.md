@@ -1,5 +1,7 @@
 # Optional ordered KSQL front end
 
+For the separate ANSI-style SELECT dialect, see [SQL.md](SQL.md).
+
 Load the two libraries in order from the repository root:
 
 ```k

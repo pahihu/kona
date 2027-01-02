@@ -120,8 +120,8 @@ test-kr: k
 test-compiled: k
 	python3 tests/compiled.py ./k
 
-.PHONY: test-database test-ksql test-catalog test-kapi test-manual test-compat test-compat-harness
-test-database: k test-ksql test-catalog
+.PHONY: test-database test-ksql test-catalog test-sql test-kapi test-manual test-compat test-compat-harness
+test-database: k test-ksql test-catalog test-sql
 	python3 tests/database.py ./k
 
 test-ksql: k
@@ -130,6 +130,8 @@ test-ksql: k
 test-catalog: k
 	python3 tests/catalog.py ./k
 
+test-sql: k
+	python3 tests/sql.py ./k
 test-kapi: kapi-test
 	./kapi-test
 	KONA_NO_IR=1 ./kapi-test

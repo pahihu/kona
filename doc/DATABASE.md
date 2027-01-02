@@ -1,5 +1,7 @@
 # Optional in-memory database library
 
+For the separate ANSI-style SELECT dialect, see [SQL.md](SQL.md).
+
 Load `lib/db.k` from the Kona repository root with `\l lib/db.k`.
 The library installs functions under `.db` and does not change K parsing,
 primitive dispatch, native file formats or normal interpreter startup.

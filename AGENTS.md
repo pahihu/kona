@@ -1276,14 +1276,18 @@ differences rather than promising unsupported historical compatibility.
    constructors and multi-hop nullable/composite foreign-key navigation;
    read-only primary-key indexing, exact inner/left equijoins (USING),
    and uncorrelated nested SELECTs resolved once per statement.
-   Next: historical literal spellings, correlated subqueries, broader join
-   forms, additional uniform functions, and a separate ANSI SQL
-   GROUP BY/HAVING/ORDER BY dialect. Do not claim complete KSQL coverage.
+   Separate optional ANSI-style SELECT parser in lib/sql.k with standard
+   precedence, aliases and qualified inner/left ON equijoins, GROUP BY,
+   HAVING, DISTINCT, ORDER BY and three-valued predicates. Run test-sql
+   (included in test-database); see doc/SQL.md.
+   Remaining: historical literal spellings, correlated subqueries, broader
+   join forms, additional uniform functions, and expansion of the ANSI
+   subset. Do not claim complete KSQL or ANSI SQL coverage.
    Use native grouping, vector predicates, gather/scatter and keyed
    lookups; avoid materializing per-row dictionaries. Preserve documented
    null, duplicate, ordering and empty-result semantics. Test against
    equivalent direct K expressions and manual examples in both modes.
-5. **Transactions and persistence.** Implement the serialized transaction
+5. **Transactions and persistence — next milestone.** Implement the serialized transaction
    model below, first in memory, then with durable commit/recovery.
    Use existing K binary serialization, mapped vectors and filesystem
    operations when suitable. Add explicit schema/catalog persistence,
