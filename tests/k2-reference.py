@@ -6,9 +6,9 @@ reviewed literals (or simple constructors), not recorded interpreter output.
 See k2-reference.md for dialect differences and review scope.
 """
 import os
-import subprocess
 import sys
-import tempfile
+
+from compat import check
 
 # (manual page and topic, complete expression, expected K value)
 CASES = [
@@ -174,53 +174,10 @@ ADAPTATIONS = [
 ]
 
 
-def run(exe, source, legacy):
-    env = dict(os.environ)
-    env.pop("KONA_NO_IR", None)
-    if legacy:
-        env["KONA_NO_IR"] = "1"
-    # Each invocation gets its own namespace AND files. In particular a
-    # successful modern file-writing case cannot mask a failed legacy write.
-    with tempfile.TemporaryDirectory(prefix="kona-k2-") as cwd:
-        p = subprocess.run([exe, "-q", "-x", source], env=env, cwd=cwd,
-                           stdin=subprocess.DEVNULL, capture_output=True,
-                           timeout=15)
-    if p.returncode or p.stderr:
-        raise ValueError(f"status {p.returncode}; stdout={p.stdout!r}; stderr={p.stderr!r}")
-    if not p.stdout.strip():
-        raise ValueError("unexpected empty output (possible evaluation error)")
-    return p.stdout
-
-
-def check(exe, cases, name):
-    failed = 0
-    for label, source, expected in cases:
-        try:
-            want = run(exe, expected, True)
-        except (ValueError, subprocess.TimeoutExpired) as e:
-            failed += 1
-            print(f"FAIL {label}: invalid expected value {expected!r}: {e}", file=sys.stderr)
-            continue
-        errors = []
-        for legacy in (False, True):
-            mode = "words" if legacy else "default"
-            try:
-                actual = run(exe, source, legacy)
-                if actual != want:
-                    errors.append(f"{mode}: got {actual!r}, expected {want!r}")
-            except (ValueError, subprocess.TimeoutExpired) as e:
-                errors.append(f"{mode}: {e}")
-        if errors:
-            failed += 1
-            print(f"FAIL {label}: {source}\n  " + "\n  ".join(errors), file=sys.stderr)
-    print(f"K2 {name}: {len(cases)-failed}/{len(cases)} passed in both default and KONA_NO_IR=1 modes")
-    return failed
-
-
 def main():
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./k")
-    failures = check(exe, CASES, "reference semantics")
-    failures += check(exe, ADAPTATIONS, "explicit Kona adaptations")
+    failures = check(exe, CASES, "K2 reference semantics")
+    failures += check(exe, ADAPTATIONS, "K2 explicit Kona adaptations")
     return bool(failures)
 
 

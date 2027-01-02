@@ -5,14 +5,13 @@ Use independently specified values, not captured Kona output. Cases use
 small variations and combine related examples to test the same semantics.
 """
 import os
-import runpy
+import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-reference = runpy.run_path(str(Path(__file__).with_name("k2-reference.py")))
-check = reference["check"]
+from compat import check, environment, run
 
 CASES = [
     ('6 list expression', '(2+3;4-1;6*5)', '5 3 30'),
@@ -97,15 +96,6 @@ CASES += [
 ]
 
 
-def environment(legacy):
-    env = dict(os.environ)
-    env.pop("KONA_NO_IR", None)
-    env.pop("KINIT", None)
-    if legacy:
-        env["KONA_NO_IR"] = "1"
-    return env
-
-
 def script_checks(exe):
     """Use actual source files to check directory restoration and native I/O."""
     for legacy in (False, True):
@@ -120,15 +110,18 @@ def script_checks(exe):
             proc = subprocess.run([exe, "-q", "-x", source], cwd=td,
                                   env=environment(legacy), capture_output=True,
                                   text=True, timeout=15)
-            assert proc.returncode == 0 and not proc.stderr, proc
-            want = reference["run"](exe, '2#,("amy";17;1.0)', True).decode()
-            assert proc.stdout.replace("\r\n", "\n") == want.replace("\r\n", "\n"), proc
+            if proc.returncode or proc.stderr:
+                raise AssertionError(proc)
+            want = run(exe, '2#,("amy";17;1.0)', True).decode()
+            if proc.stdout.replace("\r\n", "\n") != want.replace("\r\n", "\n"):
+                raise AssertionError(proc)
             # Verify caller directory restoration separately: the command
             # prints the current name rather than returning a K value.
             proc = subprocess.run([exe, "-q", "-x", r'."\\d .caller";."\\l database";."\\d"'],
                                   cwd=td, env=environment(legacy),
                                   capture_output=True, text=True, timeout=15)
-            assert proc.returncode == 0 and not proc.stderr and proc.stdout.strip()==".caller", proc
+            if proc.returncode or proc.stderr or proc.stdout.splitlines() != [".caller", ""]:
+                raise AssertionError(proc)
     print("K2 user manual script, directory and native database roundtrip: PASS")
 
 
@@ -168,7 +161,8 @@ def console_checks(exe):
                             data.extend(chunk)
                         elif child.poll() is not None:
                             break
-                    assert child.wait(timeout=2)==0, data
+                    if child.wait(timeout=2) != 0:
+                        raise AssertionError(data)
                     return data.decode().replace("\r\n","\n")
                 finally:
                     if child.poll() is None:
@@ -182,8 +176,14 @@ def console_checks(exe):
         cursor=0
         for part in parts:
             i=out.find(part,cursor)
-            assert i>=0,(part,out)
+            if i < 0:
+                raise AssertionError((part, out))
             cursor=i+len(part)
+
+    def diagnostics(out, expected=()):
+        actual = re.findall(r"\b[a-z]+ error\n", out)
+        if actual != list(expected):
+            raise AssertionError((actual, expected, out))
 
     for legacy in (False,True):
         out=console(['(1 2 3','"abcd")','"abcd','"', '(1 2 3','"ab','cd")',
@@ -191,19 +191,24 @@ def console_checks(exe):
                     legacy)
         ordered(out,'>  (1 2 3\n "abcd")', '>  "abcd\\n"', '>  >>  (1 2 3\n "ab\\ncd")',
                 '8\n','1\n')
+        diagnostics(out)
         out=console(['a:1','a..note:"old"','b:a','b..note:"new"','b.:a.','(a..note;b..note)'],legacy)
         ordered(out,'("old"\n "old")')
+        diagnostics(out)
         bs=chr(92)
         out=console([bs+'d .server',bs+'d customers','name:("bob";"amy";"zoe")',
                      'number:12 17 42','balance:3.5 1.0 9.0',bs+'v',
                      bs+'d ^',bs+'d',bs+'d .k','.server.customers[;1]'],legacy)
         ordered(out,'`name `number `balance', '.server\n', '("amy"\n 17\n 1.0)')
+        diagnostics(out)
         out=console(['(1 2 3',bs,'2+3'],legacy)
+        diagnostics(out)
         ordered(out,'>  ','5\n')
         # Historical p. 8 nested suspension, with the live outer continuation.
         out=console([bs+'e 1','4#3+"a"','"abc"[3]',bs,':100','2+3'],legacy)
         ordered(out,'type error','>  index error','>>  abort',
                 '>  100 100 100 100\n','5\n')
+        diagnostics(out, ('type error\n', 'index error\n'))
     print("K2 user manual multiline, attributes and live continuation: PASS")
 
 
@@ -211,9 +216,9 @@ if __name__ == "__main__":
     exe=os.path.abspath(sys.argv[1] if len(sys.argv)>1 else "./k")
     os.environ.pop("KINIT", None)
     if "--audit-differences" in sys.argv[2:]:
-        sys.exit(bool(check(exe,K2_DIFFERENCES,"user manual historical differences")))
-    failures=check(exe,CASES,"user manual value semantics")
-    failures+=check(exe,ADAPTATIONS,"user manual explicit adaptations")
+        sys.exit(bool(check(exe,K2_DIFFERENCES,"K2 user manual historical differences")))
+    failures=check(exe,CASES,"K2 user manual value semantics")
+    failures+=check(exe,ADAPTATIONS,"K2 user manual explicit adaptations")
     script_checks(exe)
     console_checks(exe)
     sys.exit(bool(failures))

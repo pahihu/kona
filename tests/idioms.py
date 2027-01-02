@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+from compat import check, run_process, run_raw
+
 # (K3 idiom ID / descriptive label, complete source, expected K value)
 CASES = [
     ("575 delta", "x:0 0 1 1;y:0 1 0 1;x=y", "1 0 0 1"),
@@ -176,73 +178,36 @@ CASES = [
 ]
 
 
-def run(exe, source, legacy, cwd):
-    env = dict(os.environ)
-    env.pop("KONA_NO_IR", None)
-    if legacy:
-        env["KONA_NO_IR"] = "1"
-    p = subprocess.run([exe, "-q", "-x", source], env=env, cwd=cwd,
-                       capture_output=True, timeout=10)
-    if p.returncode or p.stderr:
-        raise ValueError(f"status {p.returncode}, stdout={p.stdout!r}, stderr={p.stderr!r}")
-    return p.stdout
-
-
 def main():
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./k")
-    failures = 0
-    with tempfile.TemporaryDirectory(prefix="kona-idioms-") as cwd:
-        for label, source, expected in CASES:
+    failures = check(exe, CASES, "Idioms")
+    # The outer source is parsed before any statement runs. A
+    # bare reference to a name created only by nested evaluation
+    # therefore fails; deferred lookup above is the supported form.
+    diagnostic_failures = 0
+    for legacy in (False, True):
+        try:
+            actual = run_raw(exe, 'x1:4;."y1:x1";y1', legacy)
+            if actual.splitlines() != [b"value error", b"y1", b"^", b""]:
+                raise ValueError(f"unexpected diagnostic: {actual!r}")
+        except (ValueError, subprocess.TimeoutExpired) as e:
+            diagnostic_failures += 1
+            print(f"FAIL 98 eager name lookup (legacy={legacy}): {e}", file=sys.stderr)
+    # Loader parses each line separately, so a bare read succeeds
+    # after the dynamic assignment has already executed.
+    script_failures = 0
+    for legacy in (False, True):
+        with tempfile.TemporaryDirectory(prefix="kona-idioms-") as cwd:
+            path = os.path.join(cwd, "dynamic98.k")
+            with open(path, "w", encoding="ascii") as script:
+                script.write('x1:4;x2:9\nx:2 5#"y1:x1y2:x2"\n.:'+ "'x\n`0:,5:(y1;y2)\n")
             try:
-                want = run(exe, expected, True, cwd)
-                if not want.strip() or b"error" in want or b"\n^" in want:
-                    raise ValueError(f"invalid expected value: {want!r}")
-                errors = []
-                for legacy in (False, True):
-                    mode = "words" if legacy else "default"
-                    try:
-                        actual = run(exe, source, legacy, cwd)
-                        if actual != want:
-                            errors.append(f"{mode}: got {actual!r}, expected {want!r}")
-                    except (ValueError, subprocess.TimeoutExpired) as e:
-                        errors.append(f"{mode}: {e}")
-                if errors:
-                    raise ValueError("; ".join(errors))
-            except (ValueError, subprocess.TimeoutExpired) as e:
-                failures += 1
-                print(f"FAIL {label}: {source}\n  {e}", file=sys.stderr)
-        # The outer source is parsed before any statement runs. A
-        # bare reference to a name created only by nested evaluation
-        # therefore fails; deferred lookup above is the supported form.
-        diagnostic_failures = 0
-        for legacy in (False, True):
-            try:
-                actual = run(exe, 'x1:4;."y1:x1";y1', legacy, cwd)
-                if actual.strip().splitlines() != [b"value error", b"y1", b"^"]:
-                    raise ValueError(f"unexpected diagnostic: {actual!r}")
-            except (ValueError, subprocess.TimeoutExpired) as e:
-                diagnostic_failures += 1
-                print(f"FAIL 98 eager name lookup (legacy={legacy}): {e}", file=sys.stderr)
-        # Loader parses each line separately, so a bare read succeeds
-        # after the dynamic assignment has already executed.
-        path = os.path.join(cwd, "dynamic98.k")
-        with open(path, "w", encoding="ascii") as script:
-            script.write('x1:4;x2:9\nx:2 5#"y1:x1y2:x2"\n.:'+ "'x\n`0:,5:(y1;y2)\n")
-        script_failures = 0
-        for legacy in (False, True):
-            env = dict(os.environ)
-            env.pop("KONA_NO_IR", None)
-            if legacy:
-                env["KONA_NO_IR"] = "1"
-            try:
-                p = subprocess.run([exe, "-q", path], env=env, cwd=cwd,
-                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
-                if p.returncode or p.stderr or p.stdout.strip() != b"4 9":
-                    raise ValueError(f"status {p.returncode}, stdout={p.stdout!r}, stderr={p.stderr!r}")
+                output = run_process(exe, [path], legacy, cwd)
+                if output.splitlines() != [b"4 9"]:
+                    raise ValueError(f"unexpected output: {output!r}")
             except (ValueError, subprocess.TimeoutExpired) as e:
                 script_failures += 1
                 print(f"FAIL 98 separate source entries (legacy={legacy}): {e}", file=sys.stderr)
-    print(f"Idioms: {len(CASES)-failures}/{len(CASES)} passed in both default and KONA_NO_IR=1 modes")
     print(f"Idioms eager-name diagnostic: {2-diagnostic_failures}/2 modes passed")
     print(f"Idioms separate-source visibility: {2-script_failures}/2 modes passed")
     return bool(failures or diagnostic_failures or script_failures)
