@@ -1208,3 +1208,9 @@ when their semantics and context are identical to the general application.
   a function result. Re-resolve the binding and verify the original
   function identity before amendment. No function evaluation during paste
   preflight or paint. Other function representations remain read-only.
+
+- Align immediate scalar edit boxes after form placement using the common
+  label column and the narrowest available scalar pane width. Recompute
+  on update and resize without replacing existing input widgets. Empty
+  labels reserve the shared column; nested forms align independently.
+  Include actual field geometry in the FLTK construction self-test.

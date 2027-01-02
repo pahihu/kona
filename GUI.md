@@ -203,6 +203,7 @@ Clipboard paste into function cells is rejected (no speculative evaluation).
   or other non-string vectors as columns. The outer list index is the
   column and the inner index is the row, so editing row 1 in column 0
   of `m:(1 2;3 4)` performs the native equivalent of `m[0;1]:...`.
+  Scalar values and strings use a label beside an edit box.
   Unsupported deeper nested items are visibly marked and cannot be
   edited. Columns can resize. The grid retains only visible-page FLTK
   row geometry (at most 1000 rows), not one row/widget per element.
@@ -300,6 +301,10 @@ Clipboard paste into function cells is rejected (no speculative evaluation).
       `show$`desk
 
   This puts price above enabled and graph, which sit next to each other.
+  Multiple scalar edit boxes in a form share a label-column width and
+  a common edit width (limited by the narrowest scalar pane), including
+  horizontal groups and empty labels. They realign on refresh and resize.
+  A nested form aligns its own immediate scalar children independently.
   A form can contain another form. Arrangement leaves refer to immediate
   child keys; unknown, duplicate or malformed names fall back to
   dictionary order. An explicit arrangement can omit children. Unchanged
@@ -425,8 +430,9 @@ read-only cells, ragged columns, strings, symbol options, matrix
 amendments, format/color/editability functions, clicks, automatic forms
 and timer callbacks. The second self-test constructs FLTK widgets and
 checks the large table viewport, recursive arrangement, stable child
-identity, matrix copy/paste, quoted TSV, dictionary buttons, display
-request order, coordinate sample cache/picking, independent series,
+identity, scalar edit-box alignment on resize and refresh, matrix
+copy/paste, quoted TSV, dictionary buttons, display request order,
+coordinate sample cache/picking, independent series,
 graph styles, empty labels, native control colors, bounded point styles,
 anonymous bindings, sorted zoom and gaps, and notebook line/selection
 execution and output bounds

@@ -1048,20 +1048,49 @@ class Pane : public Fl_Group {
         else edit(d->path,-1,d->control_count<0?-1:it-d->controls.begin(),
                   static_cast<Fl_Button*>(w)->value()?"1":"0");
     }
+    int field_space() const {return std::max(1,w()-2*gap);}
+    int field_label_width() const {
+        if(!heading->visible())return 0;
+        fl_font(FL_HELVETICA_BOLD,14);
+        return (int)fl_width(heading->label())+12;
+    }
+    void layout_field(int label_width,int edit_width){
+        int X=x()+gap,Y=y()+gap;
+        if(heading->visible())heading->resize(X,Y,label_width,25);
+        field->resize(X+label_width,Y,edit_width,25);
+    }
+    void align_fields(){
+        // Placement is complete: use the narrowest scalar pane and the
+        // widest label among this form's immediate scalar children. This
+        // keeps both edges aligned in a vertical group and equal widths
+        // even across horizontal groups or different ..x hints. A hidden
+        // label reserves the same space; nested forms align independently.
+        int count=0,width=INT_MAX,label=0;
+        for(auto& child:children_by_name){
+            Pane *p=child.second;
+            if(!p->scalar||!p->field)continue;
+            ++count;width=std::min(width,p->field_space());
+            label=std::max(label,p->field_label_width());
+        }
+        if(count<2)return;
+        label=std::min(width/2,label);
+        for(auto& child:children_by_name){
+            Pane *p=child.second;
+            if(p->scalar&&p->field)p->layout_field(label,width-label);
+        }
+    }
     void layout_widgets(){
         int X=x()+gap,Y=y()+gap,W=std::max(1,w()-2*gap),H=std::max(1,h()-2*gap);
         if(scalar&&field){
-            int lw=0;fl_font(FL_HELVETICA_BOLD,14);
-            if(heading->visible()){lw=std::min(W/2,(int)fl_width(heading->label())+12);}
-            if(heading->visible())heading->resize(X,Y,lw,25);
-            field->resize(X+lw,Y,std::max(1,W-lw),25);
+            int lw=std::min(W/2,field_label_width());
+            layout_field(lw,W-lw);
             return;
         }
         if(heading&&heading->visible()){heading->resize(X,Y,W,22);Y+=24;H=std::max(1,H-24);}
         if(grid){grid->resize(X,Y,std::max(1,W-20),H);scroll->resize(X+W-20,Y,20,H);}
         if(plot)plot->resize(X,Y,W,H);
         if(message)message->resize(X,Y,W,H);
-        if(kind=="form")place(layout,X,Y,W,H);
+        if(kind=="form"){place(layout,X,Y,W,H);align_fields();}
         for(size_t i=0;i<controls.size();i++)controls[i]->resize(X,Y+26*(int)i,W,25);
     }
 public:
@@ -1083,6 +1112,7 @@ public:
         return controls[0]->color()==(colored?color_rgb(0x333333):FL_BACKGROUND_COLOR)&&
                controls[0]->labelcolor()==(colored?color_rgb(0xff0000):FL_FOREGROUND_COLOR);
     }
+    Fl_Input* editbox() const {return scalar?field:nullptr;}
     Pane* child(const string& name){auto it=children_by_name.find(name);return it==children_by_name.end()?nullptr:it->second;}
     void update(){
         Value root(gui_read(path.c_str()));
@@ -1716,12 +1746,30 @@ static void menu_save_as(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_com
 static void menu_close(Fl_Widget*,void *p){static_cast<Notebook*>(p)->file_command(4);}
 static void menu_run(Fl_Widget*,void *p){static_cast<Notebook*>(p)->evaluate();}
 
+// Compare actual widget geometry, including the reserved label column.
+// A horizontal arrangement has the same relative label/field geometry,
+// while stacked panes must also have the same absolute field X position.
+static bool check_editboxes(Pane *form,const vector<string>& names,bool vertical){
+    int width=-1,offset=-1,x=-1;
+    for(auto& name:names){
+        Pane *p=form->child(name);
+        Fl_Input *f=p?p->editbox():nullptr;
+        if(!f||f->w()<1||f->x()<p->x()||f->x()+f->w()>p->x()+p->w())return false;
+        int dx=f->x()-p->x();
+        if(width<0){width=f->w();offset=dx;x=f->x();}
+        else if(width!=f->w()||offset!=dx||(vertical&&x!=f->x()))return false;
+    }
+    return width>0;
+}
 static int layout_test(){
     const char *statements[]={"d.a:!10000000","d.b:1.0 2.0","d.c:\"abc\"",
         "flag:1","flag..c:`check","choice:`a","choice..o:`a`b","choice..c:`radio",
         "go:\"flag:0\"","go..c:`button","chart:1 2 3","chart..c:`chart",
         "plot:(1 3 8;1 4 2)","plot..c:`plot","matrix:(1 2;3 4)",
         "f.a:1","f.b:1","f.b..c:`check","f.c.sub:2","f.c..c:`form",
+        "fields.a:1","fields.b:2.5","fields.c:\"text\"","fields.c..l:\"\"",
+        "fields.b..l:\"Longer label\"","fields.b..x:50","fields.nested.p:3","fields.nested.q:4",
+        "fields.nested.q..l:\"Nested label\"","fields.nested..c:`form","fields..c:`form",
         "f..a:(`a;`b`c)", "buttons.up:\".k.flag:1\"","buttons.down:\".k.flag:0\"","buttons..c:`button",
         "named.a:(0 2 4;10 20 30)","named.b:(1 3;40 50)","named..c:`plot","named..style:`line",
         "named..bg:202020","named.a..l:\"First\"","named.a..fg:0 990000","named.b..style:`stem",
@@ -1767,6 +1815,37 @@ static int layout_test(){
     if(form.pane->child("b")!=b||form.pane->child("a")!=a){
         fprintf(stderr,"GUI form identity test failed\n");return 1;
     }
+    Display fields(".k.fields");fields.update();
+    auto *fp=fields.pane;
+    auto *fa=fp->child("a"),*fb=fp->child("b"),*fc=fp->child("c"),*nested=fp->child("nested");
+    if(!fa||!fb||!fc||!nested||!check_editboxes(fp,{"a","b","c"},true)||
+       !check_editboxes(nested,{"p","q"},true)){
+        fprintf(stderr,"GUI stacked editbox alignment test failed\n");return 1;
+    }
+    auto *input=fa->editbox();int old_width=input->w();
+    fp->resize(fp->x(),fp->y(),fp->w()+160,fp->h());
+    if(!check_editboxes(fp,{"a","b","c"},true)||input->w()<=old_width)return 1;
+    // Same arrangement and geometry: changing a label must remeasure the
+    // shared column without replacing an existing edit box.
+    int old_offset=input->x()-fa->x();
+    {Value r(gui_eval("fields.a..l:\"A much longer label\""));if(!r.v)return 1;}
+    fp->update();
+    if(fp->child("a")!=fa||fa->editbox()!=input||input->x()-fa->x()<=old_offset||
+       !check_editboxes(fp,{"a","b","c"},true))return 1;
+    {Value r(gui_eval("fields..a:(`a`b;`c;`nested)"));if(!r.v)return 1;}
+    fields.update();fa=fp->child("a");fb=fp->child("b");fc=fp->child("c");
+    if(!fa||!fb||!fc||fa->y()!=fb->y()||fa->w()==fb->w()||
+       !check_editboxes(fp,{"a","b","c"},false)){
+        fprintf(stderr,"GUI mixed arrangement editbox alignment test failed\n");return 1;
+    }
+    // A data child becoming a vector leaves the alignment cohort; changing
+    // it back to a scalar restores alignment on the next refresh.
+    {Value r(gui_eval("fields.b:1 2 3"));if(!r.v)return 1;}
+    fields.update();
+    if(fb->editbox()||!fb->grid||!check_editboxes(fp,{"a","c"},false))return 1;
+    {Value r(gui_eval("fields.b:2.5"));if(!r.v)return 1;}
+    fields.update();
+    if(!check_editboxes(fp,{"a","b","c"},false))return 1;
     Display graph(".k.plot");graph.update();
     if(!graph.pane->plot || !graph.pane->plot->check_cache()){
         fprintf(stderr,"GUI coordinate/cache test failed\n");return 1;
@@ -1815,7 +1894,7 @@ static int layout_test(){
     string large(300*1024,'x');console_output(large.data(),large.size());
     if(output_pending.size()!=256*1024||!output_truncated)return 1;
     flush_output();if(!output_pending.empty()||output_truncated)return 1;
-    puts("FLTK recursive forms, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, empty labels/control colors, unnamed XY indices, bounded point styles, sorted zoom, notebook execution/output bounds and bounded 10M-row viewport OK");return 0;
+    puts("FLTK recursive forms, aligned scalar edit boxes, clipboard copy/paste, button groups, display requests, coordinate cache/picking, independent graph styles, empty labels/control colors, unnamed XY indices, bounded point styles, sorted zoom, notebook execution/output bounds and bounded 10M-row viewport OK");return 0;
 }
 }
 static void queue_display(const char *path,bool show){
