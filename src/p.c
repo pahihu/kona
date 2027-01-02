@@ -609,7 +609,7 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
 {
   if(fll && fll!=n)fll=-1;
   V z=0,*p=w+*d; *p=0;
-  I r=1,v=0,y=0,a,b=0,c;S u="",e;K g;I l;
+  I r=1,v=0,y=0,a,b=0,c;S u="",e;K g;I l;K j;
 
   if(k>=n || !CAPTURE_START(m[k])) R r;
   I M=m[k];
@@ -713,7 +713,6 @@ I capture(S s,I n,I k,I*m,V*w,I*d,K*locals,K*dict,K func,K *names)
 
                       K* zdict = (K*)kV(z)+PARAMS;
                       K* ydict = (K*)kV(z)+LOCALS;
-                      K j;
 
                       //Validate brackets in {[..]...} : 0-Absent, 1-OK, 2-Fail
                       I state = param_validate(s+k+1,r-2);

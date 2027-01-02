@@ -87,8 +87,8 @@ int gui_printf(const char *format,...);
 #define DO(n,x) {I i=0,_i=(n);for(;i<_i;++i){x;}}
 #define DO2(n,x){I j=0,_j=(n);for(;j<_j;++j){x;}}
 #define DO3(n,x){I k=0,_k=(n);for(;k<_k;++k){x;}}
-#define CS(n,x) case n:x;break;
-#define CSR(n,x) case n:x;
+#define CS(n,x) case n:{x;};break;
+#define CSR(n,x) case n:{x;};
 #define AE(x) (sizeof(x)/sizeof(x[0]))
 #define SW switch
 #define CD default
