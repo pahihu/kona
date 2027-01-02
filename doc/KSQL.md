@@ -45,35 +45,42 @@ decimal and scientific notation, with adjacent unary signs. Source
 length and expression nesting are bounded. Syntax errors identify an
 offset in the source; execution errors use the K/database error text.
 
-- `select [expressions] [by expressions] from table [where expressions]`
-- `update expressions from table [where expressions]`
-- `delete from table where expressions` or `delete columns from table`
+- `select [expressions] [by expressions] from table [where expressions [by expressions]]`
+- `update expressions [by expressions] from table [where expressions [by expressions]]`
+- `delete from table where expressions [by expressions]` or `delete columns from table`
 - `table insert (values,...)` (one row or a column-oriented
   batch of equally sized vectors).
 - Table sources are identifiers or bound table values. Quoted
   mutation targets use the explicit catalog-change API below.
 - Expressions include column names, literals, parameters, parenthesized
   expressions, comma lists, aliases `name:expression`, and qualified
-  `table.column` references to the full named table or a single-hop
-  declared foreign-key relationship anchored on a local column.
+  `table.column` references to the full named table or a declared foreign-key
+  relationship anchored on a local column. Longer paths traverse declared
+  relationships from the reference table.
 - Binary operators: `+ - * / % = <> < > <= >= and or in within min max`.
   Quotient is floating-point, remainder uses native K modulus. All
   binary operations associate to the right, with no SQL precedence
-  ladder; parentheses override this rule.
+  ladder; parentheses override this rule. Weighted reductions `wsum`
+  and `wavg` are also infix operators (weights on the left).
 - Prefix functions: `sum avg min max count first last sums prds deltas
-  ratios reverse distinct not abs sqrt asc desc`. One-argument
+  ratios reverse distinct not abs sqrt asc desc mins maxs avgs`. One-argument
   bracket notation is also accepted. `asc` on an integer generates
   indices; on a vector it sorts values. Names of prefix functions in
   expression position are reserved.
 - Where conditions separated by commas apply in sequence to surviving
   indices. Consequently aggregations in later conditions operate on the
   restricted rows. The ordinary `and` operator evaluates its operands
-  over the same row set.
+  over the same row set. A trailing `where ... by ...` evaluates the
+  cascading predicates independently within each group of the original
+  reference table and restores original surviving row order.
 - Group keys can be computed. Groups are ordered by ascending key tuple
   and retain original row order within each group. Aggregation results
   must be scalar per group. `select by key` yields distinct ordered keys.
   Representable non-null grouped keys carry key metadata; other groups
-  have ordinary columns. Empty groups produce typed empty results when
+  have ordinary columns. Grouped updates broadcast a scalar result or
+  use a vector of group length, with all RHS expressions seeing the same
+  original filtered group. One final amendment preserves original row
+  order and checks constraints. Empty groups produce typed empty results when
   their aggregate can be evaluated on an empty vector.
 - Unaliased column names and simple monadic calls on columns use that
   column name; other expressions use x. Name collisions receive numeric
@@ -81,6 +88,42 @@ offset in the source; execution errors use the K/database error text.
   vector length. If all results are scalars there is one row. Standalone
   variable-length vector results are allowed; incompatible result lengths
   are errors.
+
+## Analytic and temporal functions
+
+```sql
+select sum qty by sym from trade where qty=max qty by sym
+update qty:sums qty by sym from trade
+select qty wavg price by sym from trade
+select d:date[20350102], ts:timestamp[date[20350102],43200] from trade
+```
+
+The optional trailing WHERE BY and the pre-FROM BY are independent:
+the former groups the predicate inputs, the latter groups the surviving
+rows for reduction or update. Each group retains source order. Grouped
+updates can use scans, e.g. `sums qty`, or reductions, e.g. `sum qty`.
+Grouped DELETE is supported through trailing WHERE BY only.
+
+`wsum` is sum of weights times values, and `wavg` divides that sum
+by the sum of weights. Both accept scalar broadcasting and equal length
+numeric vectors; bracket forms `wsum[w,v]` and `wavg[w,v]` are equivalent
+to infix. Zero total weight produces the native K floating division
+result (0n for 0/0). `mins`, `maxs`, `avgs` are cumulative minimum,
+maximum and arithmetic mean. All follow native K arithmetic, including
+null and overflow semantics; there is no SQL-style automatic omission
+of nulls.
+
+Bracket constructors are explicit (ordinary columns named date, time,
+etc. remain accessible): `date[YYYYMMDD]`, `day[YYYYMMDD]`,
+`ymd[days]`, `month[days]`, `time[seconds]`,
+`timestamp[days,seconds]`. Inputs may be scalars or vectors.
+The date epoch and time units are as in DATABASE.md; for month from a
+calendar date use `month[date[YYYYMMDD]]`. Invalid date/time inputs fail.
+The result metadata for direct constructor projections, including
+grouped results, retains the logical type; arbitrary arithmetic still
+infers the physical type. Use typed bound nulls rather than null inputs
+to temporal constructors. Historical literal spellings are not yet
+implemented.
 
 ## Candidate catalogs and mutations
 
@@ -151,11 +194,11 @@ Supported schema statements:
   A single column accepts a scalar or vector; multiple columns take a
   tuple of equal-length vectors or scalars for one row. Missing columns
   obtain defaults. Unlike positional keyed insert, this form rejects
-  duplicate keys. Default and named-insert values are literal/bound data,
-  not arbitrary executable expressions.
+  duplicate keys. Default and named-insert values are literal/bound data or explicit
+  temporal constructors over such data, not arbitrary executable expressions.
 
-Types are listed in DATABASE.md. Use bound physical values for temporal
-and binary types until literal constructors are implemented. The keyword
+Types are listed in DATABASE.md. Use temporal constructors or bound physical values for temporal types,
+and bound physical values for binary types. The keyword
 `null` is supported for defaults; for other mutations bind the appropriate
 typed K null. Query results store physical enum codes, decodable with
 `.db.decode`.
@@ -164,8 +207,12 @@ A relationship path such as `customerid.name` gathers parent values
 in child row order, including in WHERE and grouped expressions.
 A null in any component of a composite foreign key causes that row to
 skip matching (MATCH SIMPLE); navigation yields the parent's typed null.
-The path is single-hop, anchored on the first child column; collision
-with a catalog name or multiple relationships on the anchor is an error.
+Multi-hop paths, e.g. `customerid.regionid.name`, start on the reference
+table; each relationship is anchored on the first child column. Nulls
+at any hop propagate to the final typed result. A collision with a
+catalog name or multiple relationships on an anchor is an error. A
+single `table.column` qualifier can still refer to the full named
+catalog table; a longer path must follow declared relationships.
 Parent keys must be the full declared primary key; enum relationships
 compare decoded labels, including against varchar keys. Parent deletion
 or key alteration is RESTRICT, not CASCADE.
@@ -206,9 +253,8 @@ and existing `.db` types except for explicitly adapted operations.
 
 ## Next stages
 
-Extend expression and query execution with temporal constructors,
-varbinary literals, multi-hop foreign-key paths and keyed table indexing,
-subqueries, grouped updates/where-by, weighted aggregates, additional
+Extend expression and query execution with historical temporal and
+varbinary literal spellings, keyed table indexing, subqueries, additional
 uniform functions, and ANSI SQL syntax as a separate dialect (including
 its precedence, GROUP BY/HAVING, joins and ORDER BY). Add KSQL script
 loading and views, then serialized transactions and durable recovery.

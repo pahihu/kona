@@ -139,5 +139,24 @@ bad('second FK data violation', MULTI, 'insert into q (a,b) values (1,3)', 'db f
 val('both FKs valid', MULTI + 'c:' + apply('insert into q (a,b) values (1,2)') + ';(c@`q)[]', '(,1;,2)')
 val('empty relationship navigation', FK + '.ks.run["select pid.name from q";c;()][]', '0#`')
 
+CHAIN = seq("create table r (id int primary key, title varchar)",
+            "insert into r (id,title) values ((10,20),('red','blue'))",
+            "create table p (id int primary key, rid int references r (id))",
+            "insert into p (id,rid) values ((1,2),(20,10))",
+            "create table q (pid int references p (id), qty int)",
+            "insert into q (pid,qty) values ((2,1,2),(10,20,30))")
+val('multi-hop lookup', CHAIN + '.ks.run["select pid.rid.title from q";c;()][]', '`red`blue`red')
+val('multi-hop filter', CHAIN + '.ks.run["select qty from q where pid.rid.title=\'red\'";c;()][]', '10 30')
+val('multi-hop group', CHAIN + '.ks.run["select sum qty by pid.rid.title from q";c;()][]', '(`blue`red;20 40)')
+val('multi-hop empty filter', CHAIN + '.ks.run["select pid.rid.title from q where qty>99";c;()][]', '0#`')
+val('multi-hop null intermediate', CHAIN + 'c:' + apply("insert into p (id) values (3)") + ';c:' + apply("insert into q (pid,qty) values (3,40)") + ';.ks.run["select pid.rid.title from q";c;()][]', '`red`blue`red`')
+val('multi-hop null initial', CHAIN + 'c:' + apply("insert into q (qty) values (40)") + ';.ks.run["select pid.rid.title from q";c;()][]', '`red`blue`red`')
+err('bad intermediate relationship', CHAIN + '.ks.run["select pid.id.title from q";c;()]', 'ksql relationship expected')
+err('bad final relationship column', CHAIN + '.ks.run["select pid.rid.missing from q";c;()]', 'db unknown column')
+TEMP = seq('create table t (id int primary key, d date default date[20350102], ts timestamp default timestamp[date[20350102],43200])')
+val('temporal defaults', TEMP + 'c:' + apply('insert into t (id) values (1)') + ';(c@`t)[]', '(,1;,1;,1.5)')
+val('temporal named insert', TEMP + 'c:' + apply('insert into t (id,d) values (1,date[20350103])') + ';(c@`t)@`d', ',2')
+bad('invalid temporal default', 'c:.();', 'create table t (d date default date[20240230])', 'db date value')
+bad('temporal constructor does not permit arbitrary DDL expression', TEMP, 'insert into t (id,d) values (1,date[20350101+1])', 'ksql DDL value expected')
 if __name__ == '__main__':
     sys.exit(bool(check(str(Path(sys.argv[1] if len(sys.argv)>1 else './k').resolve()), CASES, 'Catalog DDL')))

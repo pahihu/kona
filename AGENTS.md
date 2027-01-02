@@ -1270,13 +1270,13 @@ differences rather than promising unsupported historical compatibility.
    candidate catalog before publication. Restrict destructive schema
    changes; no cascading writes, general constraint alteration or type
    changes yet. Run test-catalog (included in test-database).
-4. **Query execution — next (partial).** Extend the existing SELECT, WHERE,
-   projections, aliases, derived expressions, by and aggregate functions
-   with grouped updates/where-by, multi-hop foreign-key paths, temporal and
-   uniform functions, and separate ANSI SQL GROUP BY/HAVING/ORDER BY.
-   Single-hop foreign-key navigation is implemented, including nullable
-   and composite relationships. Continue with joins, subqueries and other
-   documented query forms.
+4. **Query execution — advanced ordered core implemented (partial).**
+   SELECT, cascading WHERE and trailing WHERE BY, grouped reduction and
+   grouped UPDATE, weighted aggregates, running scans, temporal bracket
+   constructors and multi-hop nullable/composite foreign-key navigation.
+   Next: historical literal spellings, keyed table indexing, joins,
+   subqueries, additional uniform functions, and a separate ANSI SQL
+   GROUP BY/HAVING/ORDER BY dialect. Do not claim complete KSQL coverage.
    Use native grouping, vector predicates, gather/scatter and keyed
    lookups; avoid materializing per-row dictionaries. Preserve documented
    null, duplicate, ordering and empty-result semantics. Test against

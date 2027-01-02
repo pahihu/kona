@@ -32,8 +32,10 @@
    ]
   ]
  ];r,,(`end;`;n)}
-.ks.monads:`sum`avg`min`max`count`first`last`sums`prds`deltas`ratios`reverse`distinct`not`abs`sqrt`asc`desc
-.ks.dyads:`$'("+";"-";"*";"/";"%";"=";"<>";"<";">";"<=";">=";"and";"or";"in";"within";"min";"max")
+.ks.monads:`sum`avg`min`max`count`first`last`sums`prds`deltas`ratios`reverse`distinct`not`abs`sqrt`asc`desc`mins`maxs`avgs
+.ks.constructors:`date`day`month`time`ymd
+.ks.binarycalls:`timestamp`wsum`wavg
+.ks.dyads:`$'("+";"-";"*";"/";"%";"=";"<>";"<";">";"<=";">=";"and";"or";"in";"within";"min";"max";"wsum";"wavg")
 .ks.reserved:`select`update`delete`insert`by`from`where`as
 .ks.val:{[t;i]t[i;1]}
 .ks.kind:{[t;i]t[i;0]}
@@ -57,11 +59,19 @@
  if[(.ks.is[t;i;`$"-"])|.ks.is[t;i;`$"+"];
   if[(`lit=.ks.kind[t;i+1])&(p+1)=.ks.pos[t;i+1];
    num:.ks.val[t;i+1];if[(4:num) _in 1 2; if[v=`$"-";num:-num];:((`lit;num);i+2)]]]
+ if[(k=`word)&(v _in .ks.constructors,.ks.binarycalls)&.ks.is[t;i+1;`$"["];
+  a:_f[t;i+2;d+1;0];j:a@1
+  if[v _in .ks.binarycalls;
+   j:.ks.expect[t;j;`$","];b:_f[t;j;d+1;0];:((`bin;v;*a;*b);.ks.expect[t;b@1;`$"]"])]
+  :((`un;v;*a);.ks.expect[t;j;`$"]"])]
  if[(k _in `op`word)&(v _in .ks.monads)|(.ks.is[t;i;`$"-"])|.ks.is[t;i;`$"+"];
   if[.ks.is[t;i+1;`$"["];a:_f[t;i+2;d+1;0];:((`un;v;*a);.ks.expect[t;a@1;`$"]"])]
   a:_f[t;i+1;d+1;0];:((`un;v;*a);a@1)]
  v:.ks.ident[t;i];i+:1
- if[.ks.is[t;i;`$"."];w:.ks.ident[t;i+1];:((`qual;v;w);i+2)]
+ if[.ks.is[t;i;`$"."];
+  names:,v
+  while[.ks.is[t;i;`$"."];.ks.require[(#names)<64;.ks.pos[t;i];"relationship depth"];names,:,.ks.ident[t;i+1];i+:2]
+  :(:[2=#names;(`qual;*names;names@1);(`path;names)];i)]
  ((`col;v);i)}
 .ks.expr:{[t;i;d].ks.readexpr[t;i;d;0]}
 / A phrase is a general list of (explicit alias or empty symbol;expression).
@@ -80,7 +90,7 @@
  if[(.ks.kind[t;0]=`word)&o _in `create`drop`alter;:.ks.parseddl[t]]
  if[.ks.is[t;0;`insert];:.ks.parsenamedinsert[t]]
  .ks.require[(`word=.ks.kind[t;i])&o _in `select`update`delete;.ks.pos[t;i];"select, update or delete expected"]
- i+:1;a:();b:();w:()
+ i+:1;a:();b:();w:();wb:()
  if[~(.ks.is[t;i;`from])|.ks.is[t;i;`by];q:.ks.phrase[t;i];a:*q;i:q@1]
  if[.ks.is[t;i;`by];q:.ks.phrase[t;i+1];b:*q;i:q@1]
  i:.ks.expect[t;i;`from];k:.ks.kind[t;i];v:.ks.val[t;i]
@@ -89,9 +99,10 @@
  if[k=`lit;.ks.require[4=4:v;.ks.pos[t;i];"table name expected"]]
  src:(k;v);i+:1
  if[.ks.is[t;i;`where];q:.ks.phrase[t;i+1];w:*q;i:q@1;.ks.require[&/w[;0]=`;.ks.pos[t;i];"where alias"]]
+ if[.ks.is[t;i;`by];.ks.require[0<#w;.ks.pos[t;i];"where required before trailing by"];q:.ks.phrase[t;i+1];wb:*q;i:q@1]
  if[.ks.is[t;i;`$";"];i+:1]
  .ks.require[.ks.stop[t;i];.ks.pos[t;i];"unexpected token"]
- (o;src;a;b;w;+/t[;0]=`param)}
+ (o;src;a;b;w;+/t[;0]=`param;wb)}
 
 .ks.parseinsert:{[t]
  k:.ks.kind[t;0];v:.ks.val[t;0]
@@ -107,20 +118,29 @@
 .ks.delta:{:[0=#x;x;x-0,-1 _ x]}
 .ks.ratio:{:[0=#x;0#0.0;(0.0+x)%1,-1 _ x]}
 .ks.un:{[o;v]
- :[o=`sum;+/v;o=`avg;(0.0++/v)%#v;o=`min;&/v;o=`max;|/v;o=`count;#v;o=`first;*v;o=`last;*|v;o=`sums;+\v;o=`prds;*\v;o=`deltas;.ks.delta v;o=`ratios;.ks.ratio v;o=`reverse;|v;o=`distinct;?v;o=`not;~v;o=`abs;_abs v;o=`sqrt;_sqrt v;o=`asc;:[1=4:v;!v;v@<v];o=`desc;v@>v;o=`$"-";-v;o=`$"+";v;'"ksql unary operator"]}
+ :[o=`sum;+/v;o=`avg;(0.0++/v)%#v;o=`min;&/v;o=`max;|/v;o=`count;#v;o=`first;*v;o=`last;*|v;o=`sums;+\v;o=`prds;*\v;o=`deltas;.ks.delta v;o=`ratios;.ks.ratio v;o=`reverse;|v;o=`distinct;?v;o=`not;~v;o=`abs;_abs v;o=`sqrt;_sqrt v;o=`asc;:[1=4:v;!v;v@<v];o=`desc;v@>v;o=`mins;&\v;o=`maxs;|\v;o=`avgs;.ks.avgs v;o _in .ks.constructors;.ks.temporal[o;v];o=`$"-";-v;o=`$"+";v;'"ksql unary operator"]}
+/ Weighted reductions broadcast a scalar weight/value to the vector length.
+.ks.weighted:{[o;a;b]
+ .db.need[((4:a) _in 1 -1 2 -2)&(4:b) _in 1 -1 2 -2;"ksql numeric weights"]
+ n: :[0>4:a;#a;0>4:b;#b;1]
+ a:.ks.expand[a;n];b:.ks.expand[b;n];total:+/a*b
+ :[o=`wsum;total;(0.0+total)%+/a]}
+.ks.avgs:{[v] (0.0++\v)%1+!#v}
+.ks.temporal:{[o;v]
+ :[o _in `date`day;.db.date v;o=`month;.db.month v;o=`time;.db.time v;o=`ymd;.db.ymd v;'"ksql temporal constructor"]}
 .ks.within:{[a;b].db.need[2=#b;"ksql within bounds"];(~a<*b)&~a>b@1}
 .ks.modulus:{[a;b]
  if[(4:a)<0;if[0=#a;:a]]
  if[(4:b)<0;if[0=#b;:b]]
  a!'b}
 .ks.bin:{[o;a;b]
- :[o=`$"+";a+b;o=`$"-";a-b;o=`$"*";a*b;o=`$"/";(0.0+a)%b;o=`$"%";.ks.modulus[a;b];o=`$"=";a=b;o=`$"<>";~a=b;o=`$"<";a<b;o=`$">";a>b;o=`$"<=";~a>b;o=`$">=";~a<b;o=`and;a&b;o=`or;a|b;o=`min;a&b;o=`max;a|b;o=`in;:[0<4:a;a _in b;a _lin b];o=`within;.ks.within[a;b];'"ksql binary operator"]}
+ :[o=`$"+";a+b;o=`$"-";a-b;o=`$"*";a*b;o=`$"/";(0.0+a)%b;o=`$"%";.ks.modulus[a;b];o=`$"=";a=b;o=`$"<>";~a=b;o=`$"<";a<b;o=`$">";a>b;o=`$"<=";~a>b;o=`$">=";~a<b;o=`and;a&b;o=`or;a|b;o=`min;a&b;o=`max;a|b;o=`in;:[0<4:a;a _in b;a _lin b];o=`within;.ks.within[a;b];o=`timestamp;.db.timestamp[a;b];o _in `wsum`wavg;.ks.weighted[o;a;b];'"ksql binary operator"]}
 / Context = (reference table;selected row indices;catalog;bound arguments).
 .ks.param:{[p;i].db.need[i<#p;"ksql missing parameter"];p@i}
 .ks.table:{[c;n].db.need[n _in !c;"ksql unknown table"];.db.validate[c@n]}
 .ks.eval:{[a;c]
  k:*a;v:a@1
- :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.ks.qualvalue[c;v;a@2];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
+ :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.ks.qualvalue[c;v;a@2];k=`path;.ks.pathvalue[c;v;.ks.pathattr[c;v]];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
 / Convert scalar results to a column, without coercing vectors or boxing rows.
 .ks.evalresult:{[a;c].[.ks.eval;(a;c);:]}
 .ks.checked:{[a;c]r:.ks.evalresult[a;c];if[*r;'r@1];r@1}
@@ -129,13 +149,18 @@
 .ks.evalfields:{[fields;ctx].ks.getresults[.ks.evalresult[;ctx]'fields]}
 .ks.expand:{[v;n]if[0<4:v;:n#v];.db.need[n=#v;"ksql result length"];v}
 .ks.type:{[v]t:4:v;:[t=-1;`int;t=-2;`float;t=-4;`varchar;t=-3;`byte;'"ksql result type"]}
+.ks.nullableattr:{[at]at[`K]:0;at[`S]:0;at[`N]:1;at[`F]:();at}
+.ks.calctype:{[a;v]
+ :[(*a)=`un;.ks.untype[a@1;v];(*a)=`bin;.ks.bintype[a@1;v];.ks.type v]}
+.ks.untype:{[op;v]:[op _in `date`day`month`time;op;.ks.type v]}
+.ks.bintype:{[op;v]:[op=`timestamp;`timestamp;.ks.type v]}
 .ks.resultattr:{[ctx;a;v]
- if[(*a)=`col;:.db.attributes[ctx@0;a@1]]
- if[(*a)=`qual;at:.ks.qualattr[ctx;a@1;a@2];at[`K]:0;at[`S]:0;at[`N]:1;at[`F]:();:at]
- .,(`T;.ks.type v)}
+ :[(*a)=`col;.db.attributes[ctx@0;a@1];(*a)=`qual;.ks.nullableattr[.ks.qualattr[ctx;a@1;a@2]];(*a)=`path;.ks.nullableattr[.ks.pathattr[ctx;a@1]];.,(`T;.ks.calctype[a;v])]}
+.ks.grouprattr:{[ctx;a;v]
+ at:.ks.resultattr[ctx;a;v];at[`K]:0;at[`S]:0;at[`N]:1;at[`F]:();at}
 .ks.fieldname:{[node]
  if[(*node)=`un;node:node@2]
- :[(*node)=`col;node@1;(*node)=`qual;node@2;`]}
+ :[(*node)=`col;node@1;(*node)=`qual;node@2;(*node)=`path;*|node@1;`]}
 .ks.names:{[p]
  r:0#`;j:0;do[#p;a:p[j;0];if[a=`;a:.ks.fieldname p[j;1]];if[a=`;a:`x];b:a;k:1;while[b _in r;b:`$($a),$k;k+:1];r,:,b;j+:1];r}
 / WHERE predicates are applied successively, retaining absolute row indices.
@@ -143,6 +168,17 @@
  .db.need[(*w)=`;"ksql where alias"];m:.ks.expand[.ks.checked[w@1;c];#c@1]
  .db.need[(-1=4:m)&(&/m _lin 0 1);"ksql predicate"];c[1]:c[1]@&m;c}
 .ks.filter:{[c;w]c .ks.filterone/ w}
+/ Trailing WHERE ... BY partitions the source before applying the
+/ cascading predicates. Gather surviving absolute indices in source order.
+.ks.filtergroup:{[ctx;w;ix]
+ ctx[1]:ctx[1]@ix;(.ks.filter[ctx;w])@1}
+.ks.filtergroupresult:{[ctx;w;ix].[.ks.filtergroup;(ctx;w;ix);:]}
+.ks.filterby:{[ctx;w;b]
+ n:#ctx@1;keys:.ks.expand[;n]' .ks.evalfields[b[;1];ctx]
+ key: :[1=#keys;*keys;+keys];groups:=key
+ if[0=#groups;:.ks.filter[ctx;w]]
+ ix:,/.ks.getresults[.ks.filtergroupresult[ctx;w;]'groups]
+ ctx[1]:ix@<ix;ctx}
 .ks.source:{[src;catalog;p]
  k:*src;v:src@1
  if[k=`param;t:.ks.param[p;v];:.db.validate[t]]
@@ -153,6 +189,7 @@
  k:*node;v:node@1
  if[k=`col;.db.need[v _in !(ctx@0);"db unknown column"];:1]
  if[k=`qual;.ks.qualattr[ctx;v;node@2];:1]
+ if[k=`path;.ks.pathattr[ctx;v];:1]
  if[k=`un;:_f[node@2;ctx]]
  if[k=`bin;left:_f[node@2;ctx];right:_f[node@3;ctx];:left&right]
  if[k=`list;j:0;while[j<#v;ok:_f[v@j;ctx];j+:1];:1]
@@ -168,26 +205,28 @@
  .db.make[names;out;sc]}
 / Only explicitly named existing columns may be updated in this tier.
 / All replacement expressions see the same filtered original table.
-.ks.replacefields:{[c;phrase]
+.ks.replacefields:{[c;phrase;groups]
  t:c@0;n:#c@1;names:.ks.names phrase
  .db.need[&/names _lin !t;"ksql update column"]
  raw:();j:0;do[#phrase;nm:phrase[j;0];if[nm=`;nm:.ks.fieldname phrase[j;1]];raw,:,nm;j+:1];.db.need[names~raw;"ksql update field names"]
- v:.ks.expand[;n]' .ks.evalfields[phrase[;1];c]
+ v: :[0=#groups;.ks.expand[;n]' .ks.evalfields[phrase[;1];c];.ks.groupupdates[c;phrase[;1];groups]]
  b:. .ks.getresults[.ks.batchresult[t;;]'[names;v]]
  .db.update[t;c@1;b]}
 .ks.execute:{[plan;catalog;stmtparams]
  .db.need[5=4:catalog;"ksql catalog"];.db.need[(4:stmtparams) _in 0 -1 -2 -3 -4;"ksql parameters"]
  stmtop:plan@0;.db.need[stmtop _in `select`update`delete`insert;"ksql catalog change required"];stmtsrc:plan@1;stmtfields:plan@2;stmtgroups:plan@3;stmtwhere:plan@4
  .db.need[(#stmtparams)=plan@5;"ksql parameter count"]
- .db.need[(stmtop=`select)|0=#stmtgroups;"ksql grouped mutation not yet supported"]
+ .db.need[(stmtop _in `select`update)|0=#stmtgroups;"ksql grouped mutation not yet supported"]
  .db.need[~((stmtop _in `update`delete`insert)&(`lit=*stmtsrc));"ksql in-place mutation not yet supported"]
  stmttable:.ks.source[stmtsrc;catalog;stmtparams];stmtctx:(stmttable;!.db.rows stmttable;catalog;stmtparams)
  if[stmtop=`insert;.ks.checkexpr[stmtfields;stmtctx]]
  if[~stmtop=`insert;.ks.checkfields[stmtfields;stmtctx]]
  .ks.checkfields[stmtgroups;stmtctx];.ks.checkfields[stmtwhere;stmtctx]
- stmtctx:.ks.filter[stmtctx;stmtwhere]
- :[stmtop=`select;.ks.selectquery[stmtctx;stmtfields;stmtgroups];stmtop=`update;.ks.doupdate[stmtctx;stmtfields];stmtop=`delete;.ks.dodelete[stmtctx;stmtfields;stmtwhere];stmtop=`insert;.ks.addrows[stmtctx;stmtfields];'"ksql statement"]}
-.ks.doupdate:{[c;a].db.need[0<#a;"ksql update fields"];.ks.replacefields[c;a]}
+ stmtwb: :[6<#plan;plan@6;()]
+ .ks.checkfields[stmtwb;stmtctx]
+ stmtctx: :[0=#stmtwb;.ks.filter[stmtctx;stmtwhere];.ks.filterby[stmtctx;stmtwhere;stmtwb]]
+ :[stmtop=`select;.ks.selectquery[stmtctx;stmtfields;stmtgroups];stmtop=`update;.ks.doupdate[stmtctx;stmtfields;stmtgroups];stmtop=`delete;.ks.dodelete[stmtctx;stmtfields;stmtwhere];stmtop=`insert;.ks.addrows[stmtctx;stmtfields];'"ksql statement"]}
+.ks.doupdate:{[c;a;b].db.need[0<#a;"ksql update fields"];.ks.replacefields[c;a;b]}
 .ks.dodelete:{[c;a;w]
  t:c@0
  if[#a;.db.need[0=#w;"ksql delete fields and where"];.db.need[&/{(`=x@0)&`col=*x@1}'a;"ksql delete fields"];:.db.project[t;(!t) _hat a[;1;1]]]
@@ -206,11 +245,25 @@
  if[#ix;gorder:<key@ix;ix:ix@gorder;groups:groups@gorder]
  out:();sc:();j:0
  do[#b;col:(keys@j)@ix;at:.ks.resultattr[c;b[j;1];col];if[`F _in !at;at[`F]:()];at[`K]:0;at[`S]:0;out,:,col;sc,:,at;j+:1]
- if[#a;vals:.ks.groupcol[;c;groups]'a[;1];out,:vals;sc,:{.,(`T;.ks.type x)}'vals]
+ if[#a;vals:.ks.groupcol[;c;groups]'a[;1];out,:vals;sc,:.ks.grouprattr[c;;]'[a[;1];vals]]
  good:1;j:0;do[#b;ty:sc[j;`T];if[(~ty _in `int`varchar`date`day`month`enum)|(|/.db.isnull[ty;out@j]);good:0];j+:1]
  if[good;j:0;do[#b;sc[j;`K]:1;j+:1]]
  .db.make[names;out;sc]}
 
+
+/ Grouped updates evaluate each RHS against the same original group.
+/ Relative group indices are concatenated and graded once, restoring the
+/ filtered source order before a single validated table amendment.
+.ks.updategroup:{[expr;ctx;ix]
+ ctx[1]:ctx[1]@ix;.ks.expand[.ks.checked[expr;ctx];#ix]}
+.ks.updategroupresult:{[expr;ctx;ix].[.ks.updategroup;(expr;ctx;ix);:]}
+.ks.updategroupcol:{[ctx;groups;order;expr]
+ :[0=#groups;.ks.updategroup[expr;ctx;!0];(,/.ks.getresults[.ks.updategroupresult[expr;ctx;]'groups])@order]}
+.ks.groupupdates:{[ctx;exprs;by]
+ n:#ctx@1;keys:.ks.expand[;n]' .ks.evalfields[by[;1];ctx]
+ key: :[1=#keys;*keys;+keys];groups:=key
+ order:<,/groups
+ .ks.updategroupcol[ctx;groups;order;]'exprs}
 
 / Positional INSERT lists, scalar row or equal-length vectors. Keyed
 / batches replace matching rows and append new ones in input order.
@@ -258,7 +311,8 @@
 .ks.readdefault:{[ts;i]
  if[.ks.is[ts;i;`null];:((`null;_n);i+1)]
  z:.ks.readexpr[ts;i;0;1]
- .ks.require[(* *z) _in `lit`param;.ks.pos[ts;i];"literal or parameter default expected"];z}
+ .ks.require[.ks.defaultnode[*z];.ks.pos[ts;i];"literal or parameter default expected"];z}
+.ks.defaultnode:{[a]:[(*a) _in `lit`param;1;(*a)=`un;(a@1) _in .ks.constructors;(*a)=`bin;(a@1)=`timestamp;0]}
 .ks.coldef:{[ts;i]
  nm:.ks.ident[ts;i];ty:.ks.ident[ts;i+1];i+:2;dm:`;nn:1;kk:0;dv:();fk:();seen:0#`
  .ks.require[ty _in .db.types;.ks.pos[ts;i-1];"column type expected"]
@@ -310,7 +364,9 @@
 / DDL execution. Defaults and domain expressions are bound data only.
 .ks.ddlvalue:{[expr;p]
  k:*expr;v:expr@1
- :[k=`lit;v;k=`param;.ks.param[p;v];k=`list;_f[;p]'v;'"ksql DDL value expected"]}
+ :[k=`lit;v;k=`param;.ks.param[p;v];k=`list;_f[;p]'v;k=`un;.ks.ddlun[v;_f[expr@2;p]];k=`bin;.ks.ddlbin[v;_f[expr@2;p];_f[expr@3;p]];'"ksql DDL value expected"]}
+.ks.ddlun:{[op;v].db.need[op _in .ks.constructors;"ksql DDL value expected"];.ks.temporal[op;v]}
+.ks.ddlbin:{[op;a;b].db.need[op=`timestamp;"ksql DDL value expected"];.db.timestamp[a;b]}
 .ks.domainvalue:{[expr;p]
  v:.ks.ddlvalue[expr;p];if[4=4:v;v:,v];.db.domain v}
 .ks.enumvalue:{[at;v]
@@ -391,3 +447,21 @@
 .ks.qualvalue:{[ctx;name;col]
  refs:.ks.qualref[ctx;name]
  :[#refs;(.db.follow[ctx@2;ctx@0;name;*refs;col])@ctx@1;.db.col[.ks.table[ctx@2;name];col]]}
+
+/ Multi-hop paths must start on the reference table. Each hop maps the
+/ surviving source indices to parent indices; null keys never index a
+/ parent table and their output positions are filled with typed nulls.
+.ks.pathref:{[ctx;anchor]
+ refs:.ks.qualref[ctx;anchor];.db.need[1=#refs;"ksql relationship expected"];*refs}
+.ks.pathattr:{[ctx;names]
+ if[1=#names;:.db.attributes[ctx@0;*names]]
+ ref:.ks.pathref[ctx;*names];ctx[0]:.ks.table[ctx@2;ref@0]
+ _f[ctx;1 _ names]}
+.ks.pathvalue:{[ctx;names;at]
+ if[1=#names;:(.db.col[ctx@0;*names])@ctx@1]
+ ref:.ks.pathref[ctx;*names];ix:.db.fkmatch[ctx@2;ctx@0;*names;ref]
+ map:(.db.rows ctx@0)#0N;map[*ix]:ix@1
+ hits:map@ctx@1;ok:&~hits=0N
+ out:.db.fill[.,(`T;at@`T);#hits]
+ ctx[0]:.ks.table[ctx@2;ref@0];ctx[1]:hits@ok
+ vals:_f[ctx;1 _ names;at];out[ok]:vals;out}
