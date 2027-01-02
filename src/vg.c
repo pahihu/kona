@@ -300,7 +300,9 @@ Z K intGroup(K x)
   K h,ok,xok,ck;I *o,*xo,*c;
   DO(xn,m|=kU(x)[i]);if(m)while(!(m&1)){m>>=1;sa++;}
   xok=newK(-1,xn);M(xok);xo=kI(xok);
-  ck=newK(-1,0==m?1:m<xn?m:xn);M(ck,xok);c=kI(ck);
+  // Normalized values span 0..m inclusive. Zero is also a group.
+  // Compare before adding one, so an all-bits-set mask cannot overflow.
+  ck=newK(-1,m<(uI)xn?(I)m+1:xn);M(ck,xok);c=kI(ck);
   h=newH(-1,m<xn?m:xn);M(h,ck,xok);
   if(m<h->n){
     DO(xn,uI v=kU(x)[i]>>sa;
