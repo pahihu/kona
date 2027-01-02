@@ -155,3 +155,56 @@
  par:.db.validate[.db.cattable[cat;ref@0]];at:.db.attributes[par;col]
  ix:.db.fkmatch[cat;t;anchor;ref]
  r:.db.fill[.,(`T;at@`T);.db.rows t];r[*ix]:(par@col)@ix@1;r}
+
+/ Query gathers are not table mutations: repetition and reordering are
+/ permitted, and missing right-hand rows are explicitly represented by 0N.
+/ Remove guarantees that cannot be preserved by arbitrary gathers.
+.db.queryattr:{[at;nullable]
+ at[`K]:0;at[`S]:0;at[`F]:();if[nullable;at[`N]:1];at}
+.db.gathercol:{[v;at;ix]
+ good:&~ix=0N
+ if[(#good)=#ix;:v@ix]
+ out:.db.fill[.,(`T;at@`T);#ix];out[good]:v@ix@good;out}
+.db.gather:{[t;ix]
+ .db.need[-1=4:ix;"db indices"]
+ .db.need[&/(ix=0N)|(~ix<0)&ix<.db.rows t;"db index"]
+ r:. t;j:0;nullable:|/ix=0N
+ do[#r;r[j;1]:.db.gathercol[r[j;1];r[j;2];ix];r[j;2]:.db.queryattr[r[j;2];nullable];j+:1]
+ .db.validate[. r]}
+.db.keyrows:{[t;values]
+ t:.db.validate t;r:. .db.gather[t;.db.keylookup[t;values]]
+ / All source columns are retained; foreign descriptors remain valid.
+ at:.db.schema t;j:0
+ do[#r;if[`F _in !at@j;r[j;2;`F]:(at@j)@`F];j+:1]
+ .db.validate[. r]}
+/ Equijoins compare only exact key types (including decoded enum labels).
+/ Group the right side once, hash the distinct keys, then expand the
+/ matching row-index vectors in left order and original right order.
+.db.joinkeys:{[t;n]
+ ty:.db.fktype' .db.attributes[t;]'n
+ .db.need[&/ty _lin `int`varchar`date`day`month;"db join key type"]
+ v:.db.fkvalues[t;]'n
+ valid:&~|/{[a;b].db.isnull[a;b]}'[ty;v]
+ (ty;valid;.db.keys[v;!#n])}
+.db.joinpairs:{[l;r;ln;rn;outer]
+ .db.catnames ln;.db.catnames rn
+ .db.need[(#ln)=#rn;"db join arity"]
+ a:.db.joinkeys[l;ln];b:.db.joinkeys[r;rn]
+ .db.need[(*a)~*b;"db join key type"]
+ ri:b@1;rv:(b@2)@ri;groups:=rv
+ uk: :[0=#groups;0#rv;rv@{*x}'groups]
+ matches:{x@y}[ri;]'groups
+ missing: :[outer;,0N;!0]
+ matches,:,missing
+ li:a@1;hit:(.db.rows l)# #uk
+ hit[li]:.db.hfind[uk;(a@2)@li]
+ selected:matches@hit
+ (&{#x}'selected;:[0=#selected;!0;,/selected])}
+.db.join:{[l;r;ln;rn;outer]
+ l:.db.validate l;r:.db.validate r
+ .db.need[.db.flag outer;"db join outer flag"]
+ cols:(!r) _hat rn
+ .db.need[~|/cols _lin !l;"db join column collision"]
+ ix:.db.joinpairs[l;r;ln;rn;outer]
+ left:.db.gather[l;*ix];right:.db.gather[r;ix@1]
+ .db.validate[.((. left),(. right)@.db.find[!r;cols])]}

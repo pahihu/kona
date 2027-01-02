@@ -138,6 +138,30 @@ Missing parent keys are errors. Referential integrity is checked at lookup,
 not maintained automatically across changes to independent tables. The
 catalog API below maintains cross-table constraints on candidate publication.
 
+## Indexed rows and equijoins
+
+`.db.keyrows[t;values]` uses the declared primary key and
+`.db.keylookup` to gather rows in request order, including repetitions.
+`values` is a general list of physical key vectors in primary-key order.
+Missing keys fail. It retains all source columns and foreign descriptors,
+but clears uniqueness/sorted promises. `.db.gather[t;indices]` is the
+lower-level read-only gather; repeated positions are allowed and 0N
+positions produce typed nulls. It clears key, sorted and foreign
+attributes and marks nullable output if necessary.
+
+`.db.join[left;right;leftNames;rightNames;outer]` performs exact inner
+(`outer=0`) or left (`outer=1`) equijoins. Key name vectors must have
+equal nonzero length; enum keys are compared by decoded label. Only
+integer, varchar, date, day, month and enum keys are supported. Any null
+key component prevents matching. Non-key right columns must have unique
+names not present in the left table. Left columns are emitted first,
+followed by remaining right columns, retaining left order and each
+matching right row's original order. Right missing values are typed
+nulls, even for non-null source columns. Result schemas remove key,
+sorted and foreign promises. The implementation groups right keys once,
+hashes distinct keys, then expands matching row-index vectors and gathers
+columns; no per-row dictionaries are materialized.
+
 ## Functional catalog
 
 The catalog is an ordinary K dictionary of table dictionaries and named
