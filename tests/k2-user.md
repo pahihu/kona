@@ -8,7 +8,7 @@ formatting fix). Historical comparator: `81df18a4ca83a1983aa3e7d857403a3b186d422
 the immediate parent of the first numeric brace-bytecode compiler commit.
 
 Run `make test-k2-user`. The suite checks 58 independent value cases and
-4 explicitly labeled adaptations in both default and KONA_NO_IR=1 modes.
+4 explicitly labeled adaptations and 3 deliberate Kona behavior checks in both default and KONA_NO_IR=1 modes.
 The reference-manual harness renders expected K values independently,
 rejects missing output and compares exact bytes. Cases are selected,
 combined and sometimes minimized rather than a verbatim transcript.
@@ -28,7 +28,7 @@ input and debugger recovery. All data and files are synthetic and local.
 
 ## Results and known distinctions
 
-The 58 value checks and four adaptations all pass on the current optimized
+The original 58 value checks and four adaptations all passed on the reviewed optimized
 binary in both modes and on the pre-IR historical binary. No new
 value-result regression was identified in this sample. The following
 raw compatibility probes are **not** silently changed into passing K2 cases.
@@ -38,6 +38,11 @@ To reproduce the three main value differences:
 
 This optional diagnostic intentionally exits nonzero while the original K2
 oracles differ. It should not be included in the passing regression target.
+The ordinary gate separately checks the actual Kona whole-list replacement,
+lexical grade and Take-Each projections, including application of the
+projections. It does not turn the known single-entry attribute lookup
+failure into a passing value test; the separate-line and deferred forms
+remain the positive tests.
 
 | Page | K2 example or rule | Observed Kona behavior and disposition |
 | --- | --- | --- |

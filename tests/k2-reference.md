@@ -9,8 +9,8 @@ it does not change the original K3 idiom oracle.
 
 ## Permanent regressions
 
-Run `make test-k2-reference` (Python 3, optimized `k`). It executes 144
-reference-derived cases and 3 explicitly adapted expressions in both the
+Run `make test-k2-reference` (Python 3, optimized `k`). It executes 147
+reference-derived cases, 3 explicitly adapted expressions and 7 labeled Kona dialect checks in both the
 normal execution mode and `KONA_NO_IR=1`. All cases are independently
 reviewed against the manual's definition or result; examples are sometimes
 minimized, combined, or extended with warm calls. Each expression runs in a
@@ -20,7 +20,7 @@ compared byte-for-byte, including whitespace in strings, without token
 normalization or accepting an empty/error result as success. Nil is checked
 with match rather than relying on its empty display. Selected numeric
 algorithms are checked with explicit tolerances, and type codes are tested
-separately. No case is expected to fail.
+separately. No case is expected to fail. The dialect cases pin the documented Kona behavior separately from K2 conformance, including typed integer/float division results, successful projections under a trap, narrow format overflow, empty seeded folds/scans and radix orientation. Warm calls retain earlier results and recover after trapped length errors.
 
 | Manual chapter / pages | Coverage and observations |
 | --- | --- |

@@ -16,6 +16,15 @@ HTTP client collects the response until the peer closes the connection;
 use HTTP/1.0 or a request with `Connection: close`. Neither interface is
 a full HTTP protocol implementation.
 
+### Combined K2/K3 compatibility gate
+
+Run `make test-compat` to execute the oracle self-tests, K3 idioms and
+both K2 manual suites. The shared helper compares each mode independently
+against an explicit expected value, isolates file fixtures per process,
+and rejects missing or untrapped diagnostic output. Deliberate Kona
+dialect results are labeled separately from K2 conformance. The historical
+audit remains unchanged.
+
 ### K idiom compatibility
 
 Run `make test-idioms` with Python 3 to verify deterministic K3 idioms,

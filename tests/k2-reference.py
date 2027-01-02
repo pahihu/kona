@@ -173,11 +173,34 @@ ADAPTATIONS = [
 ('226 column layout','+(10 _vs 1995 1996 1997)','(1 1 1;9 9 9;9 9 9;5 6 7)'),
 ]
 
+# Deliberate Kona behavior: keep these separate from K2 conformance.
+# The historical K2 rules remain documented, and the adaptations above
+# still exercise the K2 result.
+DIALECT = [
+    ('62 integer division and null types', "r:(5%3;0%0;0.0%0.0);(r;{4:x}'r)", '((1;0N;0n);1 1 2)'),
+    ('59 underapplication traps as success', 'r:.[=;0;:];(*r;4:r[1];r[1][0];r[1][1])', '0 7 1 0'),
+    ('74 narrow format overflow', '(2$2.345;4:2$2.345)', '("**";-3)'),
+    ('132/137 empty seeded fold and scan', r"r:(10+/!0;10+\!0);(r;{4:x}'r)", '(10 10;1 1)'),
+    ('226 vector radix row layout', 'r:10 _vs 1995 1996 1997;(r;^r)', '((1 9 9 5;1 9 9 6;1 9 9 7);3 4)'),
+    ('130 warm seeded fold typed empty', 'f:{x+/y};(f[10;!0];f[2.5;0#0.0];f[3;1 2])', '(10;2.5;6)'),
+    ('137 warm scan over empty then nonempty', r'f:{x+\y};a:f[10;1 2];b:f[10;!0];c:f[5;3 4];(a;b;c;4:b)', '(10 11 13;10;5 8 12;1)'),
+]
+
+# Type/rank and post-trap recovery: a warm cached callable must neither
+# retain a failed operand nor damage earlier values.
+CASES += [
+    ('69 typed empties and scalar shape', 'f:{(4:x;@x;#x;^x)};(f[!0];f[0#0.0];f[""];f[0#`];f[()];f[1])',
+     '((-1;0;0;,0);(-2;0;0;,0);(-3;0;0;,0);(-4;0;0;,0);(0;0;0;,0);(1;1;1;!0))'),
+    ('59 warm arithmetic after trapped length', 'f:{x+y};a:f[1 2;3 4];b:.[f;(1 2;3 4 5);:];c:f[5;6 7];(a;b;c)', '(4 6;(1;"length");11 12)'),
+    ('116 warm reshape after trapped length', 'f:{x#y};a:f[2 -1;!4];b:.[f;(2 -1;!3);:];c:f[3 -1;!6];(^a;b;^c)', '(2 2;(1;"length");3 2)'),
+]
+
 
 def main():
     exe = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./k")
     failures = check(exe, CASES, "K2 reference semantics")
     failures += check(exe, ADAPTATIONS, "K2 explicit Kona adaptations")
+    failures += check(exe, DIALECT, "K2 deliberate Kona behavior")
     return bool(failures)
 
 

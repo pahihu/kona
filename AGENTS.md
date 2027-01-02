@@ -758,10 +758,14 @@ when their semantics and context are identical to the general application.
 
 ### K idiom compatibility
 
-- Run `make test-idioms` when changing the compiler, parser, adverbs,
+- Run `make test-compat` when changing the compiler, parser, adverbs,
   array primitives or call context. This is a deterministic expected-value
   suite in both engines, separate from the historical K2/K3 screening
-  archive. Consult `tests/idioms.md` before changing dialect behavior.
+  archive. Consult tests/idioms.md before changing dialect behavior.
+  The combined gate includes K2 manual suites and oracle self-tests;
+  keep separately labeled Kona dialect contracts and historical K2
+  oracles. Use the shared isolated process helper; do not compare only
+  the two engines or accept missing output as a successful value.
 - In ex2-style lowering, raw leading verb words are monads/composition
   pieces, not left noun operands of a dyadic adverb. Pure unseeded join
   reduction on lists uses native array kernels. Preserve index-at-depth

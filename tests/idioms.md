@@ -12,7 +12,7 @@ the current test oracle.
 From the repository root:
 
 ```sh
-make test-idioms
+make test-compat  # all K2/K3 suites and harness checks
 make test-compiled
 ./k_test </dev/null
 KONA_NO_IR=1 ./k_test </dev/null
@@ -30,6 +30,23 @@ the C tests explicitly check cached compiled execution and word-cache
 eviction. Randomness, dates, external data and network operations are
 excluded. Failure exits nonzero; add a minimized example here and a C
 cache regression when fixing a compiler bug.
+
+The compatibility gate now shares one process/oracle helper with the K2
+manual suites: isolated working directories for every invocation, no
+inherited KINIT or mode override, bounded process execution, no empty
+or untrapped diagnostic output as a value, and exact comparison in each
+mode against the independently specified oracle. Diagnostic-only cases
+use a separate raw-output path. A legitimate string containing "error"
+or a trapped error pair is still ordinary data.
+
+The suite contains 147 deterministic cases, plus the eager-name diagnostic
+and separate-entry loader checks in both modes. Added archive-derived
+cases cover masked replacement with adjacent blanks (#504), stable merge
+(#31), segmented sums (#257) and grades (#15), extension by the last item
+(#377), paired marks (#305), divisors (#164), row addition (#192) and
+minimum tables (#183). Additional typed checks distinguish first-axis
+versus depth indexing, mixed versus float amendments and singleton
+character rank. Historical archive/CSV observations are unchanged.
 
 ## Compatibility rules and tested adaptations
 

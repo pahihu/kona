@@ -78,6 +78,14 @@ K2_DIFFERENCES = [
     ('61 string grade length then lexical', 'c:("Jones";"Thomas";"Roe";"Layne";"Irwin";"Marshall";"Blackwell";"Rowan";"Rogers";"Crosley");c[<c]', '("Roe";"Irwin";"Jones";"Layne";"Rowan";"Rogers";"Thomas";"Crosley";"Marshall";"Blackwell")'),
 ]
 
+# The passing gate separately pins the established Kona result, without
+# replacing the historical K2 oracle in --audit-differences.
+DIALECT = [
+    ('43 scalar whole-list replacement', 'a:1 2 3;b:a;a[]:7;(a;b;4:a)', '(7;1 2 3;1)'),
+    ('61 lexical grade', K2_DIFFERENCES[2][1], '("Blackwell";"Crosley";"Irwin";"Jones";"Layne";"Marshall";"Roe";"Rogers";"Rowan";"Thomas")'),
+    ('67 take-each partial application', """r:#'(2 3);({4:x}'r;r[0]["abc"];r[1]["xyz"])""", '(7 7;"ab";"xyz")'),
+]
+
 # Explicit workarounds that obtain the K2 result using Kona's semantics.
 ADAPTATIONS = [
     ('43 scalar extension via explicit indices', 'a:1 2 3;a[!#a]:7;a', '7 7 7'),
@@ -219,6 +227,7 @@ if __name__ == "__main__":
         sys.exit(bool(check(exe,K2_DIFFERENCES,"K2 user manual historical differences")))
     failures=check(exe,CASES,"K2 user manual value semantics")
     failures+=check(exe,ADAPTATIONS,"K2 user manual explicit adaptations")
+    failures+=check(exe,DIALECT,"K2 user manual deliberate Kona behavior")
     script_checks(exe)
     console_checks(exe)
     sys.exit(bool(failures))

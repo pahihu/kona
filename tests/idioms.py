@@ -176,6 +176,27 @@ CASES = [
     ("337 null minimum", "0i&0n", "0n"),
     ("371 singleton character", '+/,"a"', '"a"'),
 ]
+# Additional deterministic, independently reviewed archive idioms.
+# Warm variants use distinct arguments; they do not depend on re-running
+# an identical expression or on the historical token-based comparator.
+CASES += [
+    ("504 replace mask including adjacent blanks", 'x:1 0 0 0 1 0 1 1 0 1;y:"abcdefghij";@[y;&x;:;" "]', '" bcd f  i "'),
+    ("31 stable merge", 'x:"egg";y:"mrin";g:1 0 1 0 1 1 0;(x,y)[<<g]', '"merging"'),
+    ("257 segmented sums warm", r"f:{[x;y]+/'(+\0,-1 _ y)_ x};(f[1+!10;2 3 2 3];f[1+!5;1 4])", "(3 12 13 27;1 14)"),
+    ("377 extend with final item warm", 'f:{x[(!y)&-1+#x]};(f["quiz";9];f["ab";4])', '("quizzzzzz";"abbb")'),
+    ("15 segmented descending stable grade", "x:1 0 0 1 0 0 1 0;y:14 12 18 15 13 16 11 17;{,/x+'>:'x _ y}[&x;y]", "2 0 1 5 3 4 7 6"),
+    ("305 invert marked ranges", r"(+\1 0 1 0 0 1 0 0 1)!2", "1 1 0 0 0 1 1 1 0"),
+    ("164 divisors warm including singleton", "f:{&0=x!/:!1+x};(f[12];f[7];f[1])", "(1 2 3 4 6 12;1 7;,1)"),
+    ("192 rowwise scalar addition", "f:{x+'y};f[1 2;2 5#3+!10]", "(4 5 6 7 8;10 11 12 13 14)"),
+    ("183 minimum table", r"x:!4;x&\:x", "(0 0 0 0;0 1 1 1;0 1 2 2;0 1 2 3)"),
+    ("170 indexing modes in one callable", "f:{(x@y;x y;x[y[0];y[1]])};f[(1 2;3 4);1 0]", "((3 4;1 2);3;3)"),
+    ("569 mixed amendment exact type tags", "r:@[10 5 7 12 20.0;1 3 4;:;1];(4:r;{4:x}'r)", "(0;2 1 2 1 1)"),
+    ("569 floating amendment exact type tag", "4:@[10 5 7 12 20.0;1 3 4;:;1.0]", "-2"),
+    ("371 singleton character exact rank", 'r:+/,"a";(r;4:r;@r)', '("a";3;1)'),
+    ("96 trapped error value", '@[+/;"abc";:]', '(1;"type")'),
+    ("96 literal diagnostic text is data", '"type error"', '"type error"'),
+]
+
 
 
 def main():
