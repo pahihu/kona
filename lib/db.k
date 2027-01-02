@@ -42,9 +42,9 @@
 .db.update:{[t;i;b] .db.need[-1=4:i;"db indices"];.db.need[&/(~i<0)&i<.db.rows t;"db index"];.db.need[(#i)=#?i;"db duplicate index"];.db.need[5=4:b;"db batch"];.db.need[&/(!b) _lin !t;"db unknown column"];r:. t;n:!b;j:0;do[#n;p:(!t)?n@j;v:b@n@j;.db.need[.db.typeok[r[p;2;`T];v];"db column type"];.db.need[(#i)=#v;"db column length"];r[p;1;i]:v;j+:1];.db.validate[. r]}
 .db.enum:{[domain;v] .db.need[(-4=4:domain)&-4=4:v;"db enum type"];.db.domain domain;i:.db.hfind[domain;v];.db.need[&/(v=`)|i<#domain;"db enum value"];i[&v=`]:0N;i}
 .db.decode:{[domain;i] .db.need[-1=4:i;"db enum type"];.db.domain domain;j:&~i=0N;.db.need[&/(~(i@j)<0)&(i@j)<#domain;"db enum code"];r:(#i)#`;r[j]:domain@i@j;r}
-.db.date:{[v] .db.need[(4:v) _in 1 -1;"db date type"];.db.need[&/,((~v<10101)&~v>99991231);"db date range"];r:_jd v;.db.need[v~_dj r;"db date value"];r}
-.db.ymd:{[d] .db.need[(4:d) _in 1 -1;"db date type"];.db.need[&/,((~d<_jd 10101)&~d>_jd 99991231);"db date range"];_dj d}
-.db.time:{[v] .db.need[(4:v) _in 1 -1 2 -2;"db time type"];.db.need[&/,(~v<0)&v<86400;"db time value"];0.0+v}
+.db.date:{[v] .db.need[(4:v) _in 1 -1;"db date type"];.db.need[&/((~v<10101)&~v>99991231);"db date range"];r:_jd v;.db.need[v~_dj r;"db date value"];r}
+.db.ymd:{[d] .db.need[(4:d) _in 1 -1;"db date type"];.db.need[&/((~d<_jd 10101)&~d>_jd 99991231);"db date range"];_dj d}
+.db.time:{[v] .db.need[(4:v) _in 1 -1 2 -2;"db time type"];.db.need[&/((~v<0)&v<86400);"db time value"];0.0+v}
 .db.timestamp:{[days;secs] .db.ymd days;days+(.db.time secs)%86400.0}
 / Hash-based lookup is exact for integer and symbol key vectors.
 .db.lookup:{[p;k;v] .db.need[k _in !p;"db unknown column"];c:p@k;.db.need[(4:c) _in -1 -4;"db key type"];.db.need[(4:c)=4:v;"db key type"];.db.need[(#c)=#?c;"db duplicate key"];nv: :[-1=4:c;0N;`];.db.need[~(|/c=nv)| |/v=nv;"db null key"];i:.db.hfind[c;v];.db.need[&/i<#c;"db foreign key"];i}

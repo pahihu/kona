@@ -72,5 +72,10 @@ error('invalid date', '.db.date 20240230', 'db date value')
 error('invalid time', '.db.time 86400', 'db time value')
 error('invalid sorted flag', '.db.make[,`a;,2 1;,.((`T;`int);(`S;1))]', 'db sorted')
 
+value('vector date roundtrip', '.db.ymd .db.date 20240229 20350101', '20240229 20350101')
+value('vector months', '.db.month .db.date 20350101 20350201', '0 1')
+value('vector time', '.db.time 0 43200 86399', '0.0 43200 86399')
+error('invalid vector date', '.db.date 20240229 20240230', 'db date value')
+error('invalid vector time', '.db.time 0 86400', 'db time value')
 if __name__ == '__main__':
     sys.exit(bool(check(str(Path(sys.argv[1] if len(sys.argv)>1 else './k').resolve()), CASES, 'Database library')))
