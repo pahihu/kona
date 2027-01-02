@@ -4244,7 +4244,9 @@ Z K vfKnown(V q, K g,I known)
       K a[7]; DO(7,a[i]=0)
       if(r)memcpy(a,kK(r),MIN(r->n,7)*sizeof(V)); //MIN(.,7) is superfluous
       DO(7,if(!a[i] && j<gn)a[i]=kK(g)[j++])
-      SW(n)
+      /* A projection's valence is its remaining argument count, not the
+       * native entry point's original arity. */
+      SW((L)kW(f)[0])
       {
         CS(0,z=((K(*)())v)())
         CS(1,z=((K(*)(K))v)(a[0]))
@@ -4451,6 +4453,33 @@ K reactiveEval(K source,S directory){
   d_=dir;lineA=a;lineB=b;
   if(error){cd(result);R 0;}
   R result;
+}
+
+/* Embedded calls operate on the live namespace, but must not inherit the
+ * caller's enclosing-function/projection state or leave stale evaluator flags
+ * behind. Unlike debugger evaluation, updates are intentionally visible. */
+K embedEval(S source,K arguments){
+  extern KONA_TLS I fdc;
+  K parent=prnt,grand=grnt,enclosing=encf,closure=cls;
+  I old[]={fer,fer1,fwh,stk,stk1,prj,prj2,fsf,encp,frg,fam,nfam,fom,fll,fbr,fbs,fdc,fnci,signalError,debugCancelled};
+  S a=lineA,b=lineB,fn=fnc;V calls[128];memcpy(calls,fncp,sizeof(calls));
+  prnt=grnt=encf=cls=0;
+  fer=fer1=fwh=stk=stk1=prj=prj2=fsf=encp=frg=nfam=fom=fll=fbr=fbs=fdc=fnci=0;fam=1;
+  K z=X(source);
+  if(z && arguments && fer!=2){
+    K f=z;z=0;
+    if(f->t==7)z=dot(f,arguments);else kerr("type");
+    cd(f);
+  }
+  I error=fer==2 || !z;
+  if(error){cd(z);z=0;}
+  cd(prnt);cd(grnt);cd(encf);cd(cls);
+  prnt=parent;grnt=grand;encf=enclosing;cls=closure;
+  fer=error?2:(old[11]?old[0]:0);fer1=old[11]?old[1]:0;fwh=old[2];stk=old[3];stk1=old[4];
+  prj=old[5];prj2=old[6];fsf=old[7];encp=old[8];frg=old[9];fam=old[10];nfam=old[11];
+  fom=old[12];fll=old[13];fbr=old[14];fbs=old[15];fdc=old[16];fnci=old[17];
+  if(!error){signalError=old[18];debugCancelled=old[19];}
+  lineA=a;lineB=b;fnc=fn;memcpy(fncp,calls,sizeof(calls));R z;
 }
 
 /* Evaluate debugger expressions against a fresh snapshot.  Never let a

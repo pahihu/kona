@@ -18,3 +18,9 @@ k_gui_ipc_test
 k_gui_path_test
 dist/
 __pycache__/
+
+kapi-test
+k_dyn
+libkona.so
+libkona.dylib
+libkona.dll

@@ -52,7 +52,7 @@ extern K gi(I);
 extern K gf(F);
 extern K gc(C);
 extern K gs(S);
-extern K gn();
+extern K gn(void);
 
 /* list generators */
 extern K gtn(I,I);
@@ -61,16 +61,17 @@ extern K gp(S);
 extern K gpn(S,I);
 extern K gnk(I,...);
 
-extern K kerr(S);
+extern K kerr(cS);
 
 /* Call k from c */
 extern K ksk(S,K);
 extern I sfn(S,K(*)(),I);
 
 
+/* Raw c is encoded allocator state, not a public reference count. */
 /* ref counting */
 extern K ci(K);
-extern I cd(K);
+extern K cd(K);
 
 /* date conversion */
 extern I jd(I);
@@ -79,6 +80,7 @@ extern I dj(I);
 /* callbacks */
 extern I sdf(I,I(*)());
 extern I scd(I);
+extern I kpoll(I milliseconds);
 
 extern S sp(S);
 

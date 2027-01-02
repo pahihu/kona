@@ -46,8 +46,10 @@ a) Using K as an embedded language: link with the kona library
 
    cc -I/usr/local/include mycode.c -L/usr/local/lib -lkona
 
-   The API must be initializd by calling ksk("", 0) and ensuring
-   it doesn't return an errror.
+   The API must be initialized by calling ksk("", 0). It returns
+   nil on success (C NULL on error); release the result with cd().
+   For a shared build use make k_dyn and link extensions against the
+   same libkona shared library, not a second embedded interpreter.
 
 b) Calling C code from K: Compile the C code as a shared library
    and then load it using the 2: function. For example, if the
@@ -69,7 +71,7 @@ Types
 In C, typedef K represents a k object. It is a pointer to a
 struct containing the following fields + content specific data:
 
-c	ref count
+c	encoded allocator state (not a raw reference count)
 n	number of items
 t	type of the object
 
@@ -189,8 +191,9 @@ Lists
 
 K gp(S)
 K gpn(S,I n)
-    gs() creates a char list from a C string. gpn() creates a
-    char list from the first n chars of a C string.
+    gp() creates a char list from a NUL-terminated C string. gpn()
+    copies exactly n bytes from a readable buffer, including embedded
+    NULs, and permits n equal to the string length.
 
     Example:
 	K s1 = gp("foo");
@@ -200,7 +203,7 @@ K gpn(S,I n)
 K gtn(I t,I n)
     Create a list of type t and allocate space for n elements.
     These elements must be separately initialized with values
-    appropriate to the type. t is in [-4 .. 0].
+    appropriate to the type. t is in [-4 .. 0], or 5 for a dictionary.
 
     Example:
 	K i = gtn(-1,2);	// list of 2 ints;
@@ -220,16 +223,16 @@ K gsk(S s, K k)
     Generate a triple: symbol from s, value k, attribute
     (none). Used for building dictionaries.
 
-    Dictionaries can be generated with gtn(5, n) and may be
-    treated as general list. They may be extended using kap
-    with a list of triples.
+    Dictionaries can be generated with gtn(5, n) and contain
+    triples. On success gnk/gsk transfer one owned reference per
+    inserted K item. kap retains a K item; pass its address and release
+    the caller's reference separately.
 
     Example:
 	K d = gtn(5,1);
-	K t = gsk("foo", gi(12));
-
 	KK(d)[0] = gsk("foo", gi(12));
-	kap(&d, gsk("bar", gf(1.23)));
+	K t = gsk("bar", gf(1.23));
+	kap(&d, &t); cd(t);
 
 K kap(K*x, V y)
     Append item y to list x. The actual type of y depends on
@@ -238,7 +241,7 @@ K kap(K*x, V y)
 
 Refernce counts
 ---------------
-I cd(K)
+K cd(K)
     decrement reference count. When the C code doesn't need
     the k object any more, it must use cd() to allow freeing
     up memory.
@@ -249,35 +252,44 @@ K ci(K)
 
 K from C
 --------
-K ksk(S e, K a)		 [NYI]
-    execute string e. Any arguments are provided in a. If e
-    takes n arguments, a must be general list of n values.
-    Return the result object or a null with error string
-    as its content.
+K ksk(S e, K a)
+    Execute string e. If a is non-NULL, e must produce a callable.
+    A general list supplies positional arguments; other objects supply
+    one argument. The argument object is borrowed, not consumed.
+    Return a new owning result, or C NULL on error.
+    Nested calls isolate evaluator activation state while sharing globals.
 
     Example:
-	K ints = ksk("{!x}",gnk(1,gi(10)));
+	K args = gnk(1,gi(10));
+	K ints = ksk("{!x}",args); cd(args);
+	/* use ints, then cd(ints) */
 
 C from K
 --------
 
-K sfn(S s,(K(*f)(),I n)	 [NYI]
+I sfn(S s,K(*f)(),I n)
     Register a C function f to be called from K with the name
-    s. It should take n arguments. Returns the function object.
+    s. It should take 0 to 7 arguments. Returns 0 on success,
+    -1 on error; callbacks must return an owned K result (or C NULL).
 
     Example:
 	K average(K a, K b) { return gi(Ki(a)+Ki(b)); }
 	sfn("avg", (K(*)())average,2);
 
-sdf(I s,I(*fn)())		[NYI]
+I sdf(I s,I(*fn)())
     Register a callback function for the given socket s.  The
     first arg when positive records an accept callback.  When
     negative records a read callback. These functions are
-    called from k main loop. 
+    called from the embedding host's kpoll loop (not the console's
+    automatic event loop). The owner registers/polls/closes sockets.
 
-scd(I s)			[NYI]
-    Close the socket. This also tells the k main loop to
-    stop looking for events on it.
+I scd(I s)
+    Deregister and close the socket. Return 0 or -1.
+
+I kpoll(I milliseconds)
+    Poll registered readable sockets with a bounded timeout. Invoke
+    callbacks serially under the recursive interpreter lock; return
+    the number dispatched or -1 on error. No background thread is used.
 
 Conversions
 -----------

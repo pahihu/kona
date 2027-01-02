@@ -87,7 +87,8 @@ K _kclone(K a)//Deep copy -- eliminate where possible
       )
       CS(2, M(z,kv=newK(-4,3))
             v=(V*)kK(kv);
-            memcpy(v,kW(a),sizeof(V));
+            /* Retain valence AND native entry pointer (including projections). */
+            memcpy(v,kW(a),3*sizeof(V));
         )
       CS(3,M(z,kv=_kclone((K)kV(a)[CODE])))
     }

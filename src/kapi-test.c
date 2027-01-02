@@ -1,114 +1,50 @@
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
+#ifndef WIN32
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 #include "kona.h"
 
-
-Z int pass, fail;
-
-extern K KTREE;
-extern K X(S);
-extern K show(K);
-extern I attend();
-extern void boilerplate();
-
-#define tst(e)	if(e){pass++;}else{fprintf(stderr, "Failed:%s\n", #e); fail++;}
-
-#define TEST(i,x,f) do { {i;} tst(x); {f;}} while(0)
-
-int
-main(int argc, char** argv)
-{
-	F pi = atan(1.0)*4;
-	K a = gi(2);
-	K b = gi(3);
-	K c = gi(4);
-	K* v;
-
-	cd(ksk("",0));
-
-	tst(Ki(a)==2);
-	tst(Ki(b) + 1 == Ki(c));
-	cd(a); cd(b); cd(c);
-
-	b = gf(1.0); c = gf(2);
-	tst(Kf(b) + 1 == Kf(c));
-	cd(b); cd(c);
-
-	a = gs(sp("foo"));
-	b = ksk("`foo", 0);
-	tst(Ks(a) == Ks(b));
-	cd(a); cd(b);
-
-	a = ksk("2 + 3", 0);
-	tst(Ki(a) == 5);
-	cd(a);
-
-	a = ksk("_ci 65", 0);
-	tst(Kc(a) == 'A');
-
-	// XXX this should return type 1 uniform vector
-	a=gnk(3,gi(11),gi(22),gi(33));
-	tst(a->t == 0);
-
-	v = (K*)a->k;
-	tst(Ki(v[0])+Ki(v[1])==Ki(v[2]));
-	cd(a);
-
-
-	{
-	b = gsk("pi",gf(pi));
-	kap(&KTREE, &b);
-	a = X(".pi");
-	tst(Kf(a) == pi);
-	cd(a);
-	}
-
-	{
-	K dir = gtn(5,0);
-	K t;
-	t = gsk("x",gi(1)); kap(&dir, &t);
-	t = gsk("y",gi(2)); kap(&dir, &t);
-	t = gsk("z",dir); kap(&KTREE, &t);
-	a = X(".z.x");
-	tst(Ki(a) == 1);
-	cd(a);
-	a = X(".z.y");
-	tst(Ki(a) == 2);
-	cd(a);
-	}
-
-	{
-	I i;
-	K d = gtn(5,0);
-	K c0 = gtn(0,0);
-	K c1 = gtn(-1,0);
-	K t0, t1, e;
-	t0 = gsk("a", c0); kap(&d,&t0);
-	t1 = gsk("b", c1); kap(&d,&t1);
-	e = gp("hello1"); kap(&c0,&e);
-	e = gp("hello2"); kap(&c0,&e);
-	KK(KK(d)[0])[1] = c0;
-	i = 1; kap(&KK(KK(d)[1])[1], &i);
-	i = 2; kap(&KK(KK(d)[1])[1], &i);
-	//i = 1; kap(&c1, &i);
-	//i = 2; kap(&c1, &i);
-	//KK(KK(d)[1])[1] = c1;
-	show(d);
-	}
-
-
-	//b = ksk("+/", a);
-	//tst(Ki(b) == 66);
-
-	//argc--;argv++;
-	//DO(i, argc, {a=ksk(argv[i], 0);
-
-	//ksk("`0:,/$!10;`0:,\"\n\"", 0);
-
-	fprintf(stderr, "Pass:%4d, fail:%4d\n", pass, fail);
-	if (argc > 1 && strcmp(argv[1], "-i") == 0) {
-		boilerplate();
-		attend();
-	}
+static int pass,fail;
+#define TEST(e) do{if(e)pass++;else{fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#e);fail++;}}while(0)
+static K add(K a,K b){if(a->t!=1 || b->t!=1)return kerr("type");return gi(Ki(a)+Ki(b));}
+static K recur(K a){return ksk("{x*x}",a);}
+#ifndef WIN32
+static int called;
+static I ready(I fd){char c; if(read((int)fd,&c,1)==1 && c=='x')called++;return 0;}
+#endif
+int main(void){
+  K a=ksk("",0);TEST(a && a->t==6);cd(a);
+  a=ksk("",0);TEST(a && a->t==6);cd(a);
+  a=ksk("2+3",0);TEST(a && a->t==1 && Ki(a)==5);cd(a);
+  K args=gnk(2,gi(20),gi(22));
+  a=ksk("{x+y}",args);TEST(a && a->t==1 && Ki(a)==42);cd(a);
+  a=ksk("{x*y}",args);TEST(a && a->t==1 && Ki(a)==440);cd(a);cd(args);
+  a=gi(9);K b=ksk("{x*x}",a);TEST(b && Ki(b)==81 && Ki(a)==9);cd(a);cd(b);
+  a=gpn("a\0b",3);TEST(a && a->n==3 && !memcmp(KC(a),"a\0b",3));cd(a);
+  a=gpn("abc",3);TEST(a && a->n==3 && !memcmp(KC(a),"abc",3));cd(a);
+  a=gpn(0,0);TEST(a && a->n==0);cd(a);
+  a=gpn("abc",-1);TEST(!a);cd(a);
+  TEST(jd(20350101)==0 && dj(0)==20350101);
+  TEST(dj(jd(20240229))==20240229);
+  K d=gtn(5,1);KK(d)[0]=gsk("v",gi(7));a=ksk("{x@`v}",d);TEST(a && Ki(a)==7);cd(a);cd(d);
+  TEST(!sfn("capadd",(K(*)())add,2));
+  a=ksk("capadd[12;30]",0);TEST(a && a->t==1 && Ki(a)==42);cd(a);
+  a=ksk("p:capadd[10;];p[32]",0);TEST(a && a->t==1 && Ki(a)==42);cd(a);
+  TEST(!sfn("caprecur",(K(*)())recur,1));
+  a=ksk("caprecur 6",0);TEST(a && a->t==1 && Ki(a)==36);cd(a);
+  a=ksk("f:{a:x+1;caprecur[a]+a};f[3]",0);TEST(a && a->t==1 && Ki(a)==20);cd(a);
+  args=gnk(0);a=ksk("{[]42}",args);TEST(a && a->t==1 && Ki(a)==42);cd(a);cd(args);
+  a=ksk("capadd[1;`x]",0);TEST(!a);cd(a);
+  a=ksk("capadd[1;2]",0);TEST(a && Ki(a)==3);cd(a);
+  TEST(sfn("bad",(K(*)())add,8)==-1);
+#ifndef WIN32
+  int fd[2];if(socketpair(AF_UNIX,SOCK_STREAM,0,fd)==0){
+    TEST(!sdf(-fd[0],(I(*)())ready));TEST(kpoll(0)==0);
+    TEST(write(fd[1],"x",1)==1);TEST(kpoll(100)==1 && called==1);
+    TEST(!scd(fd[0]));TEST(kpoll(0)==0);close(fd[1]);
+  }else TEST(0);
+#endif
+  printf("C API: %d passed, %d failed\n",pass,fail);return !!fail;
 }

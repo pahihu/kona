@@ -3,7 +3,11 @@ PREFIX = /usr/local
 CFLAGS= #-g
 PRODFLAGS = -march=native -flto -O3 #-pg -g3
 LIB=libkona.a
+SO = so
 SOLIB=libkona.$(SO)
+PICFLAGS = -fPIC
+SHARED_FLAGS = -shared
+DYN_RPATH = -Wl,-rpath,'$$ORIGIN'
 DEVFLAGS = -O0 -g3 -DDEBUG -Wall
 OBJS = \
 	  src/0.o src/bswap.o src/c.o src/getline.o src/mt.o src/p.o \
@@ -19,6 +23,9 @@ MINGW32 := $(filter mingw32_nt-%,$(OS))
 # Win-64
 ifneq ($(MINGW64),)
 CC=gcc -DWIN32=1
+SO = dll
+PICFLAGS =
+DYN_RPATH =
 PRODFLAGS += -D_FILE_OFFSET_BITS=64
 LDFLAGS = -lws2_32 -static -lpthread
 OBJS += src/win/mman.o src/win/dlfcn.o src/win/safe-ctype.o src/win/fnmatch.o \
@@ -28,6 +35,9 @@ endif
 # Win-32
 ifneq ($(MINGW32),)
 CC=gcc -DWIN32=1 -D__Kona32__=1
+SO = dll
+PICFLAGS =
+DYN_RPATH =
 LDFLAGS = -lws2_32 -lpthread
 OBJS += src/win/mman.o src/win/dlfcn.o src/win/safe-ctype.o src/win/fnmatch.o \
 	  src/win/pread.o src/win/usleep.o src/win/sysinfo.o
@@ -46,7 +56,7 @@ endif
 ifeq (linux,$(OS))
 CFLAGS += -pthread
 LDFLAGS = -lm -ldl -lpthread
-SO = so
+SHARED_FLAGS = -shared -Wl,-soname,libkona.so
 endif
 
 ifeq (freebsd,$(OS))
@@ -63,6 +73,8 @@ ifeq (darwin,$(OS))
 LDFLAGS = -lm
 PRODFLAGS += -fomit-frame-pointer -O3
 SO = dylib
+SHARED_FLAGS = -dynamiclib -Wl,-install_name,@rpath/libkona.dylib
+DYN_RPATH = -Wl,-rpath,@loader_path
 endif
 
 ifeq (cygwin_nt-6.3,$(OS))
@@ -108,7 +120,11 @@ test-kr: k
 test-compiled: k
 	python3 tests/compiled.py ./k
 
-.PHONY: test-manual test-compat test-compat-harness
+.PHONY: test-kapi test-manual test-compat test-compat-harness
+test-kapi: kapi-test
+	./kapi-test
+	KONA_NO_IR=1 ./kapi-test
+
 test-manual: k
 	python3 tests/manual.py ./k
 
@@ -126,6 +142,7 @@ test-k2-reference: k
 test-k2-user: k
 	python3 tests/k2-user.py ./k
 
+.PHONY: lib lib_dyn
 lib: $(LIB)
 
 lib_dyn: $(SOLIB)
@@ -133,11 +150,17 @@ lib_dyn: $(SOLIB)
 $(LIB): $(OBJS) src/kapi.o
 	$(AR) crv $@ $(OBJS) src/kapi.o
 
-$(SOLIB): $(OBJS) src/kapi.o
-	$(CC) ${CFLAGS} $(OBJS) src/kapi.o -shared -o $@ $(LDFLAGS)
+PIC_OBJS = $(OBJS:.o=.pic.o) src/kapi.pic.o
+
+$(PIC_OBJS): src/kbuild.h src/incs.h src/ts.h src/k.h Makefile
+%.pic.o: %.c
+	$(CC) $(CFLAGS) $(PRODFLAGS) $(PICFLAGS) $(CPPFLAGS) -c -o $@ $<
+
+$(SOLIB): $(PIC_OBJS)
+	$(CC) $(CFLAGS) $(PRODFLAGS) $(PICFLAGS) $(SHARED_FLAGS) $(PIC_OBJS) -o $@ $(LDFLAGS)
 
 kapi-test: src/kapi-test.o $(LIB)
-	$(CC) ${CFLAGS} $^ -o $@ -L. -lkona $(LDFLAGS)
+	$(CC) ${CFLAGS} $^ -o $@ $(LDFLAGS)
 
 k: CFLAGS += $(PRODFLAGS)
 k: src/kbuild.h $(OBJS) src/main.o
@@ -237,9 +260,8 @@ k_test: CFLAGS = $(DEVFLAGS)
 k_test: src/kbuild.h $(OBJS_T) src/main.t.o src/tests.t.o
 	$(CC) ${CFLAGS} $(OBJS_T) src/main.t.o src/tests.t.o -o $@ $(LDFLAGS)
 
-k_dyn: CFLAGS += $(PRODFLAGS)
 k_dyn: src/kbuild.h $(SOLIB) src/main.o
-	$(CC) ${CFLAGS} $(SOLIB) src/main.o -rdynamic -o $@ $(LDFLAGS)
+	$(CC) $(CFLAGS) src/main.o ./$(SOLIB) $(DYN_RPATH) -o $@ $(LDFLAGS)
 
 src/kbuild.h: Makefile
 	$(RM) $@
@@ -326,6 +348,12 @@ src/vd.c: src/km.h src/p.h src/r.h src/v.h src/vd.h
 src/vf.c: src/km.h src/vf.h
 src/vg.c: src/kg.h src/km.h src/vg.h src/vc.h
 src/vq.c: src/r.h src/v.h src/vq.h
+src/kapi.o src/kapi.pic.o src/kapi-test.o: src/kona.h
 src/kapi.c: src/kona.h
+
+# Linux/macOS regression of the dynamically loaded FFI path.
+.PHONY: test-ffi
+test-ffi: k_dyn
+	python3 tests/ffi.py ./k_dyn "$(CC)" "$(SO)"
 
 # DO NOT DELETE

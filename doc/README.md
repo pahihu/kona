@@ -2,6 +2,7 @@
 
 - [Language and user reference](MANUAL.md): built-in help, descriptions,
   examples, extensions and a separate chapter on K2/K3 dialect differences.
+- [C embedding and native extensions](FFI.md): shared runtime and foreign functions.
 - [Debugger](DEBUGGER.md): breaks, tracing, stepping and live continuations.
 - [Reactive dependencies and triggers](REACTIVE.md): calculation, caching
   and callbacks.
