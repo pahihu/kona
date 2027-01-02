@@ -78,6 +78,6 @@ Further Information
 -------------------
 
 
-You can find further information about Kona at [the wiki](https://github.com/kevinlawler/kona/wiki). See also [each parallel](doc/EACH-PARALLEL.md) on misc_fixes.
+You can find further information about Kona at [the wiki](https://github.com/kevinlawler/kona/wiki). For this branch, start with the [Kona language and user reference](doc/MANUAL.md) or browse the [documentation index](doc/README.md).
 
 

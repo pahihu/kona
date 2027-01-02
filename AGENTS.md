@@ -758,6 +758,8 @@ when their semantics and context are identical to the general application.
 
 ### K idiom compatibility
 
+- Keep `doc/MANUAL.md` aligned with built-in help and implementation; run
+  `make test-manual` to verify its marked examples in both evaluator modes.
 - Run `make test-compat` when changing the compiler, parser, adverbs,
   array primitives or call context. This is a deterministic expected-value
   suite in both engines, separate from the historical K2/K3 screening

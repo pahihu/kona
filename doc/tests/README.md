@@ -1,4 +1,12 @@
-# Kona loopback networking tests
+# Kona regression and qualification tests
+
+### User manual examples
+
+Run `make test-manual` to test the marked `/ =>` examples directly in
+[MANUAL.md](../MANUAL.md). Each is evaluated in a fresh temporary directory
+against an explicit expected K value in default and word-evaluator modes.
+Interactive, OS-specific and multi-process examples are separately identified
+and are not covered by this value-example gate.
 
 ### Networking tests and limits
 

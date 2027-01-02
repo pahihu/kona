@@ -108,7 +108,10 @@ test-kr: k
 test-compiled: k
 	python3 tests/compiled.py ./k
 
-.PHONY: test-compat test-compat-harness
+.PHONY: test-manual test-compat test-compat-harness
+test-manual: k
+	python3 tests/manual.py ./k
+
 test-compat: test-compat-harness test-idioms test-k2-reference test-k2-user
 
 test-compat-harness:
