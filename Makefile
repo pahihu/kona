@@ -120,12 +120,15 @@ test-kr: k
 test-compiled: k
 	python3 tests/compiled.py ./k
 
-.PHONY: test-database test-ksql test-kapi test-manual test-compat test-compat-harness
-test-database: k test-ksql
+.PHONY: test-database test-ksql test-catalog test-kapi test-manual test-compat test-compat-harness
+test-database: k test-ksql test-catalog
 	python3 tests/database.py ./k
 
 test-ksql: k
 	python3 tests/ksql.py ./k
+
+test-catalog: k
+	python3 tests/catalog.py ./k
 
 test-kapi: kapi-test
 	./kapi-test

@@ -38,6 +38,8 @@ mutation, except that projection follows its requested column order.
 | `D` | Insert default, otherwise logical type's null |
 | `S` | Ascending sorted promise (0 or 1, default 0), checked on writes |
 | `E` | Symbol-vector domain, required for non-null enum values |
+| `U` | Optional name of shared enum domain |
+| `F` | Foreign-key descriptors anchored on this column |
 | `W`, `P` | Metadata retained for future formatting integration |
 
 Unknown metadata is retained. The library enforces column types and key
@@ -71,7 +73,7 @@ through the conversion functions. No automatic date text parsing yet.
 The API is functional: operations return a new checked dictionary. A
 failed mutation does not change its source table. Publish explicitly by
 assignment. There is no transactional update of several independent
-bindings, no catalog, and no transaction log at this stage.
+bindings, and no transaction log at this stage; see the functional catalog API below.
 
 ```k
 trade:.db.insert[trade;`id`stock!(,4;,`SAP)]
@@ -106,8 +108,7 @@ code:.db.enum[domain;`SAP`IBM`SAP]
 
 Enum domains contain distinct, nonempty symbols. Codes are zero-based
 integers or `0N`; empty symbol encodes to null. The `E` attribute stores
-the domain, which is currently an ordinary K vector (not a shared global
-catalog). The domain is validated and conversion uses a hash lookup.
+the domain snapshot as an ordinary K vector. The domain is validated and conversion uses a hash lookup.
 
 ```k
 .db.groups[trade;,`stock]
@@ -134,8 +135,32 @@ stock:.db.make[`name`industry;(`IBM`SAP;`tech`software);(.((`T;`varchar);(`K;1))
 ```
 
 Missing parent keys are errors. Referential integrity is checked at lookup,
-not maintained automatically across changes to independent tables. A future
-catalog/transaction layer must implement cross-table foreign-key constraints.
+not maintained automatically across changes to independent tables. The
+catalog API below maintains cross-table constraints on candidate publication.
+
+## Functional catalog
+
+The catalog is an ordinary K dictionary of table dictionaries and named
+symbol-vector enum domains, sharing one namespace. There are no global
+database handles. Use `.db.catvalidate[c]` to validate all shapes, then all
+relationships and shared-domain snapshots. `.db.catcreate[c;n;v]` requires
+a new name, `.db.catput[c;n;v]` replaces or adds an entry, and
+`.db.catdrop[c;n]` removes a name; each returns a validated candidate.
+Foreign-key descriptors are triples (parent name; child column names;
+parent key column names), stored as a list in the anchor column's F
+attribute. `.db.foreign[t;parent;childnames;parentnames]` adds a descriptor
+to a table; publish through the catalog API for cross-table validation.
+`.db.follow[c;t;anchor;descriptor;column]` gathers the parent column,
+producing typed nulls for null child keys. `.db.extdomain[c;n;labels]`
+appends distinct symbols and updates the E snapshot on every dependent
+column carrying U. `.db.addcol[t;n;at]` and `.db.dropcol[t;n]` perform
+restricted schema changes; validate the candidate catalog before publishing.
+
+This is autocommit-style functional validation, not a transaction manager.
+Every candidate is currently checked in full, including vectorized hash
+lookups on declared relationships. Do not bypass these checks with direct
+catalog assignments. No cascades, incremental integrity cache, persistent
+indexes, or crash durability are implemented.
 
 ## Development direction
 

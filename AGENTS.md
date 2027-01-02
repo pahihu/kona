@@ -1262,17 +1262,21 @@ differences rather than promising unsupported historical compatibility.
    Preserve expression errors across nested control bodies and trap
    boundaries; a rejected expression must not become a zero or empty
    result. Keep native array grouping and add regressions for zero keys.
-3. **Catalog and DDL/DML — next (basic candidates implemented).** Extend
-   the K dictionary catalog of named tables and metadata, including shared enum domains and relationships where
-   necessary. Implement CREATE/DROP/ALTER TABLE and INSERT/UPDATE/DELETE
-   as documented; enforce types, keys, defaults, nullability and
-   referential integrity against candidate catalog changes before
-   publication. Keep the table representation compatible with ordinary K.
-4. **Query execution — partial.** Extend the existing SELECT, WHERE,
+3. **Catalog and DDL/DML — core implemented.** K dictionary catalog of
+   named tables and shared append-only enum domains; typed CREATE/DROP/
+   ALTER TABLE (add/drop column), named batch INSERT, positional upsert,
+   UPDATE and DELETE. Enforce defaults, types, key uniqueness, nullability
+   and declared scalar/composite foreign keys against the complete
+   candidate catalog before publication. Restrict destructive schema
+   changes; no cascading writes, general constraint alteration or type
+   changes yet. Run test-catalog (included in test-database).
+4. **Query execution — next (partial).** Extend the existing SELECT, WHERE,
    projections, aliases, derived expressions, by and aggregate functions
-   with grouped updates/where-by, foreign-key paths, temporal and
+   with grouped updates/where-by, multi-hop foreign-key paths, temporal and
    uniform functions, and separate ANSI SQL GROUP BY/HAVING/ORDER BY.
-   Continue with joins, subqueries and other documented query forms.
+   Single-hop foreign-key navigation is implemented, including nullable
+   and composite relationships. Continue with joins, subqueries and other
+   documented query forms.
    Use native grouping, vector predicates, gather/scatter and keyed
    lookups; avoid materializing per-row dictionaries. Preserve documented
    null, duplicate, ordering and empty-result semantics. Test against

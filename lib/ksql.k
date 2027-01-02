@@ -77,6 +77,8 @@
 .ks.parse:{[s]
  t:.ks.lex s;i:0;o:.ks.val[t;i]
  if[1<#t;if[.ks.is[t;1;`insert];:.ks.parseinsert[t]]]
+ if[(.ks.kind[t;0]=`word)&o _in `create`drop`alter;:.ks.parseddl[t]]
+ if[.ks.is[t;0;`insert];:.ks.parsenamedinsert[t]]
  .ks.require[(`word=.ks.kind[t;i])&o _in `select`update`delete;.ks.pos[t;i];"select, update or delete expected"]
  i+:1;a:();b:();w:()
  if[~(.ks.is[t;i;`from])|.ks.is[t;i;`by];q:.ks.phrase[t;i];a:*q;i:q@1]
@@ -118,7 +120,7 @@
 .ks.table:{[c;n].db.need[n _in !c;"ksql unknown table"];.db.validate[c@n]}
 .ks.eval:{[a;c]
  k:*a;v:a@1
- :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.db.col[.ks.table[c@2;v];a@2];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
+ :[k=`lit;v;k=`param;.ks.param[c@3;v];k=`col;(.db.col[c@0;v])@c@1;k=`qual;.ks.qualvalue[c;v;a@2];k=`un;.ks.un[v;_f[a@2;c]];k=`bin;.ks.bin[v;_f[a@2;c];_f[a@3;c]];k=`list;_f[;c]'v;'"ksql expression"]}
 / Convert scalar results to a column, without coercing vectors or boxing rows.
 .ks.evalresult:{[a;c].[.ks.eval;(a;c);:]}
 .ks.checked:{[a;c]r:.ks.evalresult[a;c];if[*r;'r@1];r@1}
@@ -127,8 +129,9 @@
 .ks.evalfields:{[fields;ctx].ks.getresults[.ks.evalresult[;ctx]'fields]}
 .ks.expand:{[v;n]if[0<4:v;:n#v];.db.need[n=#v;"ksql result length"];v}
 .ks.type:{[v]t:4:v;:[t=-1;`int;t=-2;`float;t=-4;`varchar;t=-3;`byte;'"ksql result type"]}
-.ks.resultattr:{[t;a;v]
- if[(a@0)=`col;: (.db.schema t)@(!t)?a@1]
+.ks.resultattr:{[ctx;a;v]
+ if[(*a)=`col;:.db.attributes[ctx@0;a@1]]
+ if[(*a)=`qual;at:.ks.qualattr[ctx;a@1;a@2];at[`K]:0;at[`S]:0;at[`N]:1;at[`F]:();:at]
  .,(`T;.ks.type v)}
 .ks.fieldname:{[node]
  if[(*node)=`un;node:node@2]
@@ -149,7 +152,7 @@
 .ks.checkexpr:{[node;ctx]
  k:*node;v:node@1
  if[k=`col;.db.need[v _in !(ctx@0);"db unknown column"];:1]
- if[k=`qual;oth:.ks.table[ctx@2;v];.db.need[(node@2) _in !oth;"db unknown column"];:1]
+ if[k=`qual;.ks.qualattr[ctx;v;node@2];:1]
  if[k=`un;:_f[node@2;ctx]]
  if[k=`bin;left:_f[node@2;ctx];right:_f[node@3;ctx];:left&right]
  if[k=`list;j:0;while[j<#v;ok:_f[v@j;ctx];j+:1];:1]
@@ -161,7 +164,7 @@
  names:.ks.names phrase;v:.ks.evalfields[phrase[;1];c]
  lens:{:[0<4:x;-1;#x]}'v
  sz: :[&/lens=-1;1;*lens@&~lens=-1]
- out:();sc:();direct:0#`;j:0;do[#phrase;node:phrase[j;1];if[(*node)=`col;direct,:,node@1];j+:1];keep: &/((!t)@.db.keycols .db.schema t) _lin direct;j:0;do[#v;col:.ks.expand[v@j;sz];at:.ks.resultattr[t;phrase[j;1];col];if[~keep;at[`K]:0];out,: ,col;sc,: ,at;j+:1]
+ out:();sc:();direct:0#`;j:0;do[#phrase;node:phrase[j;1];if[(*node)=`col;direct,:,node@1];j+:1];keep: &/((!t)@.db.keycols .db.schema t) _lin direct;j:0;do[#v;col:.ks.expand[v@j;sz];at:.ks.resultattr[c;phrase[j;1];col];if[`F _in !at;at[`F]:()];if[~keep;at[`K]:0];out,: ,col;sc,: ,at;j+:1]
  .db.make[names;out;sc]}
 / Only explicitly named existing columns may be updated in this tier.
 / All replacement expressions see the same filtered original table.
@@ -170,10 +173,11 @@
  .db.need[&/names _lin !t;"ksql update column"]
  raw:();j:0;do[#phrase;nm:phrase[j;0];if[nm=`;nm:.ks.fieldname phrase[j;1]];raw,:,nm;j+:1];.db.need[names~raw;"ksql update field names"]
  v:.ks.expand[;n]' .ks.evalfields[phrase[;1];c]
- .db.update[t;c@1;names!v]}
+ b:. .ks.getresults[.ks.batchresult[t;;]'[names;v]]
+ .db.update[t;c@1;b]}
 .ks.execute:{[plan;catalog;stmtparams]
  .db.need[5=4:catalog;"ksql catalog"];.db.need[(4:stmtparams) _in 0 -1 -2 -3 -4;"ksql parameters"]
- stmtop:plan@0;stmtsrc:plan@1;stmtfields:plan@2;stmtgroups:plan@3;stmtwhere:plan@4
+ stmtop:plan@0;.db.need[stmtop _in `select`update`delete`insert;"ksql catalog change required"];stmtsrc:plan@1;stmtfields:plan@2;stmtgroups:plan@3;stmtwhere:plan@4
  .db.need[(#stmtparams)=plan@5;"ksql parameter count"]
  .db.need[(stmtop=`select)|0=#stmtgroups;"ksql grouped mutation not yet supported"]
  .db.need[~((stmtop _in `update`delete`insert)&(`lit=*stmtsrc));"ksql in-place mutation not yet supported"]
@@ -201,7 +205,7 @@
  ix: :[0=#groups;!0;{*x}'groups]
  if[#ix;gorder:<key@ix;ix:ix@gorder;groups:groups@gorder]
  out:();sc:();j:0
- do[#b;col:(keys@j)@ix;at:.ks.resultattr[t;b[j;1];col];at[`K]:0;at[`S]:0;out,:,col;sc,:,at;j+:1]
+ do[#b;col:(keys@j)@ix;at:.ks.resultattr[c;b[j;1];col];if[`F _in !at;at[`F]:()];at[`K]:0;at[`S]:0;out,:,col;sc,:,at;j+:1]
  if[#a;vals:.ks.groupcol[;c;groups]'a[;1];out,:vals;sc,:{.,(`T;.ks.type x)}'vals]
  good:1;j:0;do[#b;ty:sc[j;`T];if[(~ty _in `int`varchar`date`day`month`enum)|(|/.db.isnull[ty;out@j]);good:0];j+:1]
  if[good;j:0;do[#b;sc[j;`K]:1;j+:1]]
@@ -214,8 +218,8 @@
  tab:ctx@0;names:!tab
   .db.need[(1=#names)|(*expr) _in `list`param;"ksql insert list expected"]
  vals:.ks.checked[expr;ctx];if[(1=#names)&~(*expr) _in `list`param;vals:,vals];.db.need[(#names)=#vals;"ksql insert column count"]
- vals:{:[0<4:x;,x;x]}'vals
- batch:.db.make[names;vals;.db.schema tab]
+ b:. .ks.getresults[.ks.batchresult[tab;;]'[names;vals]]
+ batch:.db.make[names;.db.cols b;.db.schema tab]
  keyix:.db.keycols .db.schema tab
  if[0=#keyix;:.db.insert[tab;batch]]
  oldkeys:.db.keys[.db.cols tab;keyix];newkeys:.db.keys[.db.cols batch;keyix]
@@ -226,14 +230,164 @@
 / Explicit candidate-catalog publication. No global bindings are written.
 .ks.register:{[catalog;name;tab]
  .db.need[5=4:catalog;"ksql catalog"];.db.need[(4=4:name)&~name=`;"ksql table name"]
- catalog[name]:.db.validate tab;catalog}
+ .db.catput[catalog;name;tab]}
 .ks.change:{[plan;catalog;params]
+ if[(*plan) _in `create`drop`alter`namedinsert;:.ks.ddlchange[plan;catalog;params]]
  .db.need[(*plan) _in `update`delete`insert;"ksql mutation expected"]
  src:plan@1;.db.need[`lit=*src;"ksql quoted mutation target expected"]
  name:src@1;plan[1;0]:`word
+ if[(*plan)=`delete;if[#plan@2;.ks.checkdropcols[plan;catalog;name]]]
  tab:.ks.execute[plan;catalog;params];.ks.register[catalog;name;tab]}
 
 .ks.groupvalue:{[expr;ctx;ix]
  ctx[1]:ctx[1]@ix;v:.ks.checked[expr;ctx];.db.need[(4:v) _in 1 2 3 4;"ksql grouped scalar expected"];v}
 .ks.groupcol:{[expr;ctx;groups]
  :[0=#groups;0#.ks.groupvalue[expr;ctx;!0];.ks.groupvalue[expr;ctx;]'groups]}
+
+/ Catalog DDL grammar uses the existing token stream. No generated K text.
+.ks.endstmt:{[ts;i]
+ if[.ks.is[ts;i;`$";"];i+:1]
+ .ks.require[.ks.stop[ts;i];.ks.pos[ts;i];"unexpected token"];1}
+.ks.readnames:{[ts;i]
+ i:.ks.expect[ts;i;`$"("];names:,.ks.ident[ts;i];i+:1
+ while[.ks.is[ts;i;`$","];names,:,.ks.ident[ts;i+1];i+:2]
+ i:.ks.expect[ts;i;`$")"];(names;i)}
+.ks.readfk:{[ts;i;child]
+ i:.ks.expect[ts;i;`references];parent:.ks.ident[ts;i];z:.ks.readnames[ts;i+1]
+ ((parent;child;*z);z@1)}
+.ks.readdefault:{[ts;i]
+ if[.ks.is[ts;i;`null];:((`null;_n);i+1)]
+ z:.ks.readexpr[ts;i;0;1]
+ .ks.require[(* *z) _in `lit`param;.ks.pos[ts;i];"literal or parameter default expected"];z}
+.ks.coldef:{[ts;i]
+ nm:.ks.ident[ts;i];ty:.ks.ident[ts;i+1];i+:2;dm:`;nn:1;kk:0;dv:();fk:();seen:0#`
+ .ks.require[ty _in .db.types;.ks.pos[ts;i-1];"column type expected"]
+ if[ty=`enum;dm:.ks.ident[ts;i];i+:1]
+ while[(.ks.kind[ts;i]=`word)&(.ks.val[ts;i]) _in `not`null`primary`default`references;
+  kw:.ks.val[ts;i];p:.ks.pos[ts;i];i+:1
+  flag: :[kw _in `not`null;`null;kw]
+  .ks.require[~flag _in seen;p;"duplicate column constraint"];seen,:,flag
+  if[kw=`not;i:.ks.expect[ts;i;`null];nn:0]
+  if[kw=`null;nn:1]
+  if[kw=`primary;i:.ks.expect[ts;i;`key];kk:1]
+  if[kw=`default;z:.ks.readdefault[ts;i];dv:*z;i:z@1]
+  if[kw=`references;z:.ks.readfk[ts;i-1;,nm];fk:*z;i:z@1]
+ ];((nm;ty;dm;nn;kk;dv;fk);i)}
+.ks.tabledef:{[ts;i]
+ i:.ks.expect[ts;i;`$"("];cols:();pk:();refs:();more:1
+ while[more;
+  item:0
+  if[.ks.is[ts;i;`primary];item:1;
+   .ks.require[0=#pk;.ks.pos[ts;i];"duplicate primary key"];i:.ks.expect[ts;i+1;`key];z:.ks.readnames[ts;i];pk:*z;i:z@1
+  ]
+  if[(~item)&.ks.is[ts;i;`foreign];item:1;
+   i:.ks.expect[ts;i+1;`key];z:.ks.readnames[ts;i];f:.ks.readfk[ts;z@1;*z];refs,:,*f;i:f@1
+  ]
+  / A non-constraint item begins with a column name.
+  if[~item;z:.ks.coldef[ts;i];cols,:,*z;i:z@1]
+  more:.ks.is[ts;i;`$","];if[more;i+:1]
+ ];i:.ks.expect[ts;i;`$")"];((cols;pk;refs);i)}
+.ks.parseddl:{[ts]
+ op:.ks.val[ts;0];kind:.ks.val[ts;1]
+ .ks.require[(.ks.kind[ts;1]=`word)&kind _in `table`domain;.ks.pos[ts;1];"table or domain expected"]
+ nm:.ks.ident[ts;2];i:3;payload:();action:`
+ if[op=`create;
+  if[kind=`table;z:.ks.tabledef[ts;i];payload:*z;i:z@1]
+  if[kind=`domain;i:.ks.expect[ts;i;`as];z:.ks.expr[ts;i;0];payload:*z;i:z@1]]
+ if[op=`alter;
+  action:.ks.val[ts;i];.ks.require[(.ks.kind[ts;i]=`word)&action _in `add`drop;.ks.pos[ts;i];"add or drop expected"];i+:1
+  if[kind=`table;
+   i:.ks.expect[ts;i;`column]
+   if[action=`add;z:.ks.coldef[ts;i];payload:*z;i:z@1]
+   if[action=`drop;payload:.ks.ident[ts;i];i+:1]]
+  if[kind=`domain;.ks.require[action=`add;.ks.pos[ts;i];"domain append expected"];z:.ks.expr[ts;i;0];payload:*z;i:z@1]]
+ .ks.endstmt[ts;i];(op;kind;nm;action;payload;+/ts[;0]=`param)}
+.ks.parsenamedinsert:{[ts]
+ i:.ks.expect[ts;1;`into];nm:.ks.ident[ts;i];z:.ks.readnames[ts;i+1];names:*z;i:z@1
+ i:.ks.expect[ts;i;`values];z:.ks.expr[ts;i;0];.ks.endstmt[ts;z@1]
+ (`namedinsert;`table;nm;names;*z;+/ts[;0]=`param)}
+
+/ DDL execution. Defaults and domain expressions are bound data only.
+.ks.ddlvalue:{[expr;p]
+ k:*expr;v:expr@1
+ :[k=`lit;v;k=`param;.ks.param[p;v];k=`list;_f[;p]'v;'"ksql DDL value expected"]}
+.ks.domainvalue:{[expr;p]
+ v:.ks.ddlvalue[expr;p];if[4=4:v;v:,v];.db.domain v}
+.ks.enumvalue:{[at;v]
+ :[~(at@`T)=`enum;v;4=4:v;*.db.enum[at@`E;,v];-4=4:v;.db.enum[at@`E;v];v]}
+.ks.colattr:{[def;cat;p]
+ ty:def@1;dm:def@2;at:.((`T;ty);(`N;def@3);(`K;def@4))
+ if[ty=`enum;at[`U]:dm;at[`E]:.db.catdomain[cat;dm]]
+ dv:def@5
+ if[#dv;v: :[(*dv)=`null;.db.null ty;.ks.ddlvalue[dv;p]];at[`D]:.ks.enumvalue[at;v]]
+ at}
+.ks.colattrs:{[defs;cat;p]
+ :[1=#defs;,.ks.colattr[*defs;cat;p];.ks.multicolattrs[defs;cat;p]]}
+.ks.multicolattrs:{[defs;cat;p]
+ / Explicit traps preserve validation errors across each.
+ res:{[cat;p;d].[.ks.colattr;(d;cat;p);:]}[cat;p;]'defs
+ .ks.getresults res}
+.ks.attachrefs:{[tab;defs;refs]
+ j:0
+ do[#defs;f:defs[j;6];if[#f;refs,:,f];j+:1]
+ / references are installed on the candidate before catalog validation.
+ j:0;while[j<#refs;res:.[.ks.addref;(tab;refs@j);:];if[*res;'res@1];tab:res@1;j+:1];tab}
+.ks.addref:{[tab;f].db.foreign[tab;f@0;f@1;f@2]}
+.ks.newtable:{[payload;cat;p]
+ defs:payload@0;pk:payload@1;refs:payload@2
+ .db.need[0<#defs;"db columns"];names:{*x}'defs;.db.catnames names
+ attrs:.ks.colattrs[defs;cat;p]
+ if[#pk;
+  .db.catnames pk;.db.need[&/pk _lin names;"db unknown column"]
+  .db.need[0=#&{x@4}'defs;"db duplicate primary key"]
+  / Existing table key order is physical column order.
+  .db.need[pk~names@&names _lin pk;"db key column order"]
+  j:0;do[#attrs;attrs[j;`K]:(names@j) _in pk;j+:1]]
+ tab:.db.new[names;attrs];.ks.attachrefs[tab;defs;refs]}
+.ks.addcolumn:{[tab;def;cat;p]
+ at:.ks.colattr[def;cat;p];.db.need[0=at[`K];"db add key column"]
+ tab:.db.addcol[tab;def@0;at];.ks.attachrefs[tab;,def;()]}
+.ks.batchcol:{[tab;n;v]
+ v:.ks.enumvalue[.db.attributes[tab;n];v];if[0<4:v;v:,v];(n;v)}
+.ks.batchresult:{[tab;n;v].[.ks.batchcol;(tab;n;v);:]}
+.ks.namedbatch:{[tab;names;expr;p]
+ .db.catnames names;.db.need[&/names _lin !tab;"db unknown column"]
+ vals:.ks.ddlvalue[expr;p]
+ if[1=#names;vals:,vals]
+ .db.need[(#names)=#vals;"ksql insert column count"]
+ . .ks.getresults[.ks.batchresult[tab;;]'[names;vals]]}
+.ks.ddlchange:{[plan;cat;p]
+ .db.need[5=4:cat;"db catalog"];.db.need[(4:p) _in 0 -1 -2 -3 -4;"ksql parameters"];.db.need[(#p)=plan@5;"ksql parameter count"]
+ op:plan@0;kind:plan@1;nm:plan@2;action:plan@3;v:plan@4
+ if[op=`create;
+  x: :[kind=`table;.ks.newtable[v;cat;p];.ks.domainvalue[v;p]]
+  :.db.catcreate[cat;nm;x]]
+ if[op=`drop;
+  x:.db.catitem[cat;nm];.db.need[ :[kind=`table;5=4:x;-4=4:x];"db catalog kind"]
+  :.db.catdrop[cat;nm]]
+ if[op=`namedinsert;
+  tab:.db.cattable[cat;nm];b:.ks.namedbatch[tab;action;v;p];:.db.catput[cat;nm;.db.insert[tab;b]]]
+ if[kind=`domain;:.db.extdomain[cat;nm;.ks.domainvalue[v;p]]]
+ tab:.db.cattable[cat;nm]
+ x: :[action=`add;.ks.addcolumn[tab;v;cat;p];.db.dropcol[tab;v]]
+ .db.catput[cat;nm;x]}
+.ks.checkdropcols:{[plan;cat;nm]
+ tab:.db.cattable[cat;nm];names:{x@1}'plan@2;cols:{x@1}'names
+ / Validate restricted drops independently; execute preserves old projection semantics.
+ j:0;while[j<#cols;res:.[.db.dropcol;(tab;cols@j);:];if[*res;'res@1];tab:res@1;j+:1];1}
+.ks.apply:{[s;cat;p].ks.change[.ks.parse s;cat;p]}
+
+/ A qualifier is either a named catalog table or an unambiguous relationship
+/ anchored on a column of the reference table. Reject a collision.
+.ks.qualref:{[ctx;name]
+ tab:ctx@0;refs:()
+ if[name _in !tab;refs:.db.attr[.db.attributes[tab;name];`F;()]]
+ .db.need[~(#refs)&name _in !(ctx@2);"ksql ambiguous qualifier"]
+ .db.need[(#refs)<2;"ksql ambiguous relationship"];refs}
+.ks.qualattr:{[ctx;name;col]
+ refs:.ks.qualref[ctx;name]
+ par: :[#refs;.ks.table[ctx@2;(*refs)@0];.ks.table[ctx@2;name]]
+ .db.attributes[par;col]}
+.ks.qualvalue:{[ctx;name;col]
+ refs:.ks.qualref[ctx;name]
+ :[#refs;(.db.follow[ctx@2;ctx@0;name;*refs;col])@ctx@1;.db.col[.ks.table[ctx@2;name];col]]}
