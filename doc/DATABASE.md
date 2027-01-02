@@ -139,8 +139,10 @@ catalog/transaction layer must implement cross-table foreign-key constraints.
 
 ## Development direction
 
-KSQL parsing is to remain in K. The parser will translate statements to
-K expressions/functions calling this API and existing array primitives.
+The optional KSQL front end is now available in `lib/ksql.k` (load after
+this library). See [KSQL.md](KSQL.md) for supported statements, reusable
+plans, parameters, and functional catalog changes. Parsing and query
+execution remain in K, calling this API and existing array primitives.
 Native code can later replace proven hotspots (especially many-group
 aggregation and composite-key operations) without changing table syntax.
 The current implementation uses arrays and native hash/group primitives;

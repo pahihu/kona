@@ -1248,22 +1248,30 @@ differences rather than promising unsupported historical compatibility.
    primary/composite keys, grouping, aggregate functions, enumerations
    and foreign-key lookup. C API and shared FFI support. Preserve the
    existing API and regression suite.
-2. **KSQL front end — next.** Add `lib/ksql.k`; tokenize and parse in K,
-   producing structured statements and expressions with useful syntax
-   diagnostics. Translate them into K functions/expressions over the
-   database API and native array operations; execute with explicit name
-   resolution and bound literal/parameter values. Do not interpolate
-   untrusted input into executable K source or add a C SQL interpreter.
-   Test quoting, comments, precedence, ambiguous names, errors and
-   repeated execution of translated functions.
-3. **Catalog and DDL/DML.** Add a K dictionary catalog of named tables
-   and metadata, including shared enum domains and relationships where
+2. **KSQL front end — core implemented.** `lib/ksql.k` tokenizes and
+   parses in K, returning reusable tagged statement/expression descriptors
+   with source-offset diagnostics. Fixed dispatch executes K operations
+   over explicit columns, catalog entries and bound literal/parameter
+   values. Implements the ordered KSQL right-to-left expression rules,
+   cascading where, basic projections, grouping, and functional
+   update/delete/positional keyed insert; quoted mutation targets return
+   a candidate catalog through `.ks.change`. See doc/KSQL.md for coverage,
+   limits and the supplied manual/example review. Never interpolate input
+   into executable K source or add a C SQL interpreter. Run test-ksql
+   (also included in test-database) in both evaluator modes.
+   Preserve expression errors across nested control bodies and trap
+   boundaries; a rejected expression must not become a zero or empty
+   result. Keep native array grouping and add regressions for zero keys.
+3. **Catalog and DDL/DML — next (basic candidates implemented).** Extend
+   the K dictionary catalog of named tables and metadata, including shared enum domains and relationships where
    necessary. Implement CREATE/DROP/ALTER TABLE and INSERT/UPDATE/DELETE
    as documented; enforce types, keys, defaults, nullability and
    referential integrity against candidate catalog changes before
    publication. Keep the table representation compatible with ordinary K.
-4. **Query execution.** SELECT, WHERE, projections and aliases, derived
-   expressions, GROUP BY, HAVING, ORDER BY and aggregate functions.
+4. **Query execution — partial.** Extend the existing SELECT, WHERE,
+   projections, aliases, derived expressions, by and aggregate functions
+   with grouped updates/where-by, foreign-key paths, temporal and
+   uniform functions, and separate ANSI SQL GROUP BY/HAVING/ORDER BY.
    Continue with joins, subqueries and other documented query forms.
    Use native grouping, vector predicates, gather/scatter and keyed
    lookups; avoid materializing per-row dictionaries. Preserve documented
